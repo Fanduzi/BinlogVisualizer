@@ -1,7 +1,3 @@
-// input: workflow output dirs with real artifacts and untrustworthy manifests.
-// output: P1 guard: workflow clean (preview and --apply) refuses an untrusted manifest and deletes nothing; export rejects a {} manifest and reports a missing plan on stderr and as plan_included:false.
-// pos: ADR 0009 / workflow clean trust rule (#287 follow-up of #277).
-// note: if this file changes, update this header and module README.md.
 package binlogviz
 
 import (

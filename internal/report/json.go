@@ -1,8 +1,4 @@
 // Package report renders JSON reports from bounded analysis results.
-// input: analyzer-produced AnalysisResult values with explicit workload identity, canonical scope, provenance/selector evidence, SQL context, and snapshot presentation controls.
-// output: report JSON (report_version 4) with workload identity/scope, RFC3339 timestamps (Z unless --tz sets a display zone), selection evidence, completeness, safe replay, XA/provenance, SQL modes, full table data, list counts, counted bytes, DDL timeline events, optional replica apply delay, optional open uncommitted DML groups, optional committed duration buckets, optional byte-ranked transactions, optional Ignored QUERY counts, optional open-explicit-group counts, unmapped events, snapshots, alerts[].gtid when a transaction has one, and diagnostics omitted or reduced, with a diagnostics_mode marker, when --diagnostics says so. A spilled per-(table, minute) series is read before the first byte; the encoded bytes match the inlined document, and a read error writes nothing.
-// pos: JSON serializer for the CLI output path after analyzer Finalize. Transaction lists come from internal/report/view.
-// note: if this file changes, update this header and module README.md.
 package report
 
 import (

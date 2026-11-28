@@ -1,8 +1,4 @@
 // Package compare verifies compare diagnostic HTML rendering.
-// input: synthetic compare results with diagnostic deltas and replay evidence.
-// output: assertions for HTML sections, escaping, localization, and copyable replay commands.
-// pos: regression coverage for the compare HTML diagnostics path.
-// note: if this file changes, update this header and internal/compare/README.md.
 package compare
 
 import (

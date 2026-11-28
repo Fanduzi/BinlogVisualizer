@@ -1,8 +1,4 @@
 // Package report verifies renderer option parsing and normalization rules.
-// input: CLI-style raw format/sql-context strings and report Options values.
-// output: regression coverage for supported formats, invalid values, and default fallbacks.
-// pos: option parsing regression suite guarding renderer configuration behavior.
-// note: if this file changes, update this header and module README.md.
 package report
 
 import (

@@ -1,8 +1,4 @@
 // Package analyzer builds chart-ready time series from analyzer minute buckets, events, and transactions.
-// input: minute buckets, normalized events, and completed transactions.
-// output: model.Timeseries projections suitable for HTML/JSON reporting.
-// pos: analyzer-side projection used by ReportAggregator.Snapshot.
-// note: if this file changes, update this header and README.md.
 package analyzer
 
 import (

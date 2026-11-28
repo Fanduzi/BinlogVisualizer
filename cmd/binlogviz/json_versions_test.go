@@ -1,8 +1,4 @@
 // Package binlogviz checks the ADR 0010 contract: every JSON document a command prints on stdout carries a version key.
-// input: the workflow, snapshot, compare, trend, analyze, flashback and version commands run on the minimal fixtures.
-// output: a failure naming any JSON output whose stdout lacks report_version, plan_version or schema_version as its version key.
-// pos: guard so a new JSON output cannot ship unversioned.
-// note: if this file changes, update docs/adr/0010-every-json-output-is-versioned.md.
 package binlogviz
 
 import (

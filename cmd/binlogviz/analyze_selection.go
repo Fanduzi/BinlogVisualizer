@@ -1,8 +1,4 @@
 // Package binlogviz validates exact analyze position selectors against parsed binlog event boundaries.
-// input: one explicit binlog path, requested half-open position bounds, raw event offsets, and file size.
-// output: clear out-of-range or mid-event errors before analysis finalization and report rendering.
-// pos: command-layer trust boundary between parser offsets and analyzer position-window semantics.
-// note: if this file changes, update this header and module README.md.
 package binlogviz
 
 import (

@@ -1,8 +1,4 @@
 // Package report shares HTML theme tokens across analyze, compare, and trend reports.
-// input: none; static CSS for the five report themes.
-// output: SharedHTMLThemeCSS spliced into each self-contained HTML template.
-// pos: one chrome module so theme changes do not fork across three templates.
-// note: if this file changes, keep this header and module README.md synchronized.
 package report
 
 const SharedHTMLThemeCSS = `

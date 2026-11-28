@@ -1,7 +1,4 @@
 // Package compare selects key findings from compare results.
-// input: computed CompareResult metrics (deltas, patterns, tables, operations).
-// output: deterministic list of CompareFinding values capped at 5.
-// pos: compare finding builder between diff computation and renderer output.
 package compare
 
 import "math"

@@ -1,8 +1,4 @@
 // Package trend verifies series-wide workload comparability and narrative gating.
-// input: report-v0-v3 point/baseline series with explicit workload IDs, provenance, object/selector scopes, and raw numeric changes.
-// output: regression coverage for all-point verdicts, selector-aware and legacy gating, renderer prominence, raw deltas, and suppression of ordinary trend narratives.
-// pos: public trend-builder and renderer safety contract suite layered on compare's shared assessor.
-// note: if this file changes, update this header and internal/trend/README.md.
 package trend
 
 import (

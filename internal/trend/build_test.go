@@ -1,8 +1,4 @@
 // Package trend verifies multi-snapshot trend result construction.
-// input: synthetic comparable report-v3 snapshots with ordering, baseline, completeness, table, pattern, provenance, scope, and diagnostic evidence.
-// output: assertions for deterministic point order, raw deltas, completeness preservation, trend series, and ordinary narratives behind a positive gate.
-// pos: focused regression coverage for the trend build pipeline before renderer-specific output.
-// note: if this file changes, keep internal/trend/README.md synchronized.
 package trend
 
 import (

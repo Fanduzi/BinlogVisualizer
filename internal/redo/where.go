@@ -1,14 +1,4 @@
 // Package redo: the --where row predicate applied at staging.
-// input: the compiled predicate and one row event's checked RedoRows after
-// their table binding resolved (names and merged type facts).
-// output: the rows whose matched image the predicate proves — before for
-// DELETE/UPDATE, after for INSERT (ADR 0024) — or a where_column refusal when
-// the predicate names a column the row does not have.
-// pos: inside noteRows, after every check that already ran on the raw event
-// and before appendRows; dropped rows are never staged, so no statement is
-// emitted for them. Only the referenced cells of the matched image are
-// rendered — the same EmitLiteral path the emitter later replays in full.
-// note: if this file changes, update this header and module README.md.
 package redo
 
 import (

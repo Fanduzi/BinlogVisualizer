@@ -1,8 +1,4 @@
 #!/usr/bin/env bash
-# input: scripts/check-release-prep.sh from this repo
-# output: exit 1 unless the release-prep check passes a complete fake release and fails each incomplete one
-# pos: self-test for the release-prep gate; CI runs it on every PR so the gate cannot rot between releases
-# note: if this file changes, update this header and scripts/README.md.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"

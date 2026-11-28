@@ -1,8 +1,4 @@
 // Package analyzer aggregates row activity into minute buckets that can later be persisted and queried.
-// input: normalized row events with timestamps, transaction keys, and schema/table identifiers.
-// output: deterministic minute-level aggregates and per-table minute rows for spike detection and activity reporting.
-// pos: live minute map keyed by truncated minute. The analyzer keeps every minute until Finalize, so an earlier timestamp updates the existing bucket. Memory is one bucket per minute, not per transaction. Per-table row counts live in the shared activity store when one is set.
-// note: if this file changes, update this header and module README.md.
 package analyzer
 
 import (

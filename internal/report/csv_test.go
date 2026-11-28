@@ -1,9 +1,4 @@
 // Package report verifies the CSV/TSV delimited export surface.
-// input: small AnalysisResult values written through Write for csv/tsv.
-// output: parseable header-plus-row tables whose bounding mirrors the JSON
-// datasets; quoting, empty datasets, and dataset selection are covered.
-// pos: emitter regression suite for csv.go (ADR 0026).
-// note: if this file changes, update this header and module README.md.
 package report
 
 import (

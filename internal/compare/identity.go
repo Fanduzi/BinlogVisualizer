@@ -1,8 +1,4 @@
 // Package compare indexes transaction content for stable alert and diagnostic identity.
-// input: compare input reports with top-level and diagnostic transaction evidence.
-// output: deterministic transaction content keys used to align compare alerts.
-// pos: identity helper between decoded reports and compare diff construction.
-// note: if this file changes, update this header and internal/compare/README.md.
 package compare
 
 import (

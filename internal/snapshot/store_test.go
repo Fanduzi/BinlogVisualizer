@@ -1,8 +1,4 @@
 // Package snapshot verifies filesystem-backed snapshot helpers.
-// input: snapshot names, home directories, and JSON report payloads.
-// output: path resolution, name validation, and overwrite-safe file persistence regression coverage.
-// pos: snapshot store foundation tests for CLI-facing persistence helpers.
-// note: if this file changes, update this header and module README.md.
 package snapshot
 
 import (

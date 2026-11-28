@@ -1,8 +1,4 @@
 // Package binlog renders one decoded cell value as an exact SQL literal.
-// input: a per-column emit descriptor (real type, meta, signedness, members, charset) and the decoded value plus its binary JSON document.
-// output: the literal, or a problem string naming what could not be rendered exactly.
-// pos: the shared cell formatter. flashback.go resolves table-map facts into emitCol for undo; internal/redo resolves schema-merged facts into it for forward SQL (ADR 0022), so both directions render through one dispatch.
-// note: if this file changes, update this header and README.md.
 package binlog
 
 import (

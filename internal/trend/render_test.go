@@ -1,8 +1,4 @@
 // Package trend verifies text, JSON, and HTML trend rendering behavior.
-// input: synthetic multi-snapshot trend inputs and built Result values.
-// output: assertions for trend sections, baseline context, and regression-sensitive rendering.
-// pos: renderer regression coverage for the trend output path.
-// note: if this file changes, keep internal/trend/README.md synchronized.
 package trend
 
 import (

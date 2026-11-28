@@ -1,8 +1,4 @@
 // Package model defines normalized event contracts shared across parsing and analysis.
-// input: parsed binlog metadata, producer/transaction provenance, XA identity, and bounded SQL context captured from the binlog layer.
-// output: NormalizedEvent values with stable provenance, optional MySQL 8 commit timestamps, optional flashback rows, and transaction/operation semantics reused by analyzer and downstream report builders.
-// pos: shared model boundary between internal/binlog and internal/analyzer.
-// note: if this file changes, keep internal/model/README.md synchronized.
 package model
 
 import "time"

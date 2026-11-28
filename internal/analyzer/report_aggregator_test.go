@@ -1,8 +1,4 @@
 // Package analyzer verifies streaming report aggregation parity with finalize-time builders.
-// input: synthetic normalized events, completed transactions, and minute buckets.
-// output: assertions that ReportAggregator snapshots match existing analyzer builder semantics.
-// pos: regression coverage for replacing QueryAllTransactions-based report finalization.
-// note: if this file changes, keep internal/analyzer/README.md synchronized.
 package analyzer
 
 import (

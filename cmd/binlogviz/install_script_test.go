@@ -1,7 +1,3 @@
-// input: repository install.sh run under sh against a local httptest release mirror.
-// output: guards that install.sh fails loudly and closed on bad downloads, bad checksums, bad flags, and missing tools (#285).
-// pos: installer behavior tests; the install path must never exit silently or install an unverified binary.
-// note: if this file changes, update this header and module README.md.
 package binlogviz
 
 import (

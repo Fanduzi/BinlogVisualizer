@@ -1,8 +1,4 @@
 // Package analyzer verifies DDL extraction helpers and deterministic DDL timeline aggregation.
-// input: normalized events and SQL statements with binlog metadata.
-// output: regression coverage for DDL parsing, filtering, metadata carry-through, and timeline ordering.
-// pos: focused contract tests for future Analyzer diagnostics integration without wiring Analyzer yet.
-// note: if this file changes, keep internal/analyzer/README.md synchronized.
 package analyzer
 
 import (

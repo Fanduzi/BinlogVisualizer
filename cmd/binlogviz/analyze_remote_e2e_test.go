@@ -1,9 +1,5 @@
 // Package binlogviz runs the remote analyze golden path against a live MySQL
 // server, gated on BINLOGVIZ_FLASHBACK_E2E like the other server tests.
-// input: a local MySQL 8.0 with a throwaway replication account.
-// output: the full flags-to-report path verified, plus a --start-file bound and an auth-failure exit.
-// pos: live-server e2e for analyze_remote.go; unit tests own the rest.
-// note: if this file changes, update this header and module README.md.
 package binlogviz
 
 import (

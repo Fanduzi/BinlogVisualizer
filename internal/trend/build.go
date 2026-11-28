@@ -1,8 +1,4 @@
 // Package trend builds ordered multi-snapshot trend results from analyze reports.
-// input: snapshot-backed compare.InputReport values with workload comparability metadata plus an optional baseline.
-// output: deterministic Result values preserving raw point/delta series and gating causal findings, recommendations, and drilldowns behind one shared verdict. A DDL trend point is the ddl_event_series sum when that series is present.
-// pos: trend pipeline core between snapshot loading and text, JSON, or HTML rendering.
-// note: if this file changes, keep internal/trend/README.md synchronized.
 package trend
 
 import (

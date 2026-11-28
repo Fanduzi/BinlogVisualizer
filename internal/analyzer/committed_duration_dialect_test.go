@@ -1,8 +1,4 @@
 // Package analyzer covers committed multi-second duration through ParseFiles.
-// input: testdata/mysql-8.0.46-committed-duration.binlog.
-// output: the SLEEP transaction ranks first by duration, a non-<1s bucket is non-zero, and a lower --large-trx-duration alerts with that duration.
-// pos: ParseFiles regression for the #89 committed duration path. Timestamps are the server clock; the leading GTID shares the XID commit second.
-// note: if this file changes, update this header and README.md.
 package analyzer
 
 import (

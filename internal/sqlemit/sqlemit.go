@@ -1,8 +1,4 @@
 // Package sqlemit assembles SQL statements shared by undo and redo emitters.
-// input: quoted identifiers, image literals, primary-key column indexes, and generated-column sets.
-// output: WHERE clauses, assignment lists, and sql_mode drop expressions both directions render with.
-// pos: leaf emitter vocabulary; internal/flashback and internal/redo delegate to it so no second formatter drifts (ADR 0022).
-// note: if this file changes, update this header and README.md.
 package sqlemit
 
 import (

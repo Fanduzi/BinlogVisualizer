@@ -1,8 +1,4 @@
 // Package analyzer persists optional analysis details; default reports do not open DuckDB.
-// input: completed transactions, minute buckets, alerts, and transaction keys needing SQL hydration.
-// output: in-memory detail persistence; the DuckDB adapter and its record DTO live in internal/detailstore.
-// pos: default-package store that keeps analyze compilable without CGO.
-// note: if this file changes, keep this header and module README.md synchronized.
 package analyzer
 
 import (

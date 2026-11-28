@@ -1,8 +1,4 @@
 // Package binlogviz verifies the committed multi-second duration fixture at the analyze command.
-// input: analyze on internal/binlog/testdata/mysql-8.0.46-committed-duration.binlog.
-// output: text ranks that transaction and prints a non-<1s bucket; JSON duration_buckets matches; a lower --large-trx-duration alerts with the real duration.
-// pos: operator I/O for the #89 committed duration path through the real parser.
-// note: if this file changes, update this header and module README.md.
 package binlogviz
 
 import (

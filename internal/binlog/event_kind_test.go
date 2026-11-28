@@ -1,8 +1,4 @@
 // Package binlog verifies canonical event kinds from go-mysql enums.
-// input: replication.EventType constants including GTID_TAGGED_LOG_EVENT, PARTIAL_UPDATE_ROWS_EVENT, ANONYMOUS_GTID_EVENT, MariaDB compressed rows, and TRANSACTION_PAYLOAD_EVENT.
-// output: assertions that parser-facing kinds are one name per concept, including partial-update, anonymous GTID, and MariaDB compressed rows.
-// pos: unit tests for the parser adapter seam used by normalize and FormatObserver.
-// note: if this file changes, update this header and README.md.
 package binlog
 
 import (

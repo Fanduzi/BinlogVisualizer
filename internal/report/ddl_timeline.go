@@ -1,9 +1,5 @@
 // Package report formats the DDL timeline's transaction identity and the
 // stop-before hint a DBA copies for mysqlbinlog or BinlogServer.
-// input: one DDL event plus the Format Description server version used to pick mysqlbinlog or mariadb-binlog.
-// output: identity text, the transaction-start offset, and copyable stop commands that replay earlier events and exclude this DDL.
-// pos: shared by text, Markdown, HTML, and JSON so the four formats name the same GTID and byte.
-// note: if this file changes, keep internal/report/README.md synchronized.
 package report
 
 import (

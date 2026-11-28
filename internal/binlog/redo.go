@@ -1,8 +1,4 @@
 // Package binlog captures row images for forward (redo) SQL output.
-// input: go-mysql RowsEvent values and the binary JSON documents captured beside that decode.
-// output: model.RedoRow values carrying raw cell images and per-column descriptors; names are NOT required at capture — MINIMAL-metadata rows keep @1..@N labels for the planner to resolve against a schema definition (ADR 0022).
-// pos: parser helper used only when redo capture is on. It reuses the decoded row images from the same RowsEvent as display capture.
-// note: if this file changes, update this header and README.md.
 package binlog
 
 import (

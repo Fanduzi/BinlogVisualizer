@@ -1,8 +1,4 @@
 // Package analyzer checks that a minute is one bucket when event timestamps move backwards.
-// input: synthetic normalized events through Analyzer.Analyze, including a commit that lands after a later minute.
-// output: one chronological entry per minute, with summed rows, transactions, and driver tables, in JSON, text, Markdown, and HTML.
-// pos: regression for the streaming minute map; these tests fail if a minute is flushed before the input ends.
-// note: if this file changes, keep internal/analyzer/README.md synchronized.
 package analyzer
 
 import (

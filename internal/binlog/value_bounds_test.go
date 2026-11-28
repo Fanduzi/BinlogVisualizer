@@ -1,8 +1,4 @@
 // Package binlog verifies the binary JSON and payload bounds in value_bounds.go.
-// input: hand-built MySQL binary JSON documents (nested arrays, shared and self-referencing offsets, keys outside the object).
-// output: documents MySQL could have written pass; depth over 100, offsets outside or back into the header, and shared values that would blow up the walk are corrupt.
-// pos: unit level for the JSON check that runs before go-mysql's recursive decoder.
-// note: if this file changes, update this header and README.md.
 package binlog
 
 import (

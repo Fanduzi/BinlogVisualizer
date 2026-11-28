@@ -1,8 +1,4 @@
 // Package binlog verifies raw event metadata extraction and reusable file probing helpers.
-// input: real binlog fixtures parsed through the package parser and probe APIs.
-// output: regression coverage for source metadata passthrough and per-file timestamp/size probing.
-// pos: focused test layer for DBA-oriented metadata without changing analyzer or planner semantics.
-// note: if this file changes, update this header and README.md.
 package binlog
 
 import (

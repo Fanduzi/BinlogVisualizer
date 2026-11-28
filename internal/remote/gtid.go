@@ -1,8 +1,4 @@
 // Package remote parses --start-gtid into a go-mysql GTID set and a flavor.
-// input: the flag text, MySQL uuid:intervals or MariaDB domain-server-seq form.
-// output: the executed-set to send, and the protocol flavor that form implies.
-// pos: flag-value parser for the remote package; the value means "the set already consumed" (ADR 0021).
-// note: if this file changes, update this header and README.md.
 package remote
 
 import (

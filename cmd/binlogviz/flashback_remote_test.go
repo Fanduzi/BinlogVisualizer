@@ -1,10 +1,6 @@
 // Package binlogviz tests flashback's remote input mode and the converged
 // local discovery contract: every mutual exclusion rule plus the fake-seam
 // golden path — flags → source → remote parser → undo SQL.
-// input: cobra args plus a fake remoteSource and fixture frames.
-// output: verified usage/input error kinds and emitted undo SQL (ADR 0023).
-// pos: regression tests for flashback.go's remote branch.
-// note: if this file changes, update this header and module README.md.
 package binlogviz
 
 import (

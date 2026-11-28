@@ -1,8 +1,4 @@
 // Package trend renders human-readable trend reports with raw series and gated narratives.
-// input: deterministic Result values with structured comparability evidence and ordered numeric point data.
-// output: text reports leading with any comparability guard before raw deltas, tables, patterns, and diagnostics, rendered through report.text.trend.* i18n keys.
-// pos: terminal renderer for the trend pipeline after series-wide comparability assessment.
-// note: if this file changes, update this header and internal/trend/README.md.
 package trend
 
 import (

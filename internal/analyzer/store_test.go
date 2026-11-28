@@ -1,10 +1,6 @@
 //go:build cgo
 
 // Package analyzer validates DuckDB-backed result persistence and finalize assembly.
-// input: temporary DuckDB paths, provenance/completeness/replay/SQL-bearing transactions, analyzer.Options, and persistence-threshold events.
-// output: regression coverage for transaction-evidence parity across store backends, consumer safety on nil maps, and DuckDB-backed Finalize semantics.
-// pos: module-level persistence test suite for the analyzer's internal result store layer.
-// note: if this file changes, update this header and module README.md.
 package analyzer
 
 import (

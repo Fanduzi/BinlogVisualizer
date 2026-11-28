@@ -1,8 +1,4 @@
 // Package remote classifies connect/probe/stream failures into stable reasons.
-// input: go-mysql client and streamer errors.
-// output: *Error values with a machine-readable Reason; cmd maps them to clierr kinds.
-// pos: error taxonomy leaf for the remote package.
-// note: if this file changes, update this header and README.md.
 package remote
 
 import (

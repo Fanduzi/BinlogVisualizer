@@ -1,15 +1,6 @@
 // Package binlogviz runs the analyze fingerprint + csv/tsv surface against a
 // live MySQL 8.0, gated on BINLOGVIZ_FLASHBACK_E2E like the other server
 // tests (ADR 0026).
-// input: a local MySQL 8.0 with FULL row image/metadata and
-// binlog_rows_query_log_events=ON — the server emits Rows_query statement
-// text the normalizer must digest.
-// output: analyze --format json carries statement_fingerprints whose rows
-// cover the incident rows, and --format csv --csv-dataset fingerprints
-// emits the same ranking as parseable CSV.
-// pos: live-server e2e for statement fingerprinting and delimited output;
-// unit and fixture tests own the normalizer and emitter details.
-// note: if this file changes, update this header and module README.md.
 package binlogviz
 
 import (

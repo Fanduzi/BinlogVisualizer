@@ -1,9 +1,5 @@
 // Package flashback plans undo SQL: selection, refusals, the spill, conflict
 // hashes, generated-column review, and the streaming writer (ADR 0012 step 4).
-// input: normalized events from the analyzer, schema SQL, and the conflict policy.
-// output: a script streamed from the spill, or one refusal and no script; --plan JSON at plan_version 2.
-// pos: the planner. Analyzer holds one *Planner and does not keep flashback fields.
-// note: if this file changes, update this header and README.md.
 package flashback
 
 import (

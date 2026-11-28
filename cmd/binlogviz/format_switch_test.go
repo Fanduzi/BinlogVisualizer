@@ -1,7 +1,3 @@
-// input: the compare and trend render-format lists and their render functions.
-// output: a failure when a listed format has no render case or an unlisted format silently renders.
-// pos: pins the exhaustive-switch contract for compare/trend --format, the same shape report.Write has.
-// note: if this file changes, update this header and module README.md.
 package binlogviz
 
 import (

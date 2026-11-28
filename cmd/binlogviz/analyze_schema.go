@@ -1,9 +1,4 @@
 // Package binlogviz wires one --schema-file definition into a run.
-// input: the analyze options, the parser, and the report options.
-// output: the capture resolver and the report's definition lookup, both built
-// from one catalog (ADR 0030, ADR 0031).
-// pos: keeps analyze.go inside its file and function ceilings.
-// note: if this file changes, update this header and module README.md.
 package binlogviz
 
 import (

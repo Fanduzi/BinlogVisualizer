@@ -1,8 +1,4 @@
 // Package binlogviz validates analyze command flag parsing and CLI option translation.
-// input: synthetic CLI args, parsed flag values, and analyzer/report option expectations.
-// output: regression coverage for UTC/explicit-offset help, YYYY-MM-DD HH:MM:SS local-time parsing, stable flag defaults, explicit selected-file coverage, validation, and option builders.
-// pos: command-layer unit test suite for analyze command configuration behavior.
-// note: if this file changes, update this header and module README.md.
 package binlogviz
 
 import (

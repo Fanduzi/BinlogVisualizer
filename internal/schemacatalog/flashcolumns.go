@@ -1,9 +1,4 @@
 // Package schemacatalog resolves a table definition for undo capture.
-// pos: the definition half of the cross-package lookups: names, facts, and the
-// primary key it declares (ADR 0030).
-// input: a binlog schema.table name and the loaded schema file.
-// output: resolved columns, the key column indexes, or a refusal.
-// note: if this file changes, update this header and README.md.
 package schemacatalog
 
 import (

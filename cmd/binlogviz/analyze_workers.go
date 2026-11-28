@@ -1,8 +1,4 @@
 // Package binlogviz executes bounded parallel file probing for analyze discovery.
-// input: ordered binlog paths, worker limits, and injectable probe functions.
-// output: deterministic probe slices preserving input order plus first error propagation.
-// pos: CLI worker-pool layer used by analyze discovery before parser/analyzer execution.
-// note: if this file changes, update this header and README.md.
 package binlogviz
 
 import (

@@ -1,10 +1,4 @@
 // Package binlogviz binds the split-output flags to the writers (ADR 0025).
-// input: --output-dir / --file-per-table / --max-statements-per-file flag values.
-// output: a validated splitout.Spec for the analyzer options, the staged
-// directory writers, or a usage error.
-// pos: command-layer validation and output mount; the writers live in
-// internal/flashback and internal/redo, the staging sink in internal/splitout.
-// note: if this file changes, update this header and module README.md.
 package binlogviz
 
 import (

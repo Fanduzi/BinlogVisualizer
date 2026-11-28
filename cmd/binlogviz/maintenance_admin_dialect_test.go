@@ -1,8 +1,4 @@
 // Package binlogviz verifies the CHECK TABLE and SET ROLE dialect fixtures at the analyze command I/O seam.
-// input: runAnalysis on the MySQL 8.0.46 CHECK TABLE and SET ROLE binlogs through the real parser.
-// output: exit 0, one business transaction with one row on the following GTID, maintenance statement absent from the DDL timeline.
-// pos: operator I/O check for ADR-0003 admission of CHECK TABLE and SET ROLE; ParseFiles is exercised by runAnalysis.
-// note: if this file changes, update this header and module README.md.
 package binlogviz
 
 import (

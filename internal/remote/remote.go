@@ -1,8 +1,4 @@
 // Package remote is the replication-protocol client for remote binlog input.
-// input: host/port/user credentials, TLS mode, a server-id, and a file:pos or GTID start point.
-// output: a Source of raw binlog event frames plus the SHOW BINARY LOGS manifest taken at connect time.
-// pos: leaf protocol adapter between go-mysql's BinlogSyncer and the binlog remote parser; it knows nothing about RawEvent or analysis.
-// note: if this file changes, update this header and README.md.
 package remote
 
 import (

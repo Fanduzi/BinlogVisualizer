@@ -1,12 +1,4 @@
 // Package report renders the opt-in Statement Fingerprints text section.
-// input: the workload-level fingerprint ranking, SQL context mode, and the
-// --top-fingerprints display bound.
-// output: a ranked section whose entries carry the normalized fingerprint,
-// rows/stmts/share/tables, and a bounded sample; explicit notes when no
-// Rows_query text was captured or no groups were retained, plus omitted and
-// tracker-overflow lines (ADR 0026).
-// pos: text renderer for the fingerprint surface beside the patterns section.
-// note: if this file changes, update this header and module README.md.
 package report
 
 import (

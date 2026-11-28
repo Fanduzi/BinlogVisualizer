@@ -1,7 +1,3 @@
-// input: the analyze JSON struct jsonAnalysisResult.
-// output: the published JSON Schema for analyze --format json, including report_version.
-// pos: schema derived from the struct encoding/json marshals (ADR 0017).
-// note: if this file changes, update docs/adr/0017-json-schema-and-display-timezone.md.
 package report
 
 import "binlogviz/internal/jsonschema"

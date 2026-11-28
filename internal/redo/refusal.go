@@ -1,8 +1,4 @@
 // Package redo refusal types and labels: a failed script must not be applied.
-// input: a stable reason code, the table it names, and the human-readable cause.
-// output: a *Refusal the CLI maps to exit 6 with details.reason and details.table.
-// pos: refusal vocabulary of the redo planner; mirrors flashback's GenerationRefusal shape so redoExit reads like flashbackExit (ADR 0022).
-// note: if this file changes, update this header and module README.md.
 package redo
 
 import (

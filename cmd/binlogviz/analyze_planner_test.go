@@ -1,8 +1,4 @@
 // Package binlogviz verifies analyze discovery planning derived from probed binlog coverage.
-// input: probed binlog file metadata plus requested analyze time windows and worker limits.
-// output: regression coverage for file narrowing and worker-count selection semantics.
-// pos: focused test layer for Task 4 analyze planning before command-level integration wiring.
-// note: if this file changes, update this header and cmd/binlogviz/README.md.
 package binlogviz
 
 import (

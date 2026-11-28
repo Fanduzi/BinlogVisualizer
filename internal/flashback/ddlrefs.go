@@ -1,10 +1,5 @@
 // ddlrefs.go: the tables and schemas one DDL statement can change, for the
 // DDL-in-range refusal under a table or schema filter (ADR 0015).
-// input: the statement text of a DDL query event and the session's default schema.
-// output: every table and schema the statement names as a source or target, or ok=false
-// when the statement is not one of the shapes read here. ok=false refuses.
-// pos: flashback-only helper. Analyze does not call it. Names come from mysqlexpr's identifier reader, including a digit-leading name. DROP TABLE names come from mysqlexpr.ParseDropTable; USER accounts come from mysqlexpr.ParseDropUser and mysqlexpr.ParseRenameUser, for the refusal label.
-// note: if this file changes, update this header, README.md, and ADR 0015.
 package flashback
 
 import (

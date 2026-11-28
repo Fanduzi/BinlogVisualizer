@@ -1,7 +1,3 @@
-// input: a workflow output dir and its manifest.
-// output: an unsupported (9) error when a recorded compare/trend JSON artifact carries a schema_version this build does not know.
-// pos: ADR 0010 consumer rule for workflow status, resume and clean; the artifact counterpart of manifest_version and report_version checks.
-// note: if this file changes, update this header, ADR 0010, docs/reference/output-format(.zh-CN).md and module README.md.
 package workflow
 
 import (

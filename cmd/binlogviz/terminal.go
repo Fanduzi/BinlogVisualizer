@@ -1,8 +1,4 @@
 // Package binlogviz decides what goes to stderr besides errors and warnings.
-// input: --quiet, whether stderr is a terminal, and TERM.
-// output: whether the progress bar and line erase codes may be written, and the writer for info lines (dropped by --quiet and by JSON errors).
-// pos: one place for terminal hygiene (#253, ADR 0008); agents and CI get plain stderr.
-// note: if this file changes, update this header and README.md.
 package binlogviz
 
 import (

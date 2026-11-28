@@ -1,8 +1,4 @@
 // Package binlog maps go-mysql event enums onto one RawEvent kind name.
-// input: replication.EventType values from a parsed binlog header, including partial-update, anonymous GTID, MariaDB compressed rows, and transaction payload.
-// output: canonical kind strings consumed by FormatObserver and NormalizeRawEvent, including partial-update as UPDATE_ROWS, anonymous GTID as GTID, and an empty kind for a transaction-payload wrapper.
-// pos: parser adapter seam so go-mysql String() names never leak into analysis.
-// note: if this file changes, keep this header and README.md synchronized.
 package binlog
 
 import "github.com/go-mysql-org/go-mysql/replication"

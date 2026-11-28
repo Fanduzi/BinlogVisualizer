@@ -1,8 +1,4 @@
 // Package compare verifies stable machine-readable compare output.
-// input: comparable and guarded CompareResult values with raw deltas, snapshots, findings, recommendations, drilldowns, and comparability evidence.
-// output: regression coverage for deterministic JSON field shapes, structured verdicts, evidence references, and empty narrative arrays.
-// pos: JSON renderer contract suite after compare result construction and safety gating.
-// note: if this file changes, update this header and internal/compare/README.md.
 package compare
 
 import (

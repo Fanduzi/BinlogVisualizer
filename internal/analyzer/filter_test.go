@@ -1,8 +1,4 @@
 // Package analyzer verifies schema/table include and exclude filter matching.
-// input: analyzer.Options filter lists including TABLE and SCHEMA.TABLE tokens.
-// output: assertions that EventFilter.Allow matches qualified and unqualified table identities.
-// pos: regression coverage for object-filter parsing used by streaming analysis.
-// note: if this file changes, keep internal/analyzer/README.md synchronized.
 package analyzer
 
 import "testing"

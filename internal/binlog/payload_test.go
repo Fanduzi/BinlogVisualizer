@@ -1,8 +1,4 @@
 // Package binlog verifies transaction-payload expand and related physical-kind mapping.
-// input: decoded TransactionPayloadEvent values and the committed MySQL 8.0.36 compressed dialect fixture.
-// output: assertions that inner ROW images keep INSERT/UPDATE/DELETE kinds, a successful expand does not emit the wrapper as unmapped, expanded inners share the wrapper's file-relative span once, and payload TIMESTAMP strings are rewritten to UTC while DATETIME stays put.
-// pos: parser admission seam for #80 wrapper file-span accounting (ParseFiles on the compressed fixture; decoded-payload expand is not the admission ticket).
-// note: if this file changes, update this header and README.md.
 package binlog
 
 import (

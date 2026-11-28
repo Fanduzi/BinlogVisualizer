@@ -1,7 +1,4 @@
 // Package trend selects trend summary findings from multi-snapshot results.
-// input: computed trend Result metrics (pattern trends, table trends, insights).
-// output: deterministic list of TrendFinding values capped at 5.
-// pos: trend summary builder between result construction and renderer output.
 package trend
 
 import (

@@ -1,8 +1,4 @@
 // Package binlogviz wires analyze's remote replication input: flag validation, connect, and parser injection.
-// input: --host/--user/--start-file/--start-gtid and friends plus BINLOGVIZ_MYSQL_PASSWORD.
-// output: a validated remote.Config, the opened Source, the synthetic remote:// origin path, the stream boundary, and manifest file coverage.
-// pos: command-layer remote mode. clierr kinds and i18n live here; protocol detail stays in internal/remote.
-// note: if this file changes, update this header and module README.md.
 package binlogviz
 
 import (

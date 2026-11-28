@@ -1,8 +1,4 @@
 // Package compare verifies HTML compare output sections and localized context.
-// input: fixture-backed compare reports and built CompareResult values.
-// output: assertions for compare HTML sections, byte-coverage labels, and regression-sensitive content.
-// pos: renderer regression coverage for the compare HTML output path.
-// note: if this file changes, keep internal/compare/README.md synchronized.
 package compare
 
 import (

@@ -1,8 +1,4 @@
 #!/usr/bin/env bash
-# input: a release version (vX.Y.Z), an optional git ref (default: the working tree), and the repo's release surfaces
-# output: one line per check; exit 1 when any release surface is missing or stale for that version
-# pos: release-prep gate run by `make release-check` and by release.yml before anything is built
-# note: if this file changes, update this header and scripts/README.md.
 set -euo pipefail
 
 usage() {

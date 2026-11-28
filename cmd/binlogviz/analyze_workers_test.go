@@ -1,7 +1,4 @@
 // Package binlogviz verifies parallel file probing helpers used by analyze discovery planning.
-// input: binlog path lists and injectable probe functions with controlled latency or failures.
-// output: regression coverage for deterministic output ordering, worker throttling, and error propagation.
-// pos: focused Task 4 worker-pool test layer before main analyze command integration.
 package binlogviz
 
 import (

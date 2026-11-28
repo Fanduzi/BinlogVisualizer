@@ -1,8 +1,4 @@
 // Package analyzer keeps a sorted, merged list of sequence ranges in chunks.
-// input: sequence numbers in any order.
-// output: disjoint ranges with adjacent numbers merged, iterated in order; optionally the label changes inside ranges and a lower bound for adding a number under a second label.
-// pos: storage for the matched GTID set (#379); an insert costs O(log n + chunk), so out-of-order input is not quadratic.
-// note: if this file changes, update this header and module README.md.
 package analyzer
 
 import "sort"

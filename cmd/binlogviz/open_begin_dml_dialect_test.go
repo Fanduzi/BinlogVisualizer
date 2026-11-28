@@ -1,8 +1,4 @@
 // Package binlogviz verifies the open BEGIN+DML dialect fixture at the analyze command.
-// input: runAnalysis / the analyze command on internal/binlog/testdata/mysql-8.0.46-open-begin-dml.binlog, and on a prefix that stops at the later GTID.
-// output: exit 1 and one Error line naming duration, rows, tables, and span; the prefix exits 0 and JSON keeps the open group.
-// pos: operator I/O for the #89 open-uncommitted path through the real parser.
-// note: if this file changes, update this header and module README.md.
 package binlogviz
 
 import (

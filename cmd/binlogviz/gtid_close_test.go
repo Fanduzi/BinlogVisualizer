@@ -1,8 +1,4 @@
 // Package binlogviz verifies GTID groups that DBAs close with plain ROLLBACK or XA END.
-// input: injected QUERY events through runAnalysisWithParser, ROW images, and a following business GTID.
-// output: exit 0 and the following business transaction for plain ROLLBACK and for XA END with no later XA close; zero-row ROLLBACK stays off the report; exit 1 open BEGIN, SAVEPOINT-not-a-close, and Ignored-only next-GTID errors; JSON open_explicit_groups when BEGIN reaches EOF.
-// pos: operator I/O seam for the plain-ROLLBACK and XA-END release rules.
-// note: if this file changes, update this header and module README.md.
 package binlogviz
 
 import (

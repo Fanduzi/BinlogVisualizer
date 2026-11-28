@@ -1,8 +1,4 @@
 // Package binlogviz validates richer DBA-oriented analyze corpus scenarios beyond the baseline product checks.
-// input: deterministic SQL corpus scenarios covering mixed event bursts, DDL, multi-file evidence, and transaction rankings.
-// output: regression coverage that stronger corpus fixtures surface operation mix, hot-table skew, and distinct largest/longest/widest evidence.
-// pos: command-layer product tests that harden analyze semantics against toy-only corpora.
-// note: if this file changes, update this header and module README.md.
 package binlogviz
 
 import (

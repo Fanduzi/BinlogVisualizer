@@ -1,8 +1,4 @@
 // Package binlog turns a decoded numeric cell into the value MySQL stored.
-// input: a go-mysql row value and the binlog real type.
-// output: signed and unsigned integer text, a BIT integer, and a BIT SQL literal.
-// pos: row-image capture and flashback literals. MEDIUMINT is 24 bits inside an int32.
-// note: if this file changes, update this header and README.md.
 package binlog
 
 import (

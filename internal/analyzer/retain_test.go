@@ -1,8 +1,4 @@
 // Package analyzer verifies which transaction groups become report transactions.
-// input: Analyzer.Analyze sequences that mix ROW images, XA identity, GTID-started DDL, XA END, and XA ROLLBACK.
-// output: assertions that the report keeps recovery XA evidence, omits DDL-only groups, closes on XA ROLLBACK, keeps XA END with a later XA PREPARE, and releases XA END or plain ROLLBACK before the next GTID.
-// pos: test surface for ADR-0002 at the Analyzer interface, not the grouping state machine.
-// note: if this file changes, update this header and README.md.
 package analyzer
 
 import (

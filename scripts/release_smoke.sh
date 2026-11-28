@@ -1,9 +1,4 @@
 #!/usr/bin/env bash
-# input: a packed release tar.gz produced by scripts/pack_release_archive.sh.
-# output: non-zero exit if the archive is missing the binary/sample/plan, if version --format json is not a versioned document (or, with BINLOGVIZ_SMOKE_EXPECT_COMMIT / BINLOGVIZ_SMOKE_REQUIRE_COMMIT, lacks the expected commit), or if analyze/compare/trend/workflow fail on the bundled fixture.
-# pos: maintainer smoke path that proves a GitHub Release extract works without a git clone.
-# note: if this file changes, update this header and scripts/README.md.
-
 set -euo pipefail
 
 archive="${1:-}"

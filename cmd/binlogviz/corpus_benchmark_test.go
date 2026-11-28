@@ -1,8 +1,4 @@
 // Package binlogviz benchmarks analyze streaming over DBA-oriented SQL corpus workloads.
-// input: deterministic sql-corpus raw events expanded into larger multi-minute, multi-file workloads.
-// output: benchmark evidence for mixed INSERT/UPDATE/DELETE, DDL, and transaction-evidence analyze paths.
-// pos: command-layer performance guardrail between tiny fixture smoke tests and synthetic one-table stress tests.
-// note: if this file changes, update this header and module README.md.
 package binlogviz
 
 import (

@@ -1,8 +1,4 @@
 // Package report renders self-contained HTML reports from bounded analysis results.
-// input: analyzer-produced AnalysisResult values plus optional SQL context presentation controls.
-// output: single self-contained HTML file with embedded ECharts, dark OLED theme, inline CSS.
-// pos: HTML renderer for the CLI output path after analyzer Finalize.
-// note: if this file changes, update this header and module README.md.
 package report
 
 import (

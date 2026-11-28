@@ -1,8 +1,4 @@
 // Package report verifies JSON rendering stability and SQL context presentation modes.
-// input: synthetic AnalysisResult fixtures with provenance, XA identity, and bounded transaction query context variations.
-// output: regression coverage for report-v3 identity fields, producer sets, counted event-byte diagnostics, optional Ignored QUERY counts, and summary/off/full JSON SQL contracts.
-// pos: JSON renderer regression suite guarding script-facing output contracts.
-// note: if this file changes, update this header and module README.md.
 package report
 
 import (

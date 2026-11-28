@@ -1,7 +1,3 @@
-// input: workflow manifests and plans, reports and snapshots built in temp dirs.
-// output: #277 follow-up contract: broken manifests are corrupt (5), only a legacy or newer version marker is unsupported (9), deliberate resume refusals are refused (6) with details.reason, and invalid plans carry details.reason=invalid_plan.
-// pos: guard for ADR 0009 §2 after QA round 2 on #284.
-// note: if this file changes, update this header and module README.md.
 package binlogviz
 
 import (

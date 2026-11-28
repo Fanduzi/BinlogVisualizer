@@ -1,9 +1,4 @@
 // Package binlogviz parses analyze's --start/--end time flags.
-// input: RFC3339 or YYYY-MM-DD HH:MM:SS flag text and a --tz location.
-// output: the resolved instants, or a usage error for an offset past 14:00,
-// offset minutes outside 00/30/45, or a local-time gap/overlap in the zoneless form.
-// pos: CLI orchestration helper for analyze.go.
-// note: if this file changes, update this header and module README.md.
 package binlogviz
 
 import (

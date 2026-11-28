@@ -1,10 +1,6 @@
 //go:build cgo
 
 // Package detailstore exercises the DuckDB adapter: schema, batching, hydration, and benchmarks.
-// input: in-process DuckDB files under t.TempDir().
-// output: adapter guarantees the analyzer relies on through the detail-store interface.
-// pos: adapter tests live with the package; cross-store contract tests stay in internal/analyzer.
-// note: if this file changes, keep this header and README.md synchronized.
 package detailstore
 
 import (

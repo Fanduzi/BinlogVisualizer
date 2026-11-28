@@ -1,7 +1,4 @@
 // Package compare builds evidence refs that link findings back to report sections.
-// input: a CompareResult with populated findings and section data.
-// output: deterministic evidence_refs attached to each CompareFinding.
-// pos: evidence ref builder called after key findings are constructed.
 package compare
 
 // buildCompareEvidenceRefs attaches evidence refs to each finding in the result.

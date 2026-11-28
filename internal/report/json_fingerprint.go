@@ -1,11 +1,4 @@
 // Package report renders the statement fingerprint ranking for JSON reports.
-// input: model.StatementFingerprint groups from the analyzer plus the SQL
-// context mode.
-// output: the statement_fingerprints array entries: fingerprint text, bounded
-// sample (omitted under --sql-context off), statement/row counts, row share,
-// and per-table row attribution (ADR 0026).
-// pos: JSON projection of the fingerprint ranking beside patterns in json.go.
-// note: if this file changes, update this header and module README.md.
 package report
 
 import "binlogviz/internal/model"

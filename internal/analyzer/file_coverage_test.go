@@ -1,7 +1,4 @@
 // Package analyzer verifies file coverage normalization helpers for selected and skipped binlog files.
-// input: file probes, reason overrides, and raw coverage item slices.
-// output: regression coverage for path sorting, reason assignment, and defensive copying.
-// pos: contract tests for later Analyzer diagnostics wiring without changing command-layer selection code.
 package analyzer
 
 import (

@@ -1,8 +1,4 @@
 // Package binlogviz plans analyze discovery work from probed binlog time coverage.
-// input: sorted candidate binlog paths, per-file probe metadata, requested time windows, and worker limits.
-// output: narrowed analyzePlan values with overlapping files plus one adjacent boundary-evidence file per bounded side.
-// pos: CLI discovery planning layer between filesystem candidate enumeration and parse/analyze execution.
-// note: if this file changes, update this header and README.md.
 package binlogviz
 
 import (

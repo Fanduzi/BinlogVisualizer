@@ -1,8 +1,4 @@
 // Package analyzer verifies transaction reconstruction behavior from normalized events.
-// input: synthetic normalized events including MySQL/MariaDB provenance, XA/DDL boundaries, row intent, and row counts.
-// output: assertions for canonical GTID integrity, consecutive DDL GTID isolation, provenance, XA boundaries, operation intent, row totals, table maps, and commit-stamped GTID duration.
-// pos: focused regression coverage for analyzer transaction assembly helpers.
-// note: if this file changes, keep internal/analyzer/README.md synchronized.
 package analyzer
 
 import (

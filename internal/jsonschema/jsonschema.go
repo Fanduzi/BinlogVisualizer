@@ -1,9 +1,5 @@
 // Package jsonschema builds a JSON Schema document from the Go value encoding/json
 // would marshal, and checks a document against that schema.
-// input: a value whose type is the JSON object a command prints, plus the version key that object carries.
-// output: a Draft 2020-12 schema with additionalProperties false on every struct, and a validator for one instance.
-// pos: the schema published for every versioned JSON output (ADR 0017). Commands do not hand-write a second field list. A command that prints two shapes uses Union when they share required keys, or OneOf when a union would drop a shape's required keys.
-// note: if this file changes, update docs/adr/0017-json-schema-and-display-timezone.md.
 package jsonschema
 
 import (

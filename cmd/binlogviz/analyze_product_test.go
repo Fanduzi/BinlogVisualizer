@@ -1,8 +1,4 @@
 // Package binlogviz validates DBA-oriented analyze report behavior using deterministic SQL corpus scenarios.
-// input: synthetic raw-event corpus files, analyzer defaults, and report renderers under test.
-// output: regression coverage for detail-store report parity, scenario presence, diagnostics rankings, and text/HTML contracts.
-// pos: command-layer product test suite for analyze report semantics beyond single-fixture smoke tests.
-// note: if this file changes, update this header and module README.md.
 package binlogviz
 
 import (

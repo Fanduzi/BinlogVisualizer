@@ -1,11 +1,4 @@
 // Package redo rotates the emitted script into bounded part files (ADR 0025).
-// input: the split spec (max statements per file) and the staged record stream.
-// output: part-NNNNNN.sql files inside the staging directory, each a complete
-// script — session preamble, USE context, BEGIN for groups that continue —
-// plus a MANIFEST in apply order.
-// pos: the file-boundary half of the emit layer; emit.go owns the per-record
-// rotation decision.
-// note: if this file changes, update this header and module README.md.
 package redo
 
 import (

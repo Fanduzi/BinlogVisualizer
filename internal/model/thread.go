@@ -1,8 +1,4 @@
 // Package model defines session-level write rankings for analyze reports.
-// input: per-transaction thread, server, actor, schema, and workload totals.
-// output: ThreadStats ranked by rows, events, bytes, or transactions.
-// pos: shared result-model layer between streaming aggregation and report renderers.
-// note: if this file changes, keep internal/model/README.md synchronized.
 package model
 
 // Ranking keys for Top Threads. Rows win when any session wrote rows.

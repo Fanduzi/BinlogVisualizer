@@ -1,8 +1,4 @@
 // Package binlogviz benchmarks the real streaming command path over fixture-backed and synthetic workloads.
-// input: real parser fixtures and synthetic RawEvent streams that feed normalize->Consume->Finalize with DuckDB temp stores.
-// output: benchmark evidence for parser+normalize+streaming analyze throughput on Stage 5 workloads.
-// pos: command-layer benchmark suite covering the production streaming and DuckDB path instead of slice-based wrappers.
-// note: if this file changes, update this header and module README.md.
 package binlogviz
 
 import (

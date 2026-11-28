@@ -1,8 +1,4 @@
 // Package analyzer ranks sessions while transactions stream through the report aggregator.
-// input: retained transactions that carry thread id, server id, actor, schema, rows, events, and bytes.
-// output: one ThreadStats per session, ordered by rows when any session wrote rows, otherwise by events, bytes, or transactions.
-// pos: streaming session rollup used by ReportAggregator; it does not retain every transaction.
-// note: if this file changes, keep internal/analyzer/README.md synchronized.
 package analyzer
 
 import (

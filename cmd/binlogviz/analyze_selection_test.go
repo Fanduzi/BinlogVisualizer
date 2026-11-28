@@ -1,8 +1,4 @@
 // Package binlogviz tests analyze selection contracts through the CLI and streaming pipeline.
-// input: analyze commands, synthetic parser events, position/GTID selectors, and report renderers.
-// output: regressions for exact position boundaries, transaction-group GTID filtering, no-data, and report evidence.
-// pos: public analyze selection acceptance coverage for issue #52.
-// note: if this file changes, update this header and module README.md.
 package binlogviz
 
 import (

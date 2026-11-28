@@ -1,8 +1,4 @@
 // Package binlogviz verifies the FLUSH TABLES dialect fixture at the analyze command I/O seam.
-// input: runAnalysis on internal/binlog/testdata/mysql-8.0.46-flush-tables.binlog through the real parser.
-// output: exit 0, one business transaction on the following GTID, empty DDL timeline for FLUSH TABLES.
-// pos: operator I/O check for ADR-0003 admission of FLUSH TABLES; ParseFiles is exercised by runAnalysis.
-// note: if this file changes, update this header and module README.md.
 package binlogviz
 
 import (

@@ -1,8 +1,4 @@
 // Package remote snapshots the server's binary log list at connect time.
-// input: the dump connection's SHOW BINARY LOGS result.
-// output: the ordered LogFile manifest and the file:pos start validation against it.
-// pos: the bounded-read contract (ADR 0021) — the last manifest row is where a remote analyze stops.
-// note: if this file changes, update this header and README.md.
 package remote
 
 import (

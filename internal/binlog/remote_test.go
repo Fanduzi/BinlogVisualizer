@@ -1,8 +1,4 @@
 // Package binlog tests the remote frame parser against real fixture bytes.
-// input: fixture binlog frames replayed through a fake FrameSource, with crafted ROTATE frames for boundary cases.
-// output: parity with the file parser on event content, boundary stop behavior, and CorruptEventError on hostile frames.
-// pos: unit tests for remote.go; the FrameSource seam keeps them network-free (ADR 0021).
-// note: if this file changes, update this header and README.md.
 package binlog
 
 import (

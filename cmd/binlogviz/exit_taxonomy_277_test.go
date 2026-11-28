@@ -1,7 +1,3 @@
-// input: CLI commands run in-process plus the cmd/binlogviz Go sources.
-// output: #277 exit-code contract: usage, input, corrupt and unsupported failures each get their own code, and no command returns an untyped error.
-// pos: guard for the ADR 0009 exit-code taxonomy.
-// note: if this file changes, update this header and module README.md.
 package binlogviz
 
 import (

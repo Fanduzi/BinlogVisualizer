@@ -1,8 +1,4 @@
 // Package compare verifies compare report loading and input validation behavior.
-// input: report-v0-v3 fixture JSON with optional workload identity/scope/provenance plus invalid payloads.
-// output: assertions for identity/scope persistence, compatible decoding without fabricated legacy metadata, and explicit shape/version errors.
-// pos: regression coverage for the compare input loading boundary.
-// note: if this file changes, keep internal/compare/README.md synchronized.
 package compare
 
 import (

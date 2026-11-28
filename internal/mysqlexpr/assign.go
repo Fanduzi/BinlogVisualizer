@@ -1,9 +1,4 @@
 // Package mysqlexpr: the column-assignment half of generated-column checking.
-// input: the evaluated expression GenVal, the logged literal, and the column type.
-// output: a match, a mismatch, or unverified when assignment semantics are not
-// modelled (a non-strict truncation, a fraction carry into the seconds field).
-// pos: comparison helpers for expr.go. Flashback-only module; analyze does not call it.
-// note: if this file changes, update this header and module README.md.
 package mysqlexpr
 
 import (

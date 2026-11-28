@@ -1,8 +1,4 @@
 // Package binlogviz verifies stable command-level golden outputs.
-// input: comparable report-v3 and explicitly legacy compare/trend fixtures plus workflow, snapshot, clean, status, and export fixtures.
-// output: golden regression coverage for structured comparability, guarded legacy narratives, raw deltas, and existing command contracts.
-// pos: end-to-end serialized-output suite spanning CLI commands and committed golden artifacts.
-// note: if this file changes, update this header and cmd/binlogviz/README.md.
 package binlogviz
 
 import (

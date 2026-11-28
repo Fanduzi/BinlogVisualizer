@@ -1,12 +1,5 @@
 // Package analyzer verifies statement fingerprints against real MySQL 8.0
 // fixtures that carry Rows_query_log_event text.
-// input: testdata/mysql-8.0.46-dml-minimal.binlog (Rows_query on) and
-// testdata/mysql-8.0.46-check-table.binlog (no Rows_query).
-// output: the same normalized statement ranking the CLI surfaces on text,
-// JSON, and CSV — proving the capture path works on real binlog bytes.
-// pos: fixture-level regression for fingerprint.go plus the builder seam in
-// transactions.go (ADR 0026).
-// note: if this file changes, update this header and README.md.
 package analyzer
 
 import (

@@ -1,7 +1,4 @@
 // Package report renders the row-image part of the analyze JSON document.
-// pos: jsonRowImage and its converters, split out of json.go to keep it inside
-// the file ceiling.
-// note: if this file changes, update this header and module README.md.
 package report
 
 import (

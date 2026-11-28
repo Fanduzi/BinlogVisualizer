@@ -1,9 +1,4 @@
 // Package mysqlexpr parses the table definitions a schema file supplies.
-// pos: primary-key capture shared by CREATE and ALTER parsing (ADR 0030).
-// input: one CREATE TABLE body, or one ALTER action.
-// output: columns marked with the key they declare, and the predicate that
-// tells a key-changing ALTER from one that leaves the key alone.
-// note: if this file changes, update this header and README.md.
 package mysqlexpr
 
 import "strings"

@@ -1,12 +1,5 @@
 // Package binlogviz runs --thread-id against a live MySQL server, gated on
 // BINLOGVIZ_FLASHBACK_E2E like the other server tests (ADR 0027).
-// input: a local MySQL 8.0 with FULL row image, two client sessions whose
-// CONNECTION_ID()s are captured in the same batch as their writes.
-// output: analyze keeps only the requested connection's transactions and
-// flashback emits undo only for that connection's rows.
-// pos: live-server e2e for the --thread-id flag; unit and fixture tests own
-// the rest.
-// note: if this file changes, update this header and module README.md.
 package binlogviz
 
 import (

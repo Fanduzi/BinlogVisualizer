@@ -1,8 +1,4 @@
 // Package binlog probes file-level metadata from local MySQL binlog files.
-// input: binlog file paths and parser-emitted raw event timestamps.
-// output: reusable per-file size and event-time summaries for later planning and diagnostics work.
-// pos: lightweight metadata scan layer that avoids coupling planner/report features to parser internals.
-// note: if this file changes, update this header and module README.md.
 package binlog
 
 import (

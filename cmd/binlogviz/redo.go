@@ -1,8 +1,4 @@
 // Package binlogviz defines the redo CLI command: forward (redo) SQL output.
-// input: the same four input modes and selector/filter flags as analyze (positional files, stdin -, --from-dir with --prefix or --index-file, --host remote), plus --schema-file for MINIMAL-metadata name and type-fact resolution.
-// output: replayable SQL staged in a temp file and copied to stdout only after parse, planning, and rendering all succeed; refusals leave nothing on stdout (ADR 0022).
-// pos: command-layer orchestration reusing the analyze pipeline; report rendering is skipped — the redo branch returns before it, like flashback.
-// note: if this file changes, update this header and module README.md.
 package binlogviz
 
 import (

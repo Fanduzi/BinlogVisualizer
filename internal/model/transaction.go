@@ -1,8 +1,4 @@
 // Package model defines reconstructed transaction contracts and bounded SQL context.
-// input: retained event-window evidence, physical boundaries, producer/transaction provenance, XA identity, and normalized SQL metadata.
-// output: provenance-aware Transaction completeness/replay-span and QueryContext contracts reused across analysis and reporting, including optional MySQL 8 commit timestamps and the transaction-start byte.
-// pos: shared transaction model layer between analyzer reconstruction and renderer output.
-// note: if this file changes, keep internal/model/README.md synchronized.
 package model
 
 import "time"

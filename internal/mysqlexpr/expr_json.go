@@ -1,8 +1,4 @@
 // Package mysqlexpr: the JSON side of the generated-column value domain.
-// input: a JSON text GenVal and a constant path or literal from the logged SQL.
-// output: extracted and unquoted GenVals, and equality on the parsed node tree using MySQL's number handling: JSON numbers compare by value (-0 is 0), fixed-point when the literal is not a float.
-// pos: value helpers for expr.go and eval.go. Flashback-only module; analyze does not call it.
-// note: if this file changes, update this header and module README.md.
 package mysqlexpr
 
 import (

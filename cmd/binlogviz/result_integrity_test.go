@@ -1,8 +1,4 @@
 // Package binlogviz verifies cross-section result integrity for real analyze output.
-// input: real fixture-backed analyze JSON rendered by the command path.
-// output: semantic invariant checks spanning summary, tables, transactions, patterns, minutes, and warnings.
-// pos: command-layer regression suite guarding result correctness beyond simple shape validation.
-// note: if this file changes, update this header and module README.md.
 package binlogviz
 
 import (

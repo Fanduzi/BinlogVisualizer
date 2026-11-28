@@ -1,12 +1,4 @@
 // Package mysqlexpr: logged SQL literal decoding.
-// input: one literal string from a FULL row image (or a schema dump).
-// output: the typed GenVal the checkers evaluate, plus the column-name to
-// value environment a row's literals build. A literal that cannot be read
-// exactly is not a value: it yields ok=false or the genBad cell a check
-// refuses to match on.
-// pos: beside expr.go; the generated checker and the --where predicate
-// (where.go's LiteralCell) share this decode.
-// note: if this file changes, update this header and module README.md.
 package mysqlexpr
 
 import (

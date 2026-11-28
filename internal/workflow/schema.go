@@ -1,7 +1,3 @@
-// input: the structs workflow describe, status, and clean marshal as JSON, plus the failure object describe prints when a plan does not load.
-// output: published JSON Schemas. schema_version is injected by the command, so the caller passes it. Describe is a oneOf so the success object's required keys stay required.
-// pos: schemas derived from the workflow document types (ADR 0017).
-// note: if this file changes, update docs/adr/0017-json-schema-and-display-timezone.md.
 package workflow
 
 import "binlogviz/internal/jsonschema"

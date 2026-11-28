@@ -1,8 +1,4 @@
 // Package analyzer: SQL-planner wiring shared by undo (flashback) and redo.
-// input: normalized events plus the txnBuilder's open-group position.
-// output: Observe calls on every scanned event, Note on retained events, and NoteSkipped on row events a filter dropped — the seam both planners consume (ADR 0013, ADR 0022).
-// pos: the planner fan-out lives here so consume and reset stay small; flashback and redo are mutually exclusive via Options.
-// note: if this file changes, update this header and module README.md.
 package analyzer
 
 import (

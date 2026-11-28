@@ -1,8 +1,4 @@
 // Package trend renders self-contained HTML trend reports.
-// input: deterministic trend Result values with structured comparability evidence plus localized labels and embedded chart assets.
-// output: trend HTML pages leading with any narrative guard and visible evidence before raw summary cards, charts, drilldowns, and replay evidence.
-// pos: HTML renderer used by the trend command output path.
-// note: if this file changes, keep internal/trend/README.md synchronized.
 package trend
 
 import (

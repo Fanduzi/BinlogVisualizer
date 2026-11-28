@@ -1,8 +1,4 @@
 // Package compare preserves transaction evidence from analyze reports.
-// input: compare InputTransaction values decoded from analyze JSON.
-// output: bounded evidence with retained spans and only explicitly trusted full-transaction replay commands.
-// pos: shared compare/trend conversion seam before result and HTML rendering.
-// note: if this file changes, keep internal/compare/README.md synchronized.
 package compare
 
 import (

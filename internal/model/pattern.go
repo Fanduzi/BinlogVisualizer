@@ -1,7 +1,4 @@
 // Package model defines the pattern-level workload summary contract for analyze results.
-// input: transaction-shape-derived aggregates produced after transaction reconstruction.
-// output: stable per-pattern metrics suitable for text/json rendering and later compare/trend extension.
-// pos: shared result-model layer between analyzer aggregation and report rendering.
 package model
 
 // PatternStats summarizes one repeated write transaction shape.

@@ -1,9 +1,5 @@
 // Package redo plans forward (redo) SQL: staging, schema binding, refusals,
 // transaction-boundary mirroring, and the streaming writer (ADR 0022).
-// input: normalized events from the analyzer, schema SQL, and the selection filters the analyzer already applies.
-// output: a replayable script staged to disk until the stream completes cleanly, then written forward.
-// pos: the planner. Analyzer holds one *Planner and does not keep redo fields. The undo-shaped spill, conflict, guard, and apply machinery of internal/flashback is deliberately not shared: redo is stream-shaped.
-// note: if this file changes, update this header and module README.md.
 package redo
 
 import (

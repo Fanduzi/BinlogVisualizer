@@ -1,7 +1,4 @@
 // Package model defines the statement-fingerprint contract for analyze results.
-// input: normalized Rows_query statement aggregates produced during streaming analysis.
-// output: stable per-fingerprint metrics suitable for text/json/csv rendering.
-// pos: shared result-model layer between analyzer aggregation and report rendering.
 package model
 
 // StatementFingerprint summarizes one literal-normalized write-statement text.

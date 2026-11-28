@@ -1,8 +1,4 @@
 // Package analyzer parses and matches transaction-group GTID selectors.
-// input: MySQL UUID sequence/range sets, or MariaDB domain-server-sequence identities and domain-server-first..last ranges.
-// output: canonical single-flavor include/exclude selectors with exclude-wins matching; anonymous groups never match an active selector.
-// pos: selector grammar and identity boundary used by Analyzer before retaining complete transaction groups.
-// note: if this file changes, update this header and module README.md.
 package analyzer
 
 import (

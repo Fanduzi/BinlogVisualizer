@@ -1,8 +1,4 @@
 // Package binlog copies JSON documents out of a row image before go-mysql replaces them with text.
-// input: a RowsEvent and its raw body, including a transaction-payload inner event whose parser did not keep the outer rows hook.
-// output: binary JSON documents stored on the original RowsEvent, or nothing when the walk cannot be trusted.
-// pos: flashback capture only. Analyze does not call it.
-// note: if this file changes, update this header and README.md.
 package binlog
 
 import (

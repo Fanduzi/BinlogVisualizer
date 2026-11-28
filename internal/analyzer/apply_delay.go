@@ -1,8 +1,4 @@
 // Package analyzer ranks replica apply delay from MySQL 8 commit timestamps.
-// input: retained transactions that already passed table, schema, time, position, GTID, and DML filters.
-// output: max, nearest-rank p95, peak minute, and a bounded list of the slowest transactions. Absent timestamps stay absent.
-// pos: report-aggregator helper for replica apply delay.
-// note: if this file changes, update this header and module README.md.
 package analyzer
 
 import (

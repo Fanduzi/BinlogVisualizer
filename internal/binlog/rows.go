@@ -1,8 +1,4 @@
 // Package binlog formats bounded ROW images from an already-decoded rows event.
-// input: go-mysql RowsEvent values, optional FULL row metadata (names, the SIGNEDNESS bitmap), and a per-event image cap.
-// output: model.RowImage values with NULL, integers (signed, unsigned, or both when signedness is absent; MEDIUMINT unsigned is 24 bits), decimals, BIT integers, strings, datetimes, JSON, and bounded hex blobs.
-// pos: parser helper used only when row-image capture is on.
-// note: if this file changes, update this header and README.md.
 package binlog
 
 import (

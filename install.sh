@@ -1,9 +1,4 @@
 #!/bin/sh
-# input: optional --version, --bin-dir, --no-verify, and --dry-run flags plus a GitHub Releases endpoint that serves tagged archives and checksums.
-# output: installs the matching release artifact into the requested bin directory after a sha256 check, or prints the resolved download plan in dry-run mode.
-# pos: minimal release-install helper that prefers GitHub Release artifacts while keeping go build/go install as documented fallbacks.
-# note: if this file changes, update README.md and release workflow docs to keep install instructions aligned.
-
 set -eu
 
 REPO="Fanduzi/BinlogVisualizer"

@@ -2,10 +2,6 @@
 // binlog_row_metadata=MINIMAL — a schema definition supplies the names and
 // row-metadata facts the table map lacks, but only after every comparable
 // fact is validated (ADR 0022).
-// input: one parsed schema column and the binlog's per-column descriptor.
-// output: a diff string when the facts contradict, or the filled descriptor.
-// pos: MINIMAL-merge helpers beside schema.go's ValidateSchemaRow; split out so schema.go stays inside the line ceiling.
-// note: if this file changes, update this header and module README.md.
 package mysqlexpr
 
 import "binlogviz/internal/model"

@@ -1,8 +1,4 @@
 // Package report writes one analyze report.
-// input: a finished AnalysisResult, presentation options, and a format name.
-// output: text, JSON, Markdown, or HTML written to a writer. An unknown format writes nothing. A listed format with no case returns an unhandled-format error and writes nothing.
-// pos: the format dispatch under the analyze command. The view is built before the switch. The switch has no default arm.
-// note: if this file changes, update this header and README.md.
 package report
 
 import (

@@ -1,8 +1,4 @@
 // Package compare evaluates explicit workload comparability for compare and trend narratives.
-// input: named report-v0-v3 inputs with workload IDs, object/selector scopes, producer provenance, schema evidence, and transaction completeness counts.
-// output: deterministic comparable/not_comparable/unknown verdicts, stable reason codes, selector-visible evidence, and one guard finding for unsafe narratives.
-// pos: shared safety gate between report decoding and compare/trend causal finding construction.
-// note: if this file changes, update this header and internal/compare/README.md.
 package compare
 
 import (

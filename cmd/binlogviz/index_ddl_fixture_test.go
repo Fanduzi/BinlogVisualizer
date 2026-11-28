@@ -1,8 +1,4 @@
 // Package binlogviz verifies index DDL from a MySQL 8.0.46 ROW+GTID binlog.
-// input: runAnalysis on internal/binlog/testdata/mysql-8.0.46-index-ddl.binlog through the real parser.
-// output: CREATE/DROP INDEX, including UNIQUE and FULLTEXT, land on the table after ON; a selected session database does not replace a qualified name; --include-table keeps those statements.
-// pos: operator I/O check that index DDL is not reported as a fake table named after the index.
-// note: if this file changes, update this header and module README.md.
 package binlogviz
 
 import (

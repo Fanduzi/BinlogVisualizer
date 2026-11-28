@@ -1,8 +1,4 @@
 // Package report formats bounded row images for text, markdown, and HTML.
-// input: transactions that may carry decoded ROW images, plus SQL-context and --show-rows presentation flags.
-// output: one-line cell renderings (DELETE before-image, UPDATE changed columns, INSERT after-image) and the notes for missing names or suppressed values.
-// pos: shared row-image presentation helper for the analyze renderers.
-// note: if this file changes, update this header and module README.md.
 package report
 
 import (

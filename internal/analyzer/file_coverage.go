@@ -1,8 +1,4 @@
 // Package analyzer normalizes file coverage selections into deterministic model.Diagnostics payloads.
-// input: binlog file probes plus selected/skipped coverage items with reason annotations.
-// output: sorted model.FileCoverageItem slices and assembled model.FileCoverage values.
-// pos: analyzer-side coverage normalization layer used by later planner/report integration.
-// note: if this file changes, update this header and README.md.
 package analyzer
 
 import (
