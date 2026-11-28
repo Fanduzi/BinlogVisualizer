@@ -1,9 +1,5 @@
 // Package detailstore persists optional analysis details behind the analyzer's
 // detail-store interface; default reports do not open DuckDB.
-// input: completed transactions, minute buckets, alerts, and transaction keys needing SQL hydration.
-// output: DuckDB-backed detail persistence when CGO is enabled, plus the record DTO the analyzer writes.
-// pos: the DuckDB adapter seam of ADR 0012; analyzer sees the interface, cmd injects the store.
-// note: if this file changes, keep this header and module README.md synchronized.
 package detailstore
 
 import (

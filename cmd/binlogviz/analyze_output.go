@@ -1,8 +1,4 @@
 // Package binlogviz resolves analyze HTML destinations for TTY files, redirects, and --output.
-// input: analyze input paths, discovery mode, --output flag, format, cwd, and whether stdout is a TTY.
-// output: file vs stdout destination, atomic HTML writes, and stderr save confirmation for files.
-// pos: CLI output-destination layer between analyze flag parsing and HTML report rendering.
-// note: if this file changes, update this header and module README.md.
 package binlogviz
 
 import (

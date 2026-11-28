@@ -1,8 +1,4 @@
 // Package report verifies opt-in text rendering for write-shape pattern drilldowns.
-// input: synthetic AnalysisResult values with selected pattern drilldown evidence.
-// output: regression coverage for hidden-by-default and explicit pattern detail rendering.
-// pos: text report detail-mode tests for pattern drilldown evidence.
-// note: if this file changes, keep internal/report/README.md synchronized.
 package report
 
 import (

@@ -1,8 +1,4 @@
 // Package report builds copy-paste mysqlbinlog commands from trusted full-transaction replay spans.
-// input: analyzer-produced Transaction replay metadata plus per-transaction/report Format Description server-version evidence.
-// output: a provenance-correct full-transaction mysqlbinlog or mariadb-binlog command, or empty when replay is untrusted/unusable, plus retained span formatting.
-// pos: shared helper for text, JSON, and HTML Copy so #23 never invents --start-position.
-// note: if this file changes, keep internal/report/README.md synchronized.
 package report
 
 import (

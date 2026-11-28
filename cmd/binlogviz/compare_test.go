@@ -1,8 +1,4 @@
 // Package binlogviz verifies compare command modes and report rendering integration.
-// input: file and snapshot report-v3 fixtures with explicit workload identity/scope plus invalid and legacy command arguments.
-// output: regression coverage for compare CLI validation, loading, structured comparability output, and file/snapshot behavior.
-// pos: command-layer compare suite across Cobra parsing, snapshot storage, compare building, and render dispatch.
-// note: if this file changes, update this header and cmd/binlogviz/README.md.
 package binlogviz
 
 import (

@@ -1,8 +1,4 @@
 // Package analyzer admits CHECK TABLE and SET ROLE as ADMIN from committed dialect fixtures.
-// input: ParseFiles on the MySQL 8.0.46 CHECK TABLE and SET ROLE binlogs, then NormalizeRawEvent and Analyzer.Consume.
-// output: analyze success, ADMIN close of each maintenance GTID-started non-explicit group, one following business transaction with one row, no DDL leak, no maintenance report transaction.
-// pos: ADR-0003 admission seam for CHECK TABLE and SET ROLE; synthetic RawEvent lists cannot admit these verbs.
-// note: if this file changes, update this header and README.md.
 package analyzer
 
 import (

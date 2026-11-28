@@ -1,8 +1,4 @@
 // Package binlog formats exact SQL literals from an already-decoded rows event.
-// input: go-mysql RowsEvent values, the binary JSON documents captured beside that decode, and FULL row metadata (names, the SIGNEDNESS bitmap, collation, enum/set members, primary key). Signedness counts YEAR, which go-mysql v1.14 UnsignedMap skips.
-// output: model.FlashRow values for undo SQL, or a problem that names why a row cannot be rendered exactly. JSON is rebuilt from the binary document. Character columns that are not utf8mb4 use a charset introducer and hex bytes; the charset comes from the MySQL or MariaDB collation id (charsetOfCollation). BINARY(n) hex is padded to n bytes with 0x00; VARBINARY, BLOB, and CHAR are not. ENUM is the member index and SET is the bitmask. MEDIUMINT unsigned is the low 24 bits. BIT is a b'...' literal of the column width. Each row carries TABLE_MAP column metadata for a schema-file check, and NonStrict when an ENUM value is index 0.
-// pos: parser helper used only when flashback capture is on. It reuses the decoded row images from the same RowsEvent as display capture.
-// note: if this file changes, update this header and README.md.
 package binlog
 
 import (

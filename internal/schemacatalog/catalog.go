@@ -1,8 +1,4 @@
 // Package schemacatalog: the schema catalog answers "which definition does flashback use for db.table, and why".
-// input: --schema-file text (mysqldump --no-data, SHOW CREATE TABLE, mysql --batch rows; USE, Database: headers and --schema-file-db), then every table map and DDL statement of the parsed binlogs in order, including ones later excluded by GTID or time.
-// output: a typed resolution per db.table (exact, case-fold, ambiguous, missing, refused with a reason) plus the schema warnings to print. Callers build every message from the resolution; the catalog never rewrites error text.
-// pos: flashback-only module. Analyze does not call it. Parsing helpers live in internal/mysqlexpr.
-// note: if this file changes, update this header, CONTEXT.md (Schema catalog) and docs/adr/0005-schema-catalog.md.
 package schemacatalog
 
 import (

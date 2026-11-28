@@ -1,7 +1,4 @@
 // Package analyzer verifies timeseries projection helpers built from minute, event, and transaction inputs.
-// input: aggregated minute buckets, normalized events, and finalized transactions.
-// output: regression coverage for chart-ready series projection, zero-filling, sorting, and transaction-size summaries.
-// pos: contract tests for future Analyzer timeseries integration without mutating existing aggregation paths.
 package analyzer
 
 import (

@@ -1,8 +1,4 @@
 // Package analyzer keeps the GTIDs a GTID selector matched as an interval set.
-// input: the canonical identity of every transaction read (observe, or read with keep for a matched one) and of each matched MySQL one (add).
-// output: selection.matched_gtid_set (MySQL uuid:1-4:6-9 per server UUID, MariaDB domain-server-seq or domain-server-first..last, per server or shared by the servers of a domain) and the matched transaction count.
-// pos: Analyzer selection evidence (#379, #381 QA F1); memory is O(intervals), not O(matches); every limit error takes its count from needed, after the stopping transaction is stored, and its message from the reason recorded in the tracker (ADR 0018, #390 QA).
-// note: if this file changes, update this header and module README.md.
 package analyzer
 
 import (

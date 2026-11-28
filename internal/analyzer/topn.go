@@ -1,8 +1,4 @@
 // Package analyzer keeps the best N items of a stream in rank order.
-// input: items in arrival order, a limit (0 = keep all) and a "better" order.
-// output: the kept items, best first; equal items keep arrival order, and at capacity the newest of the worst ties is dropped first (the v0.23.34 order).
-// pos: replaces linear insertion for top transactions (#252): O(log N) per add with a limit, O(1) without, one sort when read.
-// note: if this file changes, update this header and module README.md.
 package analyzer
 
 import (

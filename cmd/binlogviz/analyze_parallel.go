@@ -1,8 +1,4 @@
 // Package binlogviz coordinates bounded parallel parsing for multi-file analyze runs.
-// input: ordered binlog path lists, progress-capable parser implementations, and normalized-event consumers.
-// output: concurrent per-file parsing with deterministic file-order event delivery to the analyzer.
-// pos: command-layer parse pipeline between analyze orchestration and single-threaded analyzer consumption.
-// note: if this file changes, update this header and cmd/binlogviz/README.md.
 package binlogviz
 
 import (

@@ -1,8 +1,4 @@
 // Package analyzer covers the open BEGIN+DML path through ParseFiles.
-// input: testdata/mysql-8.0.46-open-begin-dml.binlog, and a prefix of that file that stops at the later GTID.
-// output: OpenBeginError naming duration, rows, tables, and file span; the EOF prefix keeps one open DML group.
-// pos: ParseFiles regression for the #89 open-uncommitted path. The fixture is MySQL 8.0.46 bytes with the first XID removed.
-// note: if this file changes, update this header and README.md.
 package analyzer
 
 import (

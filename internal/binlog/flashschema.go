@@ -1,10 +1,4 @@
 // Package binlog formats exact SQL literals from an already-decoded rows event.
-// pos: schema-definition resolver hook for undo capture (ADR 0030).
-// input: a table name and, when the binlog has no column names, a definition
-// supplied by --schema-file.
-// output: the ordered columns, their literal-rendering facts, and the
-// primary-key column indexes, or "not resolvable".
-// note: if this file changes, update this header and README.md.
 package binlog
 
 import (

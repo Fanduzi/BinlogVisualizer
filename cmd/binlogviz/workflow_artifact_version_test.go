@@ -1,7 +1,3 @@
-// input: a real workflow run whose compare or trend JSON artifact is rewritten to a schema_version this build does not know.
-// output: P2 guard (#282, ADR 0010): workflow status, resume and clean refuse with exit 9 (unsupported, details.reason unsupported_artifact_version), print nothing on stdout, and clean deletes nothing; known and legacy versions keep working.
-// pos: ADR 0010 consumer rule ("refuse a version it does not know"), the workflow counterpart of report_version handling in compare/trend/snapshot.
-// note: if this file changes, update this header and module README.md.
 package binlogviz
 
 import (

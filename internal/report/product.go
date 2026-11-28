@@ -1,8 +1,4 @@
 // Package report defines user-facing report presentation contracts.
-// input: analyzer results and CLI-selected report presentation options.
-// output: stable defaults, labels, and byte-coverage formatting helpers shared by text, JSON, and HTML renderers.
-// pos: report product contract layer used by renderer view-model builders.
-// note: if this file changes, keep internal/report/README.md synchronized.
 package report
 
 import (

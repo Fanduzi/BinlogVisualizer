@@ -1,8 +1,4 @@
 // Package redo keeps staged output records on disk, not in memory.
-// input: boundary, statement, comment, and row records in stream order.
-// output: the same records read forward, with binds and column lists restored from small intern tables.
-// pos: storage behind Planner (ADR 0022). Resident memory is one record; the staged file is unlinked at creation.
-// note: if this file changes, update this header and module README.md.
 package redo
 
 import (

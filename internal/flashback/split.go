@@ -1,11 +1,5 @@
 // Package flashback partitions the undo stream into per-table or
 // statement-bounded files, each a complete sealed guard script (ADR 0025).
-// input: the split spec and the staged row groups.
-// output: one file per unit inside the staging directory, written through
-// the same writeFlashbackScript seam the monolith uses.
-// pos: the enumeration and unit-filter half of the writer; render.go keeps
-// the per-script rendering untouched.
-// note: if this file changes, update this header and module README.md.
 package flashback
 
 import (

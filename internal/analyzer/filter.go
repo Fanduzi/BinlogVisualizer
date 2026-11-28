@@ -1,8 +1,4 @@
 // Package analyzer matches schema/table include and exclude filters against event identities.
-// input: analyzer.Options include/exclude schema and table lists, including SCHEMA.TABLE tokens.
-// output: EventFilter.Allow decisions used by streaming analysis before aggregation, and MayHoldTable / MayHoldSchema, the case-folding superset the flashback DDL refusal reads (ADR 0015).
-// pos: analyzer object-filter helper shared by Consume and tests.
-// note: if this file changes, update this header and module README.md.
 package analyzer
 
 import (

@@ -1,8 +1,4 @@
 // Package analyzer keeps a bounded ranking of primary keys touched by UPDATE and DELETE.
-// input: retained UPDATE and DELETE events whose primary key came from FULL row metadata.
-// output: the busiest keys, plus tables whose key is not in the binlog.
-// pos: streaming aggregator used by Analyzer; the map never grows past HotRowTrackLimit.
-// note: if this file changes, keep internal/analyzer/README.md synchronized.
 package analyzer
 
 import (

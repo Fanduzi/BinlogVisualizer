@@ -1,10 +1,4 @@
 // Package analyzer decides the transaction-group selectors (GTID, --thread-id).
-// input: in-window events of keyed groups plus the builder's merged per-group identities.
-// output: matched groups' events aggregated whole; unmatched and unattributed groups dropped.
-// pos: the group-selector seam — a GTID decision is fixed at the group opener, a thread-id
-// decision can only land once a QUERY-derived event merges the id, so pre-attribution
-// events are held per group (ADR 0027); the drain helpers re-check each finalized group.
-// note: if this file changes, update this header and module README.md.
 package analyzer
 
 import (

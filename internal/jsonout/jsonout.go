@@ -1,8 +1,4 @@
 // Package jsonout writes the versioned JSON documents binlogviz prints on stdout.
-// input: a payload that encodes to a JSON object, and that output's schema version.
-// output: indented JSON with "schema_version" as the first key (ADR 0010).
-// pos: the single place every non-analyze, non-plan JSON output gets its version key.
-// note: if this file changes, update docs/adr/0010-every-json-output-is-versioned.md.
 package jsonout
 
 import (

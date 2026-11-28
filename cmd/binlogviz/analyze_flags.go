@@ -1,8 +1,4 @@
 // Package binlogviz registers the analyze command's flag surface.
-// input: the cobra command under construction and its analyzeOptions target.
-// output: every analyze flag bound, including the remote input mode flags (ADR 0021).
-// pos: flag table for analyze.go; kept separate so the command body stays under the size ceiling.
-// note: if this file changes, update this header and module README.md.
 package binlogviz
 
 import (

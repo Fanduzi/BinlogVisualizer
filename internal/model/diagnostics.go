@@ -1,8 +1,4 @@
 // Package model defines DBA-facing diagnostics contracts for analyze reports.
-// input: file coverage, DDL events, ranked transactions, findings, guessed input format, Ignored QUERY counts, unmapped parser events, open explicit BEGIN groups, and Format Description server version.
-// output: Diagnostics and related evidence types reused by report renderers, including filtered event-byte coverage, optional Ignored QUERY counts, an optional open-explicit-group count, open uncommitted DML groups, committed duration buckets, byte-ranked transactions, and optional replica apply delay.
-// pos: shared diagnostics model between analyzer Finalize and text/JSON/HTML replay commands.
-// note: if this file changes, keep internal/model/README.md synchronized.
 package model
 
 import "time"

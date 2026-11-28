@@ -1,8 +1,4 @@
 // Package binlogviz covers DBA-facing analyze UX: filter misses vs bad files, snapshot format, and progress/error lines.
-// input: real ROW fixtures, truncated copies, and the process-level analyze command.
-// output: regression tests for distinct no-data vs bad-file results, snapshot-name format failures, and Error lines that do not share a progress line.
-// pos: command-layer regression suite for operator exit and stderr contracts.
-// note: if this file changes, update this header and module README.md.
 package binlogviz
 
 import (

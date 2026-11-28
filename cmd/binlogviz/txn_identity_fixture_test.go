@@ -1,8 +1,4 @@
 // Package binlogviz proves analyze reports keep transaction identity from a real binlog.
-// input: runAnalysis on mysql-8.0.46-flush-tables.binlog and minimal.binlog through the real parser.
-// output: text, JSON, Markdown, and HTML show server_id, thread_id, GTID, and xid when the file has them, and omit GTID and user@host when it does not.
-// pos: operator I/O check that identity survives the parser, not only hand-built events.
-// note: if this file changes, update this header and module README.md.
 package binlogviz
 
 import (

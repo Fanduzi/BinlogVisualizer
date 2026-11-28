@@ -1,8 +1,4 @@
 // Package analyzer defines optional transaction detail persistence backends.
-// input: completed transactions, minute buckets, alerts, and transaction keys needing SQL hydration.
-// output: no-op or DuckDB-backed detail persistence for optional drilldown use.
-// pos: storage boundary that keeps default report generation independent of DuckDB.
-// note: if this file changes, keep internal/analyzer/README.md synchronized.
 package analyzer
 
 import (

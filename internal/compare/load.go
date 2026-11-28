@@ -1,8 +1,4 @@
 // Package compare loads and validates compare input reports.
-// input: filesystem paths or bytes containing BinlogViz report-v0-v3 JSON.
-// output: validated InputReport values with legacy missing completeness normalized to unknown, or explicit read/decode/shape errors; a report marked diagnostics_mode summary|off is unsupported (9, reduced_diagnostics).
-// pos: compare command ingress before diff construction and rendering.
-// note: if this file changes, keep internal/compare/README.md synchronized.
 package compare
 
 import (

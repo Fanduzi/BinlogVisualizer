@@ -1,8 +1,4 @@
 // Package trend verifies trend diagnostic series construction and replay evidence.
-// input: synthetic ordered snapshot reports with diagnostic metrics and transaction spans.
-// output: assertions for trend metric values and preserved replay payloads.
-// pos: regression coverage for trend diagnostic build paths.
-// note: if this file changes, update this header and internal/trend/README.md.
 package trend
 
 import (

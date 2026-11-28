@@ -1,8 +1,4 @@
 // Package compare verifies human-readable compare rendering and byte coverage labels.
-// input: fixture-backed compare reports and built CompareResult values.
-// output: regression coverage for compare text sections, byte metrics, and snapshot context.
-// pos: renderer regression suite for the compare text output path.
-// note: if this file changes, update this header and internal/compare/README.md.
 package compare
 
 import (

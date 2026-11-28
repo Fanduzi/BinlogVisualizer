@@ -1,8 +1,4 @@
 // Package analyzer verifies minute bucket aggregation and table activity snapshots.
-// input: synthetic normalized events with timestamps, table names, and row counts.
-// output: assertions for minute bucket grouping and per-table activity rollups.
-// pos: focused regression coverage for analyzer minute aggregation helpers.
-// note: if this file changes, keep internal/analyzer/README.md synchronized.
 package analyzer
 
 import (

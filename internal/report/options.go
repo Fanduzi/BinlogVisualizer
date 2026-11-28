@@ -1,8 +1,4 @@
 // Package report defines presentation controls for text, JSON, markdown, and HTML analysis output.
-// input: CLI-selected presentation options and analyzer-produced complete analysis results.
-// output: normalized report rendering options with validated SQL context modes, diagnostics modes, output formats, and full-diagnostics archive options.
-// pos: renderer configuration layer between command flag parsing and text/JSON/markdown/HTML serializers.
-// note: if this file changes, update this header and module README.md.
 package report
 
 import (

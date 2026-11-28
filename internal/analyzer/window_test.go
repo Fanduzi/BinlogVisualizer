@@ -1,8 +1,4 @@
 // Package analyzer verifies inclusive event-window and adjacent-boundary behavior.
-// input: synthetic normalized events spanning window bounds, detail stores, filters, XA, and LOAD_DATA.
-// output: assertions for event-scoped totals, explicit completeness, safe replay spans, parity, and no-window compatibility.
-// pos: focused regression coverage for analyzer time-window reconstruction and integration contracts.
-// note: if this file changes, keep internal/analyzer/README.md synchronized.
 package analyzer
 
 import (

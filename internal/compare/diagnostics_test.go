@@ -1,8 +1,4 @@
 // Package compare verifies compare diagnostic deltas and replay evidence.
-// input: synthetic current and baseline diagnostic reports.
-// output: assertions for diagnostic metrics, spans, and command degradation.
-// pos: regression coverage for compare diagnostic result construction.
-// note: if this file changes, update this header and internal/compare/README.md.
 package compare
 
 import (

@@ -1,8 +1,4 @@
 // Package model verifies shared analysis and result contracts plus derived helpers.
-// input: synthetic AnalysisResult, provenance-aware Transaction, query context, and diagnostics values built by tests.
-// output: assertions for duration math, exact SQL bounds, optional fields, and stable model invariants.
-// pos: regression coverage for shared result-model behavior reused across modules.
-// note: if this file changes, keep internal/model/README.md synchronized.
 package model
 
 import (

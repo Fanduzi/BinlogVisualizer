@@ -1,8 +1,4 @@
 // Package report verifies copy-paste replay commands for usable transaction spans.
-// input: Transaction retained/full spans, per-transaction/report server versions, and renderer entry points.
-// output: regression coverage for absolute paths, mixed-producer binary selection, and unsafe retained/XID-only/cross-file omission.
-// pos: report-layer tests for the operator copy-paste replay contract.
-// note: if this file changes, update this header and module README.md.
 package report
 
 import (

@@ -1,8 +1,4 @@
 // Package compare verifies positive workload comparability and narrative gating.
-// input: report-v0-v3 inputs with explicit workload IDs, producer provenance, canonical object/selector scopes, and numeric workload changes.
-// output: regression coverage for structured verdicts, stable reasons, selector and legacy evidence, preserved raw deltas, and suppressed causal narrative surfaces.
-// pos: public compare-builder safety contract test suite between report loading and all renderers.
-// note: if this file changes, update this header and internal/compare/README.md.
 package compare
 
 import (

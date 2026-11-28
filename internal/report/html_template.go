@@ -1,8 +1,4 @@
 // Package report defines the embedded HTML template for analyze reports.
-// input: localized labels plus chart-ready, completeness-aware analyze report view data.
-// output: template source used by the analyze HTML renderer, including UTC timestamp-basis copy, completeness-aware cards, deduplicated transaction evidence, bounded transaction lookup, replica apply delay after activity, and trusted replay labels.
-// pos: static template layer behind internal/report HTML rendering.
-// note: if this file changes, update this header and module README.md.
 package report
 
 const htmlReportTemplate = htmlReportTemplateHead + SharedHTMLThemeCSS + htmlReportTemplateTail

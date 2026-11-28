@@ -1,9 +1,5 @@
 // Package remote tests the flag-value parsers, the manifest boundary rules,
 // the error taxonomy, and the stream seam — all without a live server.
-// input: synthetic configs, manifests, and a hand-fed BinlogStreamer.
-// output: verified behavior for ParseStartGTID, SSL modes, host:port splitting, validateStart, classify, and Source.Next.
-// pos: unit tests for the remote leaf; protocol round trips are the e2e job.
-// note: if this file changes, update this header and README.md.
 package remote
 
 import (

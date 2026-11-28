@@ -1,9 +1,5 @@
 // Package analyzer normalizes Rows_query statement text into fingerprints and
 // folds per-transaction statement evidence into workload-level groups.
-// input: bounded statement text captured on in-flight transactions.
-// output: deterministic fingerprint strings and bounded ranked groups.
-// pos: statement-text aggregation layer beside transaction-shape patterns (ADR 0026).
-// note: if this file changes, keep internal/analyzer/README.md synchronized.
 package analyzer
 
 import (

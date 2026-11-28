@@ -1,9 +1,5 @@
 // Package binlogviz runs flashback against a live MySQL server through the
 // replication input, gated on BINLOGVIZ_FLASHBACK_E2E like the other tests.
-// input: a local MySQL 8.0 with FULL row image and FULL row metadata.
-// output: emitted undo SQL applied through mysql restores the baseline rows — the same contract a file input produces (ADR 0023).
-// pos: live-server e2e for flashback.go's remote branch; unit tests own the rest.
-// note: if this file changes, update this header and module README.md.
 package binlogviz
 
 import (

@@ -1,8 +1,4 @@
 // Package binlog parses remote replication frames through the same checked decode as file bytes.
-// input: a FrameSource of raw event bytes, a connect-time end boundary, and an origin label (remote://host:port).
-// output: RawEvents stamped remote://host:port/<file>, bounded to the manifest's last file end; the boundary is a clean EOF, never an error.
-// pos: the remote Parser implementation; the FrameSource seam keeps this file network-free and unit-testable (ADR 0021).
-// note: if this file changes, update this header and README.md.
 package binlog
 
 import (

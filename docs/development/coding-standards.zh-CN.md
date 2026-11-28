@@ -61,6 +61,7 @@ func (s *S) lockedA() error {
 ## 3. 注释
 
 - **注释解释为什么**这样写：约束、不变量、它防止的故障。
+- **不写文件级头部。** `input:` / `output:` / `pos:` / `note:` 这一段不再写；`package` 上面的包注释保留，因为 `go doc` 会读它。
 - **代码里不写 issue 编号、QA 轮次或 ADR 章节历史**（`#123`、`§29.10`、"第 3 轮修复"）。这些历史写进提交信息、PR 或 ADR。读者需要设计背景时，可以写 ADR 的路径（`see docs/adr/0011-....md`）。
 
 CI：`codehealth` 按文件统计 Go 注释里不会是普通行文的引用写法：非单词字符后面的 `#123`（表示位置、实例或颜色的词后面的不算：`Column #3`、`trx #2`、`thread #3`、`worker #2`、`color: #333`；词后面跟逗号、分号、句号或右括号时不算这种词，所以 `the segment, #415` 是引用）、`owner/repo#123`、`GH-123`、`PR #123`、`issue 123`、`issue: 123`、`issue number 123`、`Issues 123`、`issues/123` 和 `pull/123`（URL）、`QA r6`、`r3 review`。全角 `＃１２３` 按 `#123` 算。每个文件的数量不能上升，没有引用的文件不能新增。计数器优先保证不误报：`round 3`、`§9.2`、`bug 12`、`see 12`、`PR-3` 和单独的 `(12)` 不计数，因为同样的字眼在行文、SQL 或 binlog 位置里很常见（`Column #3`、`The server issues 2 events`、`mysql-bin/000001#4`）。评审时这条规则对它们照样适用；规则针对的是历史本身，不是写法。

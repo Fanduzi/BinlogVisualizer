@@ -1,9 +1,5 @@
 // Package binlogviz runs the redo golden path against a live MySQL server,
 // gated on BINLOGVIZ_FLASHBACK_E2E like the other server tests.
-// input: a local MySQL 8.0 with FULL row image and FULL row metadata.
-// output: emitted redo SQL replayed through mysql lands the logged rows; the remote --host variant emits the same script from a replication connection.
-// pos: live-server e2e for redo.go; unit tests own the rest.
-// note: if this file changes, update this header and module README.md.
 package binlogviz
 
 import (

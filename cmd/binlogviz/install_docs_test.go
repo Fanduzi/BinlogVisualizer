@@ -1,7 +1,3 @@
-// input: repository install.sh, README.md, README_ZH.md, and docs/landing/index.html.
-// output: guards that install instructions, including the manual tarball snippets, follow the latest release instead of a pinned tag (#281, #285).
-// pos: release-doc drift guard; the install path must never again silently install an old release.
-// note: if this file changes, update this header and module README.md.
 package binlogviz
 
 import (

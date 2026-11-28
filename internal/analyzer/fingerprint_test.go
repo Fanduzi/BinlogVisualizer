@@ -1,12 +1,4 @@
 // Package analyzer verifies statement fingerprinting end to end.
-// input: literal Rows_query text through FingerprintSQL, and synthetic
-// NormalizedEvent streams through Analyzer for grouping, ranking, filtering,
-// and absent-text behavior (ADR 0026).
-// output: deterministic normalized strings; bounded ranked groups scoped to
-// the same retained rows the report counts.
-// pos: unit tests for fingerprint.go plus the builder/aggregator wiring in
-// transactions.go and report_aggregator.go.
-// note: if this file changes, update this header and README.md.
 package analyzer
 
 import (

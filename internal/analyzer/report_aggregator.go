@@ -1,8 +1,4 @@
 // Package analyzer incrementally builds report-ready projections without retaining all transactions.
-// input: complete or incomplete transactions with provenance, minute buckets, DDL events, normalized events, and file coverage.
-// output: bounded ReportSnapshot values with producer/byte evidence, a full session ranking, replica apply delay, and incomplete transactions excluded from whole-transaction conclusions.
-// pos: streaming report aggregation layer that replaces QueryAllTransactions-dependent finalization.
-// note: if this file changes, keep internal/analyzer/README.md synchronized.
 package analyzer
 
 import (

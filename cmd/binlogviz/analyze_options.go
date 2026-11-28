@@ -1,9 +1,5 @@
 // Package binlogviz builds analyze's analyzer.Options, report.Options, and
 // snapshot metadata from parsed flags, and validates the flag combination.
-// input: analyzeOptions flags and resolved input paths.
-// output: the option structs, or a usage error for an invalid combination.
-// pos: CLI orchestration helper for analyze.go.
-// note: if this file changes, update this header and module README.md.
 package binlogviz
 
 import (

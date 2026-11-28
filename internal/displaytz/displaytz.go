@@ -1,8 +1,4 @@
 // Package displaytz parses the --tz flag and renders a timestamp in that zone.
-// input: the flag value, and a time.Time plus the layout the report already uses.
-// output: an IANA location, or the historical UTC spelling when the flag is absent or UTC.
-// pos: display timezone for text, Markdown, HTML, and JSON. Nil keeps the historical UTC spelling. time.UTC (--tz UTC) does too, and it is the zone of a zoneless --start or --end. Etc/UTC is a different location with the same offset.
-// note: if this file changes, update docs/adr/0017-json-schema-and-display-timezone.md.
 package displaytz
 
 import (

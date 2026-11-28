@@ -63,6 +63,7 @@ func (s *S) lockedA() error {
 ## 3. Comments
 
 - **Comments explain why** the code is the way it is: the constraint, the invariant, the failure it prevents.
+- **No file-level headers.** The `input:` / `output:` / `pos:` / `note:` block is gone; a package comment above `package` stays, because `go doc` reads it.
 - **No issue numbers, QA rounds or ADR section history in code** (`#123`, `§29.10`, "fixed in round 3"). That history belongs in the commit message, the pull request or the ADR. A path to an ADR is fine when the reader needs the design (`see docs/adr/0011-....md`).
 
 CI: `codehealth` counts references in Go comments, per file, in the forms that are not ordinary prose: `#123` after a non-word character (not after words that make it a position, an instance or a colour: `Column #3`, `trx #2`, `thread #3`, `worker #2`, `color: #333`; a word with clause punctuation after it does not count, so `the segment, #415` is a reference), `owner/repo#123`, `GH-123`, `PR #123`, `issue 123`, `issue: 123`, `issue number 123`, `Issues 123`, `issues/123` and `pull/123` (URLs), `QA r6` and `r3 review`. Full-width `＃１２３` counts as `#123`. A file's count may not go up, and a file without references may not get one. The counter favors precision: `round 3`, `§9.2`, `bug 12`, `see 12`, `PR-3` and a bare `(12)` are not counted, because the same words are prose, SQL or binlog positions (`Column #3`, `The server issues 2 events`, `mysql-bin/000001#4`). The rule still applies to them in review; it is about the history, not the syntax.

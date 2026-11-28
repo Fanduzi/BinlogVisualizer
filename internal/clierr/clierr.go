@@ -1,8 +1,4 @@
 // Package clierr is the CLI error taxonomy (ADR 0008, #254).
-// input: an error and the kind of failure it is.
-// output: Kind, the exit code for that kind, and a one-line JSON form for stderr.
-// pos: stateless; commands return typed errors, the process boundary maps them to exit codes.
-// note: if this file changes, update this header, docs/reference/exit-codes.md, docs/agents/USING-BINLOGVIZ.md and cmd/binlogviz/README.md.
 package clierr
 
 import (

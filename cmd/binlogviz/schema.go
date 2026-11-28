@@ -1,8 +1,4 @@
 // Package binlogviz: the schema command prints the JSON Schema of every versioned JSON output.
-// input: a schema name, or no name to list them.
-// output: one schema name per line, or one JSON Schema document on stdout.
-// pos: how an agent discovers the machine-readable contract without reading Go (ADR 0017).
-// note: if this file changes, update this header and module README.md.
 package binlogviz
 
 import (

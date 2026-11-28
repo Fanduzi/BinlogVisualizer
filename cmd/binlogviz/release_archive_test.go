@@ -1,8 +1,4 @@
 // Package binlogviz tests the GitHub release archive packing contract.
-// input: scripts/pack_release_archive.sh and the extra files it copies from the repository.
-// output: a tar.gz listing that includes the binary, the 1500-byte sample ROW binlog, a workflow plan whose from_dir exists inside the archive, the READMEs, the agent usage guide, and the user docs pages the README links to; every relative link inside those Markdown files must resolve to a file the archive ships.
-// pos: operator-facing packing check so a downloaded GitHub Release tarball is not binary-only.
-// note: if this file changes, update this header and module README.md.
 package binlogviz
 
 import (

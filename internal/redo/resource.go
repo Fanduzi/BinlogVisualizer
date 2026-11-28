@@ -1,9 +1,5 @@
 // Package redo enforces the same resource ceilings as undo: the staged
 // script counts as spill, the live heap as memory.
-// input: BINLOGVIZ_SPILL_BYTES and BINLOGVIZ_MEMORY_BYTES, the staging file size, HeapAlloc.
-// output: ResourceError (exit 10, reason spill_limit or memory_limit) or a usage error for a set-but-unusable ceiling.
-// pos: redo-side copy of flashback's ceiling plumbing; both env names and messages stay shared vocabulary (ADR 0022).
-// note: if this file changes, update this header and module README.md.
 package redo
 
 import (

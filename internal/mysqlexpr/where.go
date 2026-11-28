@@ -1,16 +1,4 @@
 // Package mysqlexpr: the --where row predicate (ADR 0024).
-// input: predicate text compiled once per run, then the emitted literals of
-// one row image (before for DELETE/UPDATE, after for INSERT).
-// output: whether the row is provably selected. The evaluator is
-// three-valued; a row whose predicate is NULL, false, or unverifiable is not
-// emitted — the same "unverified is never a match" rule the generated-column
-// checker applies. Scalar operands reuse eval.go's grammar; the boolean layer
-// here covers = <=> <> != < <= > >=, IS [NOT] NULL/TRUE/FALSE, [NOT] IN,
-// AND/OR/XOR/NOT, and parentheses. A function outside the generated-column
-// whitelist, a COLLATE clause, or malformed text fails to compile, which the
-// CLI reports as a usage error.
-// pos: beside eval.go; the comparison and three-valued layer is new.
-// note: if this file changes, update this header and module README.md.
 package mysqlexpr
 
 import (

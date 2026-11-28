@@ -1,8 +1,4 @@
 // Package report verifies analyze HTML findings-state rendering.
-// input: AnalysisResult values with and without DDL diagnostics.
-// output: assertions for healthy and neutral findings states in rendered HTML.
-// pos: regression coverage for analyze HTML first-screen status.
-// note: if this file changes, keep internal/report/README.md synchronized.
 package report
 
 import (

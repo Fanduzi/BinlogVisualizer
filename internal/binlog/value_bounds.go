@@ -1,8 +1,4 @@
 // Package binlog bounds the values inside an event before go-mysql decodes them.
-// input: raw rows-event bodies with their table map, and transaction payload event bodies.
-// output: nil, or a corruptCause naming the first value that cannot be decoded in bounded time and memory; for a payload, a checked streamedPayload that hands its inner events on one at a time.
-// pos: second layer of the raw-byte checks in event_reader.go. go-mysql's binary JSON decoder recurses on offsets without a depth limit and its payload decoder decompresses without a size limit, so payloads are decoded here as a bounded stream and never handed to it; a Go fatal error from either cannot be recovered.
-// note: if this file changes, update this header and README.md.
 package binlog
 
 import (

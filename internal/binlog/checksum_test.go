@@ -1,8 +1,4 @@
 // Package binlog verifies that corrupt event bytes stop the parse.
-// input: the MySQL 8.0.46 minimal-image fixture with one byte flipped inside a rows event, and a stub event callback that panics.
-// output: a CorruptEventError at the start offset of the damaged event, no event from or after it, open binlogs (in-use flag on the Format Description) still accepted, and decoder panics turned into the same error while consumer panics still propagate.
-// pos: parser boundary regression for corrupt input that used to decode into wrong row values with a clean exit.
-// note: if this file changes, update this header and README.md.
 package binlog
 
 import (

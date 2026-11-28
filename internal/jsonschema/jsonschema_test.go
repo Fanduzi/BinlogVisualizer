@@ -1,7 +1,3 @@
-// input: small structs standing in for a command JSON object.
-// output: a schema that accepts the encoded object, rejects a dropped property and an unknown field, and allows the null encoding/json writes for a nil slice.
-// pos: the validator the command-output schema test depends on.
-// note: if this file changes, update docs/adr/0017-json-schema-and-display-timezone.md.
 package jsonschema
 
 import (

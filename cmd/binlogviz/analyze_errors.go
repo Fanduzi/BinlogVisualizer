@@ -1,10 +1,6 @@
 // Package binlogviz maps analyze's failure surface: parse-error wrapping,
 // cause cleanup, localized operator errors, and the no-workload outcome
 // guards that decide between a report, exit 2, and an Error line.
-// input: analyzer/binlog errors and the finished AnalysisResult.
-// output: the error to print, or nil when the outcome is a valid report.
-// pos: CLI orchestration helper for analyze.go.
-// note: if this file changes, update this header and module README.md.
 package binlogviz
 
 import (

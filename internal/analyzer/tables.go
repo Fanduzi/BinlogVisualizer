@@ -1,8 +1,4 @@
 // Package analyzer aggregates per-table write statistics for final reports.
-// input: normalized row and DDL events streamed from the analyzer pipeline.
-// output: table-level totals, operation counts, and activity metadata for reporting.
-// pos: analyzer sub-aggregator between normalized events and model.TableStats output.
-// note: if this file changes, keep internal/analyzer/README.md synchronized.
 package analyzer
 
 import (

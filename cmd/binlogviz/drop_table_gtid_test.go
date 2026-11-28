@@ -1,10 +1,6 @@
 // Package binlogviz proves a DROP TABLE on a real MySQL 8.0 GTID binlog exposes
 // that transaction's GTID and start byte, and that mysqlbinlog --stop-position
 // at that byte keeps earlier DML and excludes the DROP.
-// input: internal/binlog/testdata/mysql-8.0.46-drop-table.binlog, its mysqlbinlog decode, and minimal.binlog for GTID_MODE=OFF.
-// output: timeline GTID and txn start match the decode; stop-position output includes before-drop and excludes DROP TABLE.
-// pos: operator I/O check for the DDL timeline identity used with mysqlbinlog and BinlogServer stop_gtid.
-// note: if this file changes, update this header and module README.md.
 package binlogviz
 
 import (

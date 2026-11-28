@@ -1,8 +1,4 @@
 // Package report shares HTML shell helpers across analyze, compare, and trend reports.
-// input: HTML template bodies plus renderer-specific template funcs.
-// output: parsed templates with common i18n funcs and current language injection.
-// pos: shared presentation layer between report-producing packages and HTML templates.
-// note: if this file changes, update this header and module README.md.
 package report
 
 import (

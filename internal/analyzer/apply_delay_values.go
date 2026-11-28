@@ -1,8 +1,4 @@
 // Package analyzer keeps the apply-delay p95 input in bounded memory.
-// input: one signed commit delay (microseconds) per counted transaction.
-// output: the exact nearest-rank p95 over every delay, the count, and whether any delay was non-zero.
-// pos: storage behind applyDelayTracker; values past delaySpillAt go to an unlinked temp file and the p95 is a radix select over it.
-// note: if this file changes, update this header and module README.md.
 package analyzer
 
 import (

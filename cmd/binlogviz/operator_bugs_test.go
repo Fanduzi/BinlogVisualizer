@@ -1,8 +1,4 @@
 // Package binlogviz covers operator-facing analyze regressions: STATEMENT I/O, MIXED alerts, sub-second TPS, and fixture product contracts.
-// input: mock STATEMENT/MIXED parser events and real binlog fixtures through runAnalysis seams.
-// output: exit-code and stdout/stderr/JSON contracts: STATEMENT writes no report; MIXED writes a report plus input_format alert; object-filter no-data exits 2; sub-second TPS is N/A.
-// pos: command-layer regression suite for analyze operator I/O bugs.
-// note: if this file changes, update this header and module README.md.
 package binlogviz
 
 import (

@@ -1,8 +1,4 @@
 // Package compare defines compare-input contracts and comparison result models.
-// input: report-v0-v3 analyze JSON with optional workload identity/scope, v3 provenance, selector evidence, SQL mode, completeness, replay, and counted-byte evidence.
-// output: typed compare inputs/results preserving comparability and selector evidence, known identity, completeness, safe replay, counts, and render-only byte coverage.
-// pos: compare pipeline boundary between JSON loading and diff/render stages.
-// note: if this file changes, update this header and module README.md.
 package compare
 
 type InputReport struct {

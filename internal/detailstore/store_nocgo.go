@@ -1,10 +1,6 @@
 //go:build !cgo
 
 // Package detailstore stubs DuckDB when CGO is disabled.
-// input: NewDuckDBStore requests from analyze --detail-store duckdb.
-// output: ErrDuckDBRequiresCGO and a DuckDBStore type so command code still compiles.
-// pos: !cgo adapter so default analyze builds without go-duckdb.
-// note: if this file changes, keep this header and README.md synchronized.
 package detailstore
 
 import "binlogviz/internal/model"

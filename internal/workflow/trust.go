@@ -1,7 +1,3 @@
-// input: a decoded workflow manifest and its output directory.
-// output: an error when the manifest cannot be trusted to say which files a workflow produced.
-// pos: shared gate for destructive (clean) and archival (export) commands; see ADR 0009 §8.
-// note: if this file changes, update this header, ADR 0009 and module README.md.
 package workflow
 
 import (

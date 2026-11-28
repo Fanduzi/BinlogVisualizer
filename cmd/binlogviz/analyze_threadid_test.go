@@ -1,8 +1,4 @@
 // Package binlogviz tests the --thread-id selector at the CLI boundary (ADR 0027).
-// input: analyze/flashback/redo flag strings and synthetic parser events with QUERY-carried thread ids.
-// output: flag parse errors, selection.thread_ids report evidence, no-match exit 2, and relay-log prefix discovery.
-// pos: command-level coverage for the thread selector; analyzer semantics live in internal/analyzer.
-// note: if this file changes, update this header and module README.md.
 package binlogviz
 
 import (

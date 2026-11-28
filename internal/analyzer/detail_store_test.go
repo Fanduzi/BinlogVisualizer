@@ -1,8 +1,4 @@
 // Package analyzer verifies optional detail-store mode selection.
-// input: analyzer Options values and no-op detail store calls.
-// output: assertions for mode defaults and no-op store behavior.
-// pos: regression coverage for making DuckDB optional in analyze.
-// note: if this file changes, keep internal/analyzer/README.md synchronized.
 package analyzer
 
 import "testing"

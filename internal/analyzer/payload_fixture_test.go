@@ -1,8 +1,4 @@
 // Package analyzer verifies transaction-payload ROW images through ParseFiles.
-// input: the committed MySQL 8.0.36 compressed dialect fixture.
-// output: assertions that expanded inner INSERT/UPDATE/DELETE ROW images become one report transaction whose file span and BinlogBytes use the wrapper's file-relative range once, and that position selectors include or omit those images with that span.
-// pos: ParseFiles admission seam for #80 wrapper file-span accounting.
-// note: if this file changes, update this header and module README.md.
 package analyzer
 
 import (

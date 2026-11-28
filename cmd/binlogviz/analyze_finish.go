@@ -1,8 +1,4 @@
 // Package binlogviz owns the post-parse tail of the streaming run.
-// input: the finalized result, the parse observers, and the output destinations resolved before parsing.
-// output: the SQL-output branches — redo via the staged planner, flashback via the undo planner — or the report writers (JSON snapshot, HTML, text/markdown/json report).
-// pos: extracted from analyze.go so the streaming entrypoint stays inside the codehealth line ceiling; behavior is the same tail, same order.
-// note: if this file changes, update this header and module README.md.
 package binlogviz
 
 import (

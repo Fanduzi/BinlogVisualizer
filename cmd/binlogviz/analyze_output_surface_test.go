@@ -1,11 +1,5 @@
 // Package binlogviz verifies the analyze csv/tsv formats and the
 // statement-fingerprint surface end to end on a real fixture.
-// input: analyze runs over mysql-8.0.46-dml-minimal.binlog (Rows_query on).
-// output: parseable CSV/TSV datasets on stdout, an opt-in fingerprint text
-// section, and usage errors for invalid flag combinations (ADR 0026).
-// pos: CLI regression for the --format/--csv-dataset/--show-fingerprints
-// plumbing in analyze.go and analyze_options.go.
-// note: if this file changes, update this header and module README.md.
 package binlogviz
 
 import (

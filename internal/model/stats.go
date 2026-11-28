@@ -1,8 +1,4 @@
 // Package model defines table and workload statistics shared by analysis outputs.
-// input: aggregated row counts, event counts, per-minute activity, and SQL context bounds.
-// output: table, minute, and summary structs consumed by renderers and follow-on analysis.
-// pos: shared statistics model layer between analyzer aggregation and report rendering.
-// note: if this file changes, keep internal/model/README.md synchronized.
 package model
 
 import "time"

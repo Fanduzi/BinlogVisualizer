@@ -1,10 +1,6 @@
 // Package binlogviz tests the remote analyze input mode: every mutual
 // exclusion rule, every flag-value validation, and the config the flags
 // build — with the connect seam faked so no test needs a server.
-// input: cobra args plus a fake remoteSource and captured remote.Config.
-// output: verified usage/input error kinds and flag-to-config mapping (ADR 0021).
-// pos: regression tests for analyze_remote.go.
-// note: if this file changes, update this header and module README.md.
 package binlogviz
 
 import (

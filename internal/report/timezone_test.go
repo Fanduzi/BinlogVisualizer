@@ -1,8 +1,4 @@
 // Package report verifies UTC presentation across human and machine analyze report formats.
-// input: analysis timestamps carrying an explicit non-UTC location.
-// output: regression coverage for UTC-labelled text, HTML, Markdown, and RFC3339 JSON timestamps.
-// pos: cross-renderer timestamp presentation contract for analyze reports.
-// note: if this file changes, update this header and module README.md.
 package report
 
 import (

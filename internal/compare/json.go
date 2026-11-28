@@ -1,7 +1,4 @@
 // Package compare renders JSON reports for compare results.
-// input: deterministic CompareResult values produced by the compare diff engine.
-// output: stable JSON objects, with schema_version first (ADR 0010), for machine-readable compare consumption.
-// pos: compare renderer used by the compare command and workflow compare artifacts.
 package compare
 
 import "binlogviz/internal/jsonout"

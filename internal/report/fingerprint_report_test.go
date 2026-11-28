@@ -1,10 +1,4 @@
 // Package report verifies the statement-fingerprint surface on JSON and text.
-// input: AnalysisResult values carrying StatementFingerprint groups.
-// output: JSON list/omitted/overflow keys, --sql-context off sample hiding,
-// and the opt-in text section's explicit empty states (ADR 0026).
-// pos: renderer regression suite for the fingerprint renderers in json.go
-// and text.go.
-// note: if this file changes, update this header and module README.md.
 package report
 
 import (

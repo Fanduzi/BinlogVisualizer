@@ -1,8 +1,4 @@
 // Package redo renders staged records into the forward script.
-// input: staged records in stream order, merged column facts, the shared literal emitter, and the open-group state.
-// output: USE/BEGIN/DML/DDL/XA/boundary lines in source order, then COMMIT trailers for groups still open at the end.
-// pos: the emit half of the planner. Statement assembly goes through internal/sqlemit and cell literals through internal/binlog so undo and redo share one formatter (ADR 0022).
-// note: if this file changes, update this header and module README.md.
 package redo
 
 import (

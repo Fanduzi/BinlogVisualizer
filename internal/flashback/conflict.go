@@ -1,8 +1,4 @@
 // Package flashback detects conflicts: later changes to selected rows.
-// input: every row event in the scanned range (selected or not) and the selected rows.
-// output: a FlashbackConflictError that refuses the script by default (#259), the post-image guard switch, and the JSON plan (plan_version 2; a refusal still prints it, #270).
-// pos: conflict set on Planner (ADR 0008). Memory is one 8-byte hash per selected row key plus one candidate per later change to a selected key, not the binlog. A candidate whose own change is selected is dropped (#267).
-// note: if this file changes, update this header and module README.md.
 package flashback
 
 import (

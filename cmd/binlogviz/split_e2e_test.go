@@ -1,10 +1,5 @@
 // Package binlogviz runs the split-output path against a live MySQL server,
 // gated on BINLOGVIZ_FLASHBACK_E2E like the other server tests.
-// input: a local MySQL 8.0 with FULL row image and FULL row metadata.
-// output: flashback --file-per-table files each verify+apply alone and restore
-// both tables; redo --max-statements-per-file parts replay in MANIFEST order.
-// pos: live-server e2e for split output; unit tests own the rest.
-// note: if this file changes, update this header and module README.md.
 package binlogviz
 
 import (

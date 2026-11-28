@@ -1,8 +1,4 @@
 // Package model defines the hot-row ranking shared by analysis and report output.
-// input: primary-key identities taken from MySQL 8 FULL row metadata, not from column position.
-// output: bounded HotRow rankings plus tables whose key could not be read.
-// pos: shared result-model layer between analyzer aggregation and report rendering.
-// note: if this file changes, keep internal/model/README.md synchronized.
 package model
 
 import "time"

@@ -1,8 +1,4 @@
 // Package binlogviz pins --from-dir --index-file discovery behavior.
-// input: temp dirs with binlog files and binlog.index manifests in various shapes.
-// output: resolved path order, and usage/input errors for each invalid combination.
-// pos: regression coverage for the server index-file discovery mode.
-// note: if this file changes, update this header and module README.md.
 package binlogviz
 
 import (

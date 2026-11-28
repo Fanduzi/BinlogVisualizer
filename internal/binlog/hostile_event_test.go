@@ -1,15 +1,5 @@
 // Package binlog verifies that damaged or hostile event bytes stop the parse
 // before go-mysql decodes them.
-// input: the head of BinlogQA's #274 spike-m80 binlog (Format Description,
-// Previous_GTIDs, one transaction with a WRITE_ROWS event at 1002) with single
-// bytes flipped, once with the CRC32 footer left stale and once recomputed.
-// output: a stale footer is a CorruptEventError (the CRC32 check runs before
-// any decode); a recomputed footer still ends in an error, within a time limit,
-// with no fatal out-of-memory and no hang.
-// pos: regression for #274 QA (offsets 148-150 in Previous_GTIDs n_sids and
-// 1029/1034/1035 in the rows event header), where a Go fatal error or a hang
-// could not be recovered.
-// note: if this file changes, update this header and README.md.
 package binlog
 
 import (

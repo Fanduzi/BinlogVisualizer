@@ -1,12 +1,5 @@
 // Package splitout publishes a directory of split SQL output files as one
 // staged unit (ADR 0025).
-// input: a validated Spec (target directory and mode) plus the file stream
-// the flashback and redo writers produce.
-// output: the target directory — created by rename only after every file is
-// fsynced and MANIFEST written — or nothing at all.
-// pos: shared output-directory staging for internal/flashback and
-// internal/redo; it knows file names and ordering, not SQL.
-// note: if this file changes, update this header and module README.md.
 package splitout
 
 import (

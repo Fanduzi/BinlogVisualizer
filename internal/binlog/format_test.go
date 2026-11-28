@@ -1,8 +1,4 @@
 // Package binlog verifies Query-DML vs ROW-image format observation.
-// input: synthetic raw events including Format Description server version.
-// output: regression coverage for DML detection, Ignored QUERY counts, ADMIN QUERY counts, format guess, unmapped kinds, and captured server version.
-// pos: unit tests for FormatObserver used by analyze before rendering replay commands.
-// note: if this file changes, update this header and README.md.
 package binlog
 
 import "testing"

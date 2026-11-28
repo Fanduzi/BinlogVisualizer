@@ -1,8 +1,4 @@
 // Package view is the one ordered selection of transactions for an analyze report.
-// input: a finished AnalysisResult and the render limits (normalized top-N, whether JSON keeps the diagnostic lists, and whether a transaction has query text).
-// output: the key transactions, the text champion labels, the HTML evidence champions that are in that set, and the JSON diagnostic lists.
-// pos: the selection seam under internal/report. Text, Markdown, JSON, and HTML read Key. They do not slice transaction lists themselves.
-// note: if this file changes, update this header and internal/report/README.md. Key is AnalysisResult.Transactions (ADR 0012, #352). The text caps only label rows inside Key.
 package view
 
 import "binlogviz/internal/model"

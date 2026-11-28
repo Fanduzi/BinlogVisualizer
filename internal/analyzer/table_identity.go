@@ -1,8 +1,4 @@
 // Package analyzer keeps internal table identities allocation-light until final model projection.
-// input: schema and table names from normalized row and DDL events.
-// output: reusable package-local tableIdentity keys and string projection helpers.
-// pos: internal analyzer helper for hot-path map keys in minute, table, and transaction aggregation.
-// note: if this file changes, update this header and module README.md.
 package analyzer
 
 type tableIdentity struct {

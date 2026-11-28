@@ -1,8 +1,4 @@
 // Package binlog reads the TABLE_MAP SIGNEDNESS bitmap.
-// input: a decoded TableMapEvent and its raw SignednessBitmap.
-// output: column index to unsigned, counting YEAR and old DECIMAL the way MySQL writes the bitmap.
-// pos: row-image capture, flashback literals, schema-file column metadata, and primary-key text.
-// note: if this file changes, update this header and README.md.
 package binlog
 
 import (

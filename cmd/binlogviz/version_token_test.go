@@ -1,7 +1,3 @@
-// input: text from a repository doc page (HTML, Markdown or inline JS), plus the shared allowed-number list.
-// output: the version-like tokens in that text after folding the ways a page can spell a dotted number.
-// pos: shared helper for the release-doc drift guards (landing page now; the README guard redesign in #447 should reuse it).
-// note: if this file changes, update this header and module README.md.
 package binlogviz
 
 import (

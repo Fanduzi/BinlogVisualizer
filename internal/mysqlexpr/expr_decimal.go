@@ -1,8 +1,4 @@
 // Package mysqlexpr: the exact-DECIMAL value domain.
-// input: a logged SQL literal and the schema file's DECIMAL column bounds (precision, scale, div_precision_increment).
-// output: the value MySQL's decimal.cc computes, or ok=false past 30 fractional digits or 65 digits of precision, where a DECIMAL target is unverified and an integer target rounds an exact product once. Division follows MySQL's per-operation fractional width: 9-digit words, DIV and % over a rounded /, then half-away-from-zero assignment rounding to the column scale.
-// pos: value helpers for expr.go and eval.go. Flashback-only module; analyze does not call it.
-// note: if this file changes, update this header and module README.md.
 package mysqlexpr
 
 import (

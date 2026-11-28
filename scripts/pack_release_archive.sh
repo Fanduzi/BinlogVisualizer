@@ -1,9 +1,4 @@
 #!/usr/bin/env bash
-# input: a built binlogviz binary path, a destination tar.gz path, and repo extra files (sample ROW fixture, release-oriented incident.yaml, README, the agent usage guide, and the user docs pages the README links to).
-# output: a tar.gz whose members are the binary, testdata/minimal.binlog, testdata/sample-binlog/mysql-bin.000001, incident.yaml, README.md, README_ZH.md, LICENSE, docs/agents/USING-BINLOGVIZ.md plus the zh-CN guide, the README-linked user docs pages (docs/reference/analyze-behavior, docs/recipe/flashback, docs/recipe/compare-trend-workflow, docs/concept/architecture, EN and zh-CN), and docs/schema/*.json.
-# pos: shared packing helper used by the GitHub release job, CI smoke, and the packing-contract test so Linux and Darwin archives share one extra-file set.
-# note: if this file changes, update this header and scripts/README.md.
-
 set -euo pipefail
 
 binary="${1:-}"

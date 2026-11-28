@@ -1,9 +1,5 @@
 // Package binlogviz renders workflow command output: validate/describe/
 // status/clean results in text or JSON, and the export summary payload.
-// input: a finished workflow domain value plus the --output-format flag.
-// output: the localized formatted line or JSON object on the command's writer.
-// pos: CLI orchestration helper for workflow.go.
-// note: if this file changes, update this header and module README.md.
 package binlogviz
 
 import (

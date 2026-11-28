@@ -1,8 +1,4 @@
 // Package compare verifies localized compare HTML presentation.
-// input: compare results rendered under explicit English and Chinese runtime locales.
-// output: regression coverage for localized compare shell, fallback labels, and comparability guards.
-// pos: compare HTML localization tests at the renderer boundary.
-// note: if this file changes, update this header and internal/compare/README.md.
 package compare
 
 import (

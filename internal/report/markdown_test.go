@@ -1,8 +1,4 @@
 // Package report verifies Markdown rendering structure, placeholders, and writer behavior.
-// input: synthetic AnalysisResult fixtures plus explicit SQL context presentation modes.
-// output: regression coverage for UTC-labelled Markdown incident evidence, section content, Ignored QUERY labels, placeholder keys, and deadlock-free writer wrappers.
-// pos: Markdown renderer regression suite guarding user-facing GitHub-flavored report output.
-// note: if this file changes, update this header and module README.md.
 package report
 
 import (

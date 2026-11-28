@@ -1,7 +1,3 @@
-// input: real workflow runs (basic-plan.yaml) followed by renames, failed re-runs, manual files and ledger loss.
-// output: #289/#288 guard: clean deletes only ledger-attributed files whose sha256 still matches, refuses after a failed run (6 run_not_successful) or without a ledger (6 no_ledger), and never deletes snapshots it did not create.
-// pos: ADR 0009 §8 deletion model.
-// note: if this file changes, update this header and module README.md.
 package binlogviz
 
 import (

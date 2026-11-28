@@ -1,7 +1,3 @@
-// input: real workflow runs with a forged or restored manifest snapshot_dir, a mismatched ledger step, blocked trash dirs, and an unwritable trash.
-// output: clean takes the snapshot dir only from --snapshot-dir or the default (6 snapshot_dir_mismatch otherwise), export writes snapshot_dir relative, a snapshot entry must name its own step, trash targets are preflighted on both sides, and exit-8 says why.
-// pos: ADR 0009 §8 guard for QA r2 on #290 (P2, P3).
-// note: if this file changes, update this header and module README.md.
 package binlogviz
 
 import (

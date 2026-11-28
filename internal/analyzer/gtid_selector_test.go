@@ -1,8 +1,4 @@
 // Package analyzer tests canonical GTID selector parsing and precedence.
-// input: MySQL UUID ranges, MariaDB exact identities, anonymous IDs, and mixed-flavor selectors.
-// output: deterministic canonical sets, explicit flavor resolution, include/exclude match decisions, and anonymous-group rejection.
-// pos: public selector grammar contract ahead of transaction-group filtering.
-// note: if this file changes, update this header and module README.md.
 package analyzer
 
 import (

@@ -1,8 +1,4 @@
 // Package binlog guesses ROW/STATEMENT/MIXED from Query-DML versus ROW images.
-// input: raw parser events including Format Description server version.
-// output: FormatObserver counts for Query-DML, Ignored QUERY, ADMIN QUERY, ROW images, unmapped kinds, guessed input format, and captured server version.
-// pos: cheap format-observation helper used by analyze before rendering.
-// note: if this file changes, update this header and README.md.
 package binlog
 
 import "strings"

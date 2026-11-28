@@ -1,7 +1,4 @@
 // Package analyzer derives deterministic workload patterns from finalized transactions.
-// input: reconstructed model.Transaction slices with table, operation, row, and optional query-summary context.
-// output: sorted pattern aggregates with structural identity keys and operator-readable labels.
-// pos: post-transaction aggregation layer used during analyze Finalize before rendering.
 package analyzer
 
 import (

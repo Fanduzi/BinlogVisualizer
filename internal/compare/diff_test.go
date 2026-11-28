@@ -1,8 +1,4 @@
 // Package compare verifies compare diff construction and legacy input compatibility.
-// input: fixture-backed InputReport values and synthetic diagnostics/timeseries data.
-// output: regression coverage for deterministic deltas and counted-byte fallbacks.
-// pos: compare diff contract test suite between report loading and renderers.
-// note: if this file changes, update this header and internal/compare/README.md.
 package compare
 
 import (

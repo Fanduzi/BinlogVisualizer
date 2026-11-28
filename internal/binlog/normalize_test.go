@@ -1,8 +1,4 @@
 // Package binlog verifies raw binlog normalization into analyzer-facing events.
-// input: synthetic RawEvent values covering MySQL/MariaDB provenance, query, XA, rows, and row-annotation variants.
-// output: assertions for normalized provenance, XA identity, LOAD_DATA SQL, ADMIN not DDL, Unclassified QUERY emission, Ignored QUERY skip, partial-update as UPDATE, UTF-8-safe truncation, and skip behavior.
-// pos: regression coverage for the normalize layer between parser output and analyzer input.
-// note: if this file changes, keep internal/binlog/README.md synchronized.
 package binlog
 
 import (

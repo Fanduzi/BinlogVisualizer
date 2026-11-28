@@ -1,8 +1,4 @@
 // Package report verifies analyze HTML pattern drilldown rendering behavior.
-// input: synthetic AnalysisResult values with selected and unselected pattern drilldowns.
-// output: assertions for byte-coverage summary cards, drilldown cards, badges, and bounded detail content in HTML.
-// pos: regression coverage for analyze HTML drilldown presentation.
-// note: if this file changes, keep internal/report/README.md synchronized.
 package report
 
 import (

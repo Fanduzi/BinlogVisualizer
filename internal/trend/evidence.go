@@ -1,7 +1,4 @@
 // Package trend builds evidence refs that link findings back to trend report sections.
-// input: a trend Result with populated trend_summary and section data.
-// output: deterministic evidence_refs attached to each TrendFinding.
-// pos: evidence ref builder called after trend summary is constructed.
 package trend
 
 import "fmt"

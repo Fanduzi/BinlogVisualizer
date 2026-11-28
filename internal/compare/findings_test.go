@@ -1,8 +1,4 @@
 // Package compare verifies deterministic causal finding selection for positively comparable inputs.
-// input: synthetic comparable report-v3 inputs with volume, table, pattern, and operation changes.
-// output: regression coverage for finding thresholds, ordering, caps, language, and evidence references after the safety gate.
-// pos: focused causal-finding suite behind BuildCompareResult's comparability assessment.
-// note: if this file changes, update this header and internal/compare/README.md.
 package compare
 
 import (

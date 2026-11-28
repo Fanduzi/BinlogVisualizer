@@ -1,9 +1,4 @@
 // Package report writes one report dataset as a flat delimited table.
-// input: a finished AnalysisResult, presentation options, and a csv/tsv format.
-// output: one header row plus one record per dataset element on the writer,
-// RFC 4180 quoting via encoding/csv (TSV = same writer with Comma '\t').
-// pos: the machine-readable export surface under the analyze command (ADR 0026).
-// note: if this file changes, update this header and module README.md.
 package report
 
 import (

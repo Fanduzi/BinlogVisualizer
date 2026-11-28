@@ -1,8 +1,4 @@
 // Package analyzer tests the --thread-id transaction-group selector (ADR 0027).
-// input: normalized MySQL transaction sequences whose QUERY events carry binlog thread ids.
-// output: selected groups aggregated whole (the pre-attribution GTID included); unmatched and unattributed groups dropped; planner SQL only for kept groups.
-// pos: public Analyzer coverage for --thread-id alongside the GTID selector tests in selection_test.go.
-// note: if this file changes, update this header and module README.md.
 package analyzer
 
 import (

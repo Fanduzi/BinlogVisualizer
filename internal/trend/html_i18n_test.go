@@ -1,8 +1,4 @@
 // Package trend verifies localized trend HTML presentation.
-// input: trend results rendered under explicit Chinese runtime locale settings.
-// output: regression coverage for localized trend shell and comparability guards.
-// pos: trend HTML localization tests at the renderer boundary.
-// note: if this file changes, update this header and internal/trend/README.md.
 package trend
 
 import (

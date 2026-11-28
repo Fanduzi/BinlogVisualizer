@@ -1,12 +1,4 @@
 // Package flashback: the --where row predicate applied at staging.
-// input: the compiled predicate and the row event's checked FlashRows.
-// output: the rows whose matched image the predicate proves — before for
-// DELETE/UPDATE, after for INSERT (ADR 0024) — or a where_column refusal when
-// the predicate names a column the row does not have.
-// pos: inside noteFlashback, after every check that already ran on the raw
-// event and before appendFlashRows; dropped rows are never staged, so no
-// statement, conflict key, or guard expectation exists for them.
-// note: if this file changes, update this header and module README.md.
 package flashback
 
 import (

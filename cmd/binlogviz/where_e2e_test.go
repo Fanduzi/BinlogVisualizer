@@ -1,11 +1,5 @@
 // Package binlogviz runs --where against a live MySQL server, gated on
 // BINLOGVIZ_FLASHBACK_E2E like the other server tests (ADR 0024).
-// input: a local MySQL 8.0 with FULL row image and FULL row metadata.
-// output: redo --where replays only the matching rows through mysql, and
-// flashback --where's undo statements cover the same matching set.
-// pos: live-server e2e for the --where flag; unit and fixture tests own the
-// rest.
-// note: if this file changes, update this header and module README.md.
 package binlogviz
 
 import (
