@@ -68,11 +68,6 @@ const (
 	ReasonSnapshotDirMismatch = "snapshot_dir_mismatch"
 )
 
-// DiscoverCleanCandidates is DiscoverCleanCandidatesWithOptions without --force.
-func DiscoverCleanCandidates(outputDir string, manifest Manifest, includeSnapshots bool) (CleanResult, error) {
-	return DiscoverCleanCandidatesWithOptions(outputDir, manifest, CleanOptions{IncludeSnapshots: includeSnapshots})
-}
-
 // DiscoverCleanCandidatesWithOptions decides what clean may delete (ADR 0009 §8):
 //  1. the manifest passes CheckCleanTrust;
 //  2. the latest run succeeded, else refused (6, run_not_successful);

@@ -729,10 +729,17 @@ func guardTokenMark(t *testing.T) string {
 	return raw[i+1 : i+1+j]
 }
 
+// renderedGuardLock is the header's lock statement, sealed with this script's
+// token: the header tail, before the sql_mode restore.
 func renderedGuardLock(t *testing.T, sql string) string {
 	t.Helper()
-	raw := guard.New([]guard.Col{{Schema: "s", Table: "t", Column: "c"}}).BlockLock()
-	return strings.ReplaceAll(raw, guardTokenMark(t), guardToken(t, sql))
+	raw := guard.New([]guard.Col{{Schema: "s", Table: "t", Column: "c"}}).Header()
+	start := strings.LastIndex(raw, "COMMIT;\nSET SESSION TRANSACTION READ ONLY;\n")
+	end := strings.Index(raw, "SET SESSION sql_mode = @binlogviz_mode;\n")
+	if start < 0 || end < start {
+		t.Fatalf("header lock not found:\n%s", raw)
+	}
+	return strings.ReplaceAll(raw[start:end], guardTokenMark(t), guardToken(t, sql))
 }
 
 // #197/#191: every undo statement checks this script's token, so a block

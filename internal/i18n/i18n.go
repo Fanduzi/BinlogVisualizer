@@ -156,22 +156,6 @@ func MustInit(lang string) {
 	}
 }
 
-// SetLanguage changes the current language at runtime.
-// Returns false if i18n has not been initialized.
-func SetLanguage(lang string) bool {
-	mu.RLock()
-	b := bundle
-	mu.RUnlock()
-
-	if b == nil {
-		return false
-	}
-	mu.Lock()
-	localizer = i18n.NewLocalizer(b, lang)
-	mu.Unlock()
-	return true
-}
-
 // CurrentLanguage returns the current language tag.
 // Returns "en" if i18n is not initialized.
 func CurrentLanguage() string {

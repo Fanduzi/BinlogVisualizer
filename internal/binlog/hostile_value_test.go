@@ -110,13 +110,13 @@ func TestPayloadNineByteSizeFieldReachesSizeChecks(t *testing.T) {
 		{maxPayloadUncompressed, "not the declared"},
 	}
 	for _, c := range cases {
-		err := checkPayload(otwPayloadBody(t, nineByte(c.declared), []byte("x")), nil)
+		err := payloadError(otwPayloadBody(t, nineByte(c.declared), []byte("x")), nil)
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Fatalf("declared %d: got %v, want an error containing %q", c.declared, err, c.want)
 		}
 	}
 	// A field longer than any net_store_length encoding is still refused.
-	err := checkPayload(otwPayloadBody(t, append(nineByte(1), 0), []byte("x")), nil)
+	err := payloadError(otwPayloadBody(t, append(nineByte(1), 0), []byte("x")), nil)
 	if err == nil || !strings.Contains(err.Error(), "header field exceeds the event") {
 		t.Fatalf("10-byte field: got %v", err)
 	}

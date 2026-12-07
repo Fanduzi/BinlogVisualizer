@@ -4,11 +4,12 @@ import (
 	"strings"
 	"testing"
 
+	"binlogviz/internal/guard"
 	"binlogviz/internal/model"
 )
 
 func TestRenderFlashbackReversesTransactionsAndRows(t *testing.T) {
-	sql, err := renderFlashbackSQL([]flashGroup{
+	sql := renderScript(t, []flashGroup{
 		{
 			gtid: "aaaa:1",
 			path: "/var/lib/mysql/mysql-bin.000123",
@@ -27,9 +28,6 @@ func TestRenderFlashbackReversesTransactionsAndRows(t *testing.T) {
 			},
 		},
 	}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
 	second := strings.Index(sql, "-- gtid: aaaa:1")
 	first := strings.Index(sql, "-- gtid: GTID unavailable")
 	if first < 0 || second < 0 || first > second {
@@ -54,12 +52,35 @@ func TestRenderFlashbackReversesTransactionsAndRows(t *testing.T) {
 func TestFlashbackWithoutGuardHasNoToken(t *testing.T) {
 	row := model.FlashRow{Schema: "shop", Table: "t", Op: "DELETE", Columns: []string{"id"},
 		Cols: []model.FlashCol{{Base: "int", HasSign: true}}, Before: []string{"1"}, PK: []int{0}}
-	sql, err := renderFlashbackSQL([]flashGroup{{rows: []model.FlashRow{row}, binds: []flashBind{{}}}}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	sql := renderScript(t, []flashGroup{{rows: []model.FlashRow{row}, binds: []flashBind{{}}}}, nil)
 	const insert = "INSERT INTO `shop`.`t` (`id`) VALUES (1)"
 	if !strings.Contains(sql, insert) || strings.Contains(sql, insert+" WHERE") {
 		t.Fatalf("script without a guard changed:\n%s", sql)
 	}
+}
+
+// renderScript renders groups last transaction first, the order flashback
+// uses, and collects the generated columns the way the planner does.
+func renderScript(t *testing.T, groups []flashGroup, notes []string) string {
+	t.Helper()
+	var cols []guard.Col
+	seen := map[string]struct{}{}
+	for _, group := range groups {
+		cols = appendGuardCols(cols, seen, group)
+	}
+	var b strings.Builder
+	err := writeFlashbackScript(&b, func(fn func(*flashGroup) error) error {
+		for i := len(groups) - 1; i >= 0; i-- {
+			group := groups[i]
+			group.id, group.chunk = int64(i+1), 0
+			if err := fn(&group); err != nil {
+				return err
+			}
+		}
+		return nil
+	}, notes, cols, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b.String()
 }

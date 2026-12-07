@@ -21,17 +21,17 @@ import (
 
 func TestFlashGuardZeroValueIsNoGuard(t *testing.T) {
 	g := New(nil)
-	if g.Header() != "" || g.BlockLock() != "" || g.RowCond() != "" {
+	if g.Header() != "" || g.RowCond() != "" {
 		t.Fatalf("no columns must mean no guard: %+v", g)
 	}
-	if got := g.seal("x"+guardTokenMark, "0123456789abcdef"); got != "x"+guardTokenMark {
+	if got := sealScript(g, "x"+guardTokenMark, "0123456789abcdef"); got != "x"+guardTokenMark {
 		t.Fatalf("no guard must not seal: %q", got)
 	}
 }
 
 func TestFlashGuardSealsOneToken(t *testing.T) {
 	g := New([]Col{{Schema: "d", Table: "t", Column: "g"}})
-	if !strings.Contains(g.Header(), guardTokenMark) || g.BlockLock() != guardLockSQL || g.RowCond() != guardTokenCond {
+	if !strings.Contains(g.Header(), guardTokenMark) || !strings.Contains(g.Header(), guardLockSQL) || g.RowCond() != guardTokenCond {
 		t.Fatal("guard parts missing")
 	}
 	script := g.Header() + "DELETE FROM d.t WHERE " + g.RowCond() + ";\n"
@@ -130,7 +130,7 @@ var guardValueRE = regexp.MustCompile(`(?s)Variable 'sql_mode' can't be set to t
 func applyGuard(t *testing.T, s guardServer, cols []Col) string {
 	t.Helper()
 	g := New(cols)
-	out, err := s.run(t, g.seal("SET NAMES utf8mb4;\n"+g.Header()+"SELECT 'binlogviz-test-continued';\n", "0123456789abcdef"))
+	out, err := s.run(t, sealScript(g, "SET NAMES utf8mb4;\n"+g.Header()+"SELECT 'binlogviz-test-continued';\n", "0123456789abcdef"))
 	if err == nil || strings.Contains(out, "binlogviz-test-continued\n") && !strings.Contains(out, "ERROR 1231") {
 		t.Fatalf("guard did not stop the apply:\n%s", out)
 	}
@@ -226,7 +226,7 @@ func TestGuardMatchOnServer(t *testing.T) {
 			t.Fatalf("setup: %v\n%s", err, out)
 		}
 		g := New(cols3("bvguard_ok.t.g"))
-		out, err := s.run(t, g.seal("SET NAMES utf8mb4;\n"+g.Header()+g.BlockLock()+"INSERT INTO bvguard_ok.t (id) SELECT 7 FROM DUAL WHERE "+g.RowCond()+";\nSELECT COUNT(*) AS n FROM bvguard_ok.t;\n", "0123456789abcdef"))
+		out, err := s.run(t, sealScript(g, "SET NAMES utf8mb4;\n"+g.Header()+"INSERT INTO bvguard_ok.t (id) SELECT 7 FROM DUAL WHERE "+g.RowCond()+";\nSELECT COUNT(*) AS n FROM bvguard_ok.t;\n", "0123456789abcdef"))
 		if err != nil || !strings.Contains(out, "n\n1\n") {
 			t.Fatalf("matching target: %v\n%s", err, out)
 		}
@@ -234,4 +234,13 @@ func TestGuardMatchOnServer(t *testing.T) {
 			t.Fatalf("cleanup: %v\n%s", err, out)
 		}
 	}
+}
+
+// sealScript substitutes the token placeholder the header SQL carries, for a
+// fragment run on a real client. Write seals a whole script.
+func sealScript(g Guard, script, token string) string {
+	if g.Header() == "" || token == "" {
+		return script
+	}
+	return strings.ReplaceAll(script, guardTokenMark, token)
 }

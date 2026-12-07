@@ -117,7 +117,7 @@ func envFor(t *testing.T, body string, cols, vals []string) map[string]GenVal {
 	if !ok {
 		t.Fatalf("schema %s", body)
 	}
-	return PrepareGenImages([]LoggedImage{{Columns: cols, Values: vals}}, meta).envs[0]
+	return loggedEnv(cols, vals, meta)
 }
 
 // #237: an array index on a non-array autowraps it, as MySQL 8.0 does.

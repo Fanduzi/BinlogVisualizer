@@ -7,7 +7,7 @@ import (
 )
 
 func TestBuildDescriptionIncludesDeterministicArtifactPaths(t *testing.T) {
-	desc := BuildDescription(sampleDescriptionPlan())
+	desc := describe(sampleDescriptionPlan())
 
 	if got := desc.Windows[0].Artifacts; !reflect.DeepEqual(got, []string{"analyze/baseline.json"}) {
 		t.Fatalf("unexpected analyze artifacts: %#v", got)
@@ -28,21 +28,21 @@ func TestBuildDescriptionIncludesDeterministicArtifactPaths(t *testing.T) {
 
 func TestBuildDescriptionIncludesSnapshotNameOnlyWhenSaveEnabled(t *testing.T) {
 	withSnapshots := sampleDescriptionPlan()
-	withDesc := BuildDescription(withSnapshots)
+	withDesc := describe(withSnapshots)
 	if got := withDesc.Windows[0].SnapshotName; got != "baseline" {
 		t.Fatalf("expected snapshot name baseline, got %q", got)
 	}
 
 	withoutSnapshots := sampleDescriptionPlan()
 	withoutSnapshots.Defaults.Snapshot.Save = false
-	withoutDesc := BuildDescription(withoutSnapshots)
+	withoutDesc := describe(withoutSnapshots)
 	if got := withoutDesc.Windows[0].SnapshotName; got != "" {
 		t.Fatalf("expected empty snapshot name when snapshot.save=false, got %q", got)
 	}
 }
 
 func TestBuildDescriptionPreservesDependenciesAndOrder(t *testing.T) {
-	desc := BuildDescription(sampleDescriptionPlan())
+	desc := describe(sampleDescriptionPlan())
 
 	if got := desc.WorkflowName; got != "incident-orders-write-spike" {
 		t.Fatalf("unexpected workflow name: %q", got)
@@ -108,4 +108,9 @@ func sampleDescriptionPlan() Plan {
 			},
 		},
 	}
+}
+
+// describe is BuildDescriptionIn without a display zone.
+func describe(plan Plan) Description {
+	return BuildDescriptionIn(plan, nil)
 }

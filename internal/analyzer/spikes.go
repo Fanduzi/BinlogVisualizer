@@ -7,24 +7,14 @@ import (
 	"binlogviz/internal/model"
 )
 
-// DetectSpikeAlerts scans minute buckets and detects spikes based on a rolling median baseline.
-// Detects two types of spikes:
-// 1. Overall minute spike: based on TotalRows
-// 2. Table-level spike: based on per-table row counts in TableRows
-//
-// A spike is detected when:
-// - rows >= SpikeMinRows
-// - rows >= baseline * SpikeFactor
-//
-// The baseline is computed as the median of the previous SpikeWindow minutes.
-// Only detects spikes when DetectSpikes is enabled.
-func DetectSpikeAlerts(buckets []model.MinuteBucket, opts Options) []model.Alert {
-	return detectSpikeAlerts(buckets, opts, nil)
-}
-
-// detectSpikeAlerts is DetectSpikeAlerts. lookup supplies per-table rows
-// when the buckets themselves do not carry them. It keeps only the baseline
-// window of lookups, not every minute.
+// detectSpikeAlerts scans minute buckets and detects spikes based on a rolling
+// median baseline. It detects two types of spikes: an overall minute spike
+// based on TotalRows, and a table-level spike based on per-table row counts.
+// A spike is detected when rows >= SpikeMinRows and rows >= baseline *
+// SpikeFactor; the baseline is the median of the previous SpikeWindow minutes,
+// and only when DetectSpikes is enabled. lookup supplies per-table rows when
+// the buckets themselves do not carry them. It keeps only the baseline window
+// of lookups, not every minute.
 func detectSpikeAlerts(buckets []model.MinuteBucket, opts Options, lookup func(time.Time) map[string]int) []model.Alert {
 	if !opts.DetectSpikes {
 		return nil

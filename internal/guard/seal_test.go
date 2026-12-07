@@ -36,7 +36,7 @@ func TestWriteDigestsTheExecutedString(t *testing.T) {
 	}
 	// SHA2('binlogviz-flashback-v1', 256) then the statement then the trailer.
 	// The vector is pinned so a MySQL SHA2 mismatch is obvious in the e2e.
-	if res.Digest != chain([]string{"UPDATE t SET v = 1 WHERE id = 1"}) {
+	if res.Digest != payloadChain([]string{"UPDATE t SET v = 1 WHERE id = 1"}) {
 		t.Fatalf("digest %s", res.Digest)
 	}
 	if res.Statements != 1 {
@@ -45,4 +45,14 @@ func TestWriteDigestsTheExecutedString(t *testing.T) {
 	if res.Digest != "b1f2050e8124ec1c6603e431137b678ba587dff45284756a7505c908ce55cd45" {
 		t.Fatalf("digest %s", res.Digest)
 	}
+}
+
+// payloadChain is the digest chain Verify re-derives: the domain, each
+// payload, then the trailer marker.
+func payloadChain(payloads []string) string {
+	d := sha256hex(digestDomain)
+	for _, payload := range payloads {
+		d = chainStep(d, payload)
+	}
+	return chainStep(d, trailerMark)
 }

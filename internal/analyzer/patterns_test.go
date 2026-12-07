@@ -7,7 +7,17 @@ import (
 	"binlogviz/internal/model"
 )
 
-func TestBuildPatternsGroupsTransactionsByStructuralShape(t *testing.T) {
+// aggregatePatterns is the pattern list the report aggregator builds from txns.
+func aggregatePatterns(t *testing.T, txns []model.Transaction) []model.PatternStats {
+	t.Helper()
+	agg := NewReportAggregator(DefaultOptions())
+	for _, txn := range txns {
+		consumeCompleteTransaction(agg, txn)
+	}
+	return agg.Snapshot().Patterns
+}
+
+func TestPatternsGroupTransactionsByStructuralShape(t *testing.T) {
 	txns := []model.Transaction{
 		{
 			TxnKey:       "txn-1",
@@ -33,7 +43,7 @@ func TestBuildPatternsGroupsTransactionsByStructuralShape(t *testing.T) {
 		},
 	}
 
-	patterns := BuildPatterns(txns)
+	patterns := aggregatePatterns(t, txns)
 	if len(patterns) != 1 {
 		t.Fatalf("expected 1 pattern, got %d", len(patterns))
 	}
@@ -45,7 +55,7 @@ func TestBuildPatternsGroupsTransactionsByStructuralShape(t *testing.T) {
 	}
 }
 
-func TestBuildPatternsSeparatesDifferentOperationShapes(t *testing.T) {
+func TestPatternsSeparateDifferentOperationShapes(t *testing.T) {
 	txns := []model.Transaction{
 		{
 			TxnKey:     "txn-1",
@@ -63,13 +73,12 @@ func TestBuildPatternsSeparatesDifferentOperationShapes(t *testing.T) {
 		},
 	}
 
-	patterns := BuildPatterns(txns)
-	if len(patterns) != 2 {
+	if patterns := aggregatePatterns(t, txns); len(patterns) != 2 {
 		t.Fatalf("expected 2 patterns, got %d", len(patterns))
 	}
 }
 
-func TestBuildPatternsFallsBackWithoutQuerySummary(t *testing.T) {
+func TestPatternsFallBackWithoutQuerySummary(t *testing.T) {
 	txns := []model.Transaction{
 		{
 			TxnKey:     "txn-1",
@@ -80,7 +89,7 @@ func TestBuildPatternsFallsBackWithoutQuerySummary(t *testing.T) {
 		},
 	}
 
-	patterns := BuildPatterns(txns)
+	patterns := aggregatePatterns(t, txns)
 	if len(patterns) != 1 {
 		t.Fatalf("expected 1 pattern, got %d", len(patterns))
 	}
@@ -89,14 +98,14 @@ func TestBuildPatternsFallsBackWithoutQuerySummary(t *testing.T) {
 	}
 }
 
-func TestBuildPatternsSortsByRowsTxnCountAndKey(t *testing.T) {
+func TestPatternsSortByRowsTxnCountAndKey(t *testing.T) {
 	txns := []model.Transaction{
 		{TxnKey: "txn-a", TotalRows: 30, EventCount: 3, Tables: map[string]int{"a.t1": 30}, Operations: map[string]int{"UPDATE": 30}},
 		{TxnKey: "txn-b", TotalRows: 30, EventCount: 3, Tables: map[string]int{"a.t1": 30}, Operations: map[string]int{"UPDATE": 30}},
 		{TxnKey: "txn-c", TotalRows: 12, EventCount: 2, Tables: map[string]int{"a.t2": 12}, Operations: map[string]int{"INSERT": 12}},
 	}
 
-	patterns := BuildPatterns(txns)
+	patterns := aggregatePatterns(t, txns)
 	if len(patterns) != 2 {
 		t.Fatalf("expected 2 patterns, got %d", len(patterns))
 	}

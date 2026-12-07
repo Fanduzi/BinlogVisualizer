@@ -37,8 +37,8 @@ func buildAnalyzePlan(probes []binlog.FileProbe, start, end time.Time, maxWorker
 		}
 	}
 	if (!start.IsZero() || !end.IsZero()) && first >= 0 {
-		// ponytail: one adjacent rotation on each side; parse all rotations if
-		// real workloads show transactions spanning more than this margin.
+		// One adjacent rotation on each side; parse all rotations if real
+		// workloads show transactions spanning more than this margin.
 		if first > 0 {
 			selected[first-1] = true
 		}

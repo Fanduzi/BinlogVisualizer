@@ -55,13 +55,6 @@ func (t *topN[T]) add(v T) {
 	}
 }
 
-func (t *topN[T]) len() int {
-	if t == nil {
-		return 0
-	}
-	return len(t.items)
-}
-
 // sorted returns the kept items, best first. The slice is shared until the
 // next add; callers copy before changing it.
 func (t *topN[T]) sorted() []T {

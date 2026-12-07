@@ -2,6 +2,7 @@
 package analyzer
 
 import (
+	"reflect"
 	"strconv"
 	"testing"
 	"time"
@@ -9,22 +10,18 @@ import (
 	"binlogviz/internal/model"
 )
 
-func TestHotIntervalEvidenceIncludesBucketAndDDLRefs(t *testing.T) {
+func TestMinuteAlertEvidenceUsesOnlySameMinuteDDLs(t *testing.T) {
 	minute := time.Date(2026, 4, 15, 11, 45, 0, 0, time.UTC)
-	ddl := model.DDLEvent{
-		Timestamp:  minute.Add(25 * time.Second),
-		Operation:  "ALTER TABLE",
-		Schema:     "app",
-		Table:      "orders",
-		Statement:  "ALTER TABLE app.orders ADD COLUMN note TEXT",
-		BinlogPath: "mysql-bin.000010",
+	events := []model.DDLEvent{
+		{Timestamp: minute.Add(25 * time.Second), Operation: "ALTER TABLE", Schema: "app", Table: "orders", BinlogPath: "mysql-bin.000010"},
+		{Timestamp: minute.Add(time.Minute), Operation: "DROP TABLE", Schema: "app", Table: "other", BinlogPath: "mysql-bin.000010"},
 	}
-
-	got := HotIntervalEvidence(
-		model.MinuteBucket{Minute: minute, TotalRows: 300, TxnCount: 8, EventCount: 12, BinlogBytes: 8192, DDLCount: 1},
-		[]model.DDLEvent{ddl},
+	findings := BuildFindingsFromAlerts(
+		[]model.Alert{{Type: "spike", Severity: "critical", Message: "write spike", Minute: minute}},
+		[]model.MinuteBucket{{Minute: minute, TotalRows: 300, TxnCount: 8, EventCount: 12, BinlogBytes: 8192, DDLCount: 1}},
+		nil,
+		events,
 	)
-
 	want := []string{
 		"rows=300",
 		"txns=8",
@@ -32,26 +29,8 @@ func TestHotIntervalEvidenceIncludesBucketAndDDLRefs(t *testing.T) {
 		"binlog_bytes=8192",
 		"ddl=ALTER TABLE app.orders @ mysql-bin.000010",
 	}
-	if len(got) != len(want) {
-		t.Fatalf("expected %d evidence refs, got %d", len(want), len(got))
-	}
-	for index := range want {
-		if got[index] != want[index] {
-			t.Fatalf("evidence %d: expected %q, got %q", index, want[index], got[index])
-		}
-	}
-}
-
-func TestHotIntervalEvidenceMatchesDDLMinuteAcrossLocations(t *testing.T) {
-	minute := time.Date(2026, 4, 15, 11, 45, 0, 0, time.UTC)
-	zone := time.FixedZone("UTC+8", 8*60*60)
-	events := []model.DDLEvent{
-		{Timestamp: minute.Add(25 * time.Second).In(zone), Operation: "ALTER TABLE", Schema: "app", Table: "orders", BinlogPath: "mysql-bin.000010"},
-		{Timestamp: minute.Add(time.Minute).In(zone), Operation: "DROP TABLE", Schema: "app", Table: "other", BinlogPath: "mysql-bin.000010"},
-	}
-	got := HotIntervalEvidence(model.MinuteBucket{Minute: minute}, events)
-	if len(got) != 5 || got[4] != "ddl=ALTER TABLE app.orders @ mysql-bin.000010" {
-		t.Fatalf("expected only same-minute DDL across time zones, got %v", got)
+	if len(findings) != 1 || !reflect.DeepEqual(findings[0].EvidenceRefs, want) {
+		t.Fatalf("minute evidence = %+v, want %v", findings, want)
 	}
 }
 
@@ -169,7 +148,7 @@ func BenchmarkBuildFindingsFromAlertsIncidentScale(b *testing.B) {
 	}
 }
 
-func BenchmarkDiagnosticTopSelectorsIncidentScale(b *testing.B) {
+func BenchmarkReportAggregatorIncidentScale(b *testing.B) {
 	txns := make([]model.Transaction, 0, 5000)
 	minutes := make([]model.MinuteBucket, 0, 5000)
 	base := time.Date(2026, 4, 17, 12, 0, 0, 0, time.UTC)
@@ -202,22 +181,23 @@ func BenchmarkDiagnosticTopSelectorsIncidentScale(b *testing.B) {
 
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
-		largest, longest := SelectDiagnosticTransactions(txns, 5)
-		if len(largest) != 5 || len(longest) != 5 {
-			b.Fatalf("expected 5 diagnostic transactions, got largest=%d longest=%d", len(largest), len(longest))
+		agg := NewReportAggregator(DefaultOptions())
+		for _, txn := range txns {
+			consumeCompleteTransaction(agg, txn)
 		}
-		hot := SelectHotIntervals(minutes, 5)
-		if len(hot) != 5 {
-			b.Fatalf("expected 5 hot intervals, got %d", len(hot))
+		for _, minute := range minutes {
+			agg.ConsumeMinuteBucket(minute)
 		}
-		wide := SelectWidestTransactions(txns, 5)
-		if len(wide) != 5 {
-			b.Fatalf("expected 5 widest transactions, got %d", len(wide))
+		diagnostics := agg.Snapshot().Diagnostics
+		if len(diagnostics.LargestTransactions) != 5 || len(diagnostics.LongestTransactions) != 5 || len(diagnostics.WidestTransactions) != 5 {
+			b.Fatalf("expected 5 diagnostic transactions, got largest=%d longest=%d widest=%d",
+				len(diagnostics.LargestTransactions), len(diagnostics.LongestTransactions), len(diagnostics.WidestTransactions))
 		}
+		agg.Close()
 	}
 }
 
-func TestSelectDiagnosticTransactionsRanksLargestAndLongestSeparately(t *testing.T) {
+func TestDiagnosticTransactionsRankLargestAndLongestSeparately(t *testing.T) {
 	txns := []model.Transaction{
 		{
 			TxnKey:          "txn-rows",
@@ -257,17 +237,26 @@ func TestSelectDiagnosticTransactionsRanksLargestAndLongestSeparately(t *testing
 		},
 	}
 
-	largest, longest := SelectDiagnosticTransactions(txns, 2)
+	agg := NewReportAggregator(DefaultOptions())
+	for _, txn := range txns {
+		consumeCompleteTransaction(agg, txn)
+	}
+	diagnostics := agg.Snapshot().Diagnostics
 
-	if len(largest) != 2 || len(longest) != 2 {
-		t.Fatalf("expected 2 largest and 2 longest txns, got largest=%d longest=%d", len(largest), len(longest))
+	if got := txnKeys(diagnostics.LargestTransactions); !reflect.DeepEqual(got, []string{"txn-rows", "txn-mid", "txn-long"}) {
+		t.Fatalf("largest ordering = %v", got)
 	}
-	if largest[0].TxnKey != "txn-rows" || largest[1].TxnKey != "txn-mid" {
-		t.Fatalf("unexpected largest ordering: %#v", largest)
+	if got := txnKeys(diagnostics.LongestTransactions); !reflect.DeepEqual(got, []string{"txn-long", "txn-mid", "txn-rows"}) {
+		t.Fatalf("longest ordering = %v", got)
 	}
-	if longest[0].TxnKey != "txn-long" || longest[1].TxnKey != "txn-mid" {
-		t.Fatalf("unexpected longest ordering: %#v", longest)
+}
+
+func txnKeys(txns []model.Transaction) []string {
+	keys := make([]string, len(txns))
+	for i, txn := range txns {
+		keys[i] = txn.TxnKey
 	}
+	return keys
 }
 
 func TestSelectHotIntervalsReturnsBusiestMinutes(t *testing.T) {
@@ -344,7 +333,7 @@ func TestBuildFileSegmentsReturnsEmptyForNoMinutes(t *testing.T) {
 	}
 }
 
-func TestSelectWidestTransactionsRanksByTableCount(t *testing.T) {
+func TestDiagnosticTransactionsRankWidestByTableCount(t *testing.T) {
 	txns := []model.Transaction{
 		{
 			TxnKey:   "txn-narrow",
@@ -363,22 +352,18 @@ func TestSelectWidestTransactionsRanksByTableCount(t *testing.T) {
 		},
 	}
 
-	widest := SelectWidestTransactions(txns, 2)
-
-	if len(widest) != 2 {
-		t.Fatalf("expected 2 widest transactions, got %d", len(widest))
+	agg := NewReportAggregator(DefaultOptions())
+	for _, txn := range txns {
+		consumeCompleteTransaction(agg, txn)
 	}
-	if widest[0].TxnKey != "txn-wide" {
-		t.Fatalf("expected widest first, got %s", widest[0].TxnKey)
-	}
-	if widest[1].TxnKey != "txn-mid" {
-		t.Fatalf("expected second widest, got %s", widest[1].TxnKey)
+	got := txnKeys(agg.Snapshot().Diagnostics.WidestTransactions)
+	if want := []string{"txn-wide", "txn-mid", "txn-narrow"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("widest ordering = %v, want %v", got, want)
 	}
 }
 
-func TestSelectWidestTransactionsReturnsNilForEmpty(t *testing.T) {
-	widest := SelectWidestTransactions(nil, 5)
-	if widest != nil {
+func TestWidestTransactionsAreNilWithoutTransactions(t *testing.T) {
+	if widest := NewReportAggregator(DefaultOptions()).Snapshot().Diagnostics.WidestTransactions; widest != nil {
 		t.Fatalf("expected nil for empty input, got %v", widest)
 	}
 }

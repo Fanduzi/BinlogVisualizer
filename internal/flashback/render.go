@@ -13,25 +13,6 @@ import (
 	"binlogviz/internal/sqlemit"
 )
 
-// renderFlashbackSQL renders groups held in memory (tests and small inputs).
-func renderFlashbackSQL(groups []flashGroup, notes []string) (string, error) {
-	var b strings.Builder
-	err := writeFlashbackScript(&b, func(fn func(*flashGroup) error) error {
-		for i := len(groups) - 1; i >= 0; i-- {
-			group := groups[i]
-			group.id, group.chunk = int64(i+1), 0
-			if err := fn(&group); err != nil {
-				return err
-			}
-		}
-		return nil
-	}, notes, omittedGeneratedCols(groups), false)
-	if err != nil {
-		return "", err
-	}
-	return b.String(), nil
-}
-
 // writeFlashbackScript renders the script twice through guard.Write: once to
 // choose the session token, once to seal the digest. Nothing reaches w when
 // a statement cannot be rendered. The published script does not commit
@@ -224,21 +205,16 @@ func writeBlockHead(emit func(guard.Piece) error, group *flashGroup, g guard.Gua
 	return emit(guard.Piece{Kind: guard.PieceRaw, Text: gate})
 }
 
-// renderUndoStatement prints one undo statement. A non-empty cond is added to
-// the statement: an INSERT becomes INSERT ... SELECT ... FROM DUAL WHERE cond,
+// renderUndo prints one undo statement. A non-empty cond is added to the
+// statement: an INSERT becomes INSERT ... SELECT ... FROM DUAL WHERE cond,
 // and UPDATE and DELETE add AND cond to the WHERE. The token condition errors
 // with 1242 when it does not match. A conflict-guard condition matches no row.
-func renderUndoStatement(row model.FlashRow, gen map[string]struct{}, cond string) (string, error) {
-	return renderUndo(row, gen, cond, false)
-}
-
-// renderUndo is renderUndoStatement with the --conflict guard switch. With
-// postImage, an UPDATE or DELETE undo matches every logged after-image
+// With postImage, an UPDATE or DELETE undo matches every logged after-image
 // column, a DELETE undo inserts only when that row is still absent (the key,
 // or every inserted column when there is no key), and an UPDATE undo that
 // moves the key back runs only when no other row holds it.
 func renderUndo(row model.FlashRow, gen map[string]struct{}, cond string, postImage bool) (string, error) {
-	table := quoteIdent(row.Schema) + "." + quoteIdent(row.Table)
+	table := sqlemit.QuoteIdent(row.Schema) + "." + sqlemit.QuoteIdent(row.Table)
 	var statement string
 	var err error
 	switch row.Op {
@@ -263,9 +239,9 @@ func renderUndo(row model.FlashRow, gen map[string]struct{}, cond string, postIm
 			conds = append(conds, cond)
 		}
 		if len(conds) > 0 {
-			statement = "INSERT INTO " + table + " (" + quoteColumnList(cols) + ") SELECT " + strings.Join(vals, ", ") + " FROM DUAL WHERE " + strings.Join(conds, " AND ") + ";"
+			statement = "INSERT INTO " + table + " (" + sqlemit.QuoteColumnList(cols) + ") SELECT " + strings.Join(vals, ", ") + " FROM DUAL WHERE " + strings.Join(conds, " AND ") + ";"
 		} else {
-			statement = "INSERT INTO " + table + " (" + quoteColumnList(cols) + ") VALUES (" + strings.Join(vals, ", ") + ");"
+			statement = "INSERT INTO " + table + " (" + sqlemit.QuoteColumnList(cols) + ") VALUES (" + strings.Join(vals, ", ") + ");"
 		}
 	case "UPDATE":
 		cols, vals := assignColumns(row.Columns, row.Before, gen)
@@ -274,7 +250,7 @@ func renderUndo(row model.FlashRow, gen map[string]struct{}, cond string, postIm
 		}
 		sets := make([]string, len(cols))
 		for i := range cols {
-			sets[i] = quoteIdent(cols[i]) + " = " + vals[i]
+			sets[i] = sqlemit.QuoteIdent(cols[i]) + " = " + vals[i]
 		}
 		where := cond
 		if postImage {
@@ -377,7 +353,7 @@ func insertedImageMatch(cols, vals []string) string {
 		if i >= len(vals) {
 			break
 		}
-		parts = append(parts, quoteIdent(cols[i])+" <=> "+vals[i])
+		parts = append(parts, sqlemit.QuoteIdent(cols[i])+" <=> "+vals[i])
 	}
 	return strings.Join(parts, " AND ")
 }
@@ -395,23 +371,6 @@ func undoWhereImage(row model.FlashRow, head string, image []string, cond string
 		return "", generatedRowError(row)
 	}
 	return statement, nil
-}
-
-func quoteColumnList(columns []string) string {
-	return sqlemit.QuoteColumnList(columns)
-}
-
-func quoteIdent(name string) string {
-	return sqlemit.QuoteIdent(name)
-}
-
-func omittedGeneratedCols(groups []flashGroup) []guard.Col {
-	var out []guard.Col
-	seen := map[string]struct{}{}
-	for _, group := range groups {
-		out = appendGuardCols(out, seen, group)
-	}
-	return out
 }
 
 // appendGuardCols adds the generated columns of one group not yet in seen.

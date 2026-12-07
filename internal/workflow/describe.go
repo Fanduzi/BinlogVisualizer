@@ -40,13 +40,8 @@ type TrendDescription struct {
 	Artifacts []string `json:"artifacts"`
 }
 
-// BuildDescription derives a static execution preview from a validated workflow plan.
-// Window times use the historical UTC spelling.
-func BuildDescription(plan Plan) Description {
-	return BuildDescriptionIn(plan, nil)
-}
-
-// BuildDescriptionIn is BuildDescription with a display zone for window
+// BuildDescriptionIn derives a static execution preview from a validated
+// workflow plan, with a display zone for window
 // start and end. A nil loc keeps 2006-01-02T15:04:05Z (ADR 0017).
 func BuildDescriptionIn(plan Plan, loc *time.Location) Description {
 	desc := Description{

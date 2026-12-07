@@ -16,7 +16,7 @@ Embedded English and Simplified Chinese messages for CLI and report presentation
 - `Init(lang string) error` initializes messages and selects a locale.
 - `T(key string, templateData ...map[string]any) string` translates a message key.
 - `Tf(key string, data map[string]any) string` translates a templated message key.
-- `SetLanguage(lang string) bool` changes the active locale after initialization.
+- `ResetForTesting()` clears the bundle and localizer so a test can call `Init` again with another locale.
 
 ## Dependencies
 

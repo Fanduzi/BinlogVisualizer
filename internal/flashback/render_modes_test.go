@@ -15,7 +15,7 @@ func TestRenderUndoOmitsGeneratedColumns(t *testing.T) {
 		Before:  []string{"2", "20", "21", "40"},
 		PK:      []int{0},
 	}
-	sql, err := renderUndoStatement(deleted, cols, "")
+	sql, err := undoStatement(deleted, cols, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,7 +30,7 @@ func TestRenderUndoOmitsGeneratedColumns(t *testing.T) {
 		After:   []string{"1", "11", "12", "22"},
 		PK:      []int{0},
 	}
-	sql, err = renderUndoStatement(updated, cols, "")
+	sql, err = undoStatement(updated, cols, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +44,7 @@ func TestRenderUndoOmitsGeneratedColumns(t *testing.T) {
 		Before:  []string{"1", "2", "'a'"},
 		After:   []string{"1", "3", "'b'"},
 	}
-	sql, err = renderUndoStatement(heap, map[string]struct{}{"virt": {}}, "")
+	sql, err = undoStatement(heap, map[string]struct{}{"virt": {}}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,7 @@ func TestRenderUndoOmitsGeneratedColumns(t *testing.T) {
 		After:   []string{"11", "10"},
 		PK:      []int{0},
 	}
-	sql, err = renderUndoStatement(keyed, map[string]struct{}{"g": {}}, "")
+	sql, err = undoStatement(keyed, map[string]struct{}{"g": {}}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +76,7 @@ func TestRenderUndoOmitsGeneratedColumns(t *testing.T) {
 		Schema: "shop", Table: "gen", Op: "DELETE",
 		Columns: []string{"virt"}, Before: []string{"1"}, PK: []int{0},
 	}
-	if _, err = renderUndoStatement(onlyGen, cols, ""); err == nil || !strings.Contains(err.Error(), "shop.gen: cannot undo a row whose columns are all generated") {
+	if _, err = undoStatement(onlyGen, cols, ""); err == nil || !strings.Contains(err.Error(), "shop.gen: cannot undo a row whose columns are all generated") {
 		t.Fatalf("all generated: %v", err)
 	}
 }
@@ -107,4 +107,9 @@ func TestRelaxedModesDropOnlyWhatTheRowNeeds(t *testing.T) {
 	if strings.Contains(wrapped, "STRICT_TRANS_TABLES") || strings.Contains(wrapped, "SET SESSION sql_mode") || !strings.Contains(wrapped, "',NO_ZERO_DATE,'") || !strings.HasPrefix(wrapped, "SET @binlogviz_next_mode =") || !strings.HasSuffix(wrapped, "\nDELETE FROM t;") {
 		t.Fatalf("wrap:\n%s", wrapped)
 	}
+}
+
+// undoStatement is renderUndo without the --conflict post-image guard.
+func undoStatement(row model.FlashRow, gen map[string]struct{}, cond string) (string, error) {
+	return renderUndo(row, gen, cond, false)
 }

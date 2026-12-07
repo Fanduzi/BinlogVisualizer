@@ -14,7 +14,7 @@ type streamClashRecord struct {
 	lit string
 }
 
-func TestStreamReviewLifecycleMatchesBatch(t *testing.T) {
+func TestStreamReviewLifecycle(t *testing.T) {
 	good := LoggedImage{Columns: []string{"a", "g"}, Values: []string{"1", "2"}}
 	bad := LoggedImage{Columns: []string{"a", "g"}, Values: []string{"1", "3"}}
 	laterBad := LoggedImage{Columns: []string{"a", "g"}, Values: []string{"2", "5"}}
@@ -65,10 +65,6 @@ func TestStreamReviewLifecycleMatchesBatch(t *testing.T) {
 			}
 			if example != wantExample || unknown != tt.wantUnknown {
 				t.Fatalf("stream outcome = (%q, %t), want (%q, %t)", example, unknown, wantExample, tt.wantUnknown)
-			}
-			batchExample, batchUnknown := PrepareGenImages(tt.images, meta).Outcome(meta[1])
-			if example != batchExample || unknown != batchUnknown {
-				t.Fatalf("stream outcome = (%q, %t), batch = (%q, %t)", example, unknown, batchExample, batchUnknown)
 			}
 			if tt.checkClash && (review.NeedsClash() != tt.wantClash || review.NeedsExactClash(0) != tt.wantExact) {
 				t.Fatalf("clash flags = (%t, %t), want (%t, %t)", review.NeedsClash(), review.NeedsExactClash(0), tt.wantClash, tt.wantExact)
@@ -128,10 +124,8 @@ func TestStreamReviewDependencyRecordsUseCaseFoldedNames(t *testing.T) {
 	if err := review.NoteClash(21, LoggedImage{Columns: []string{"a"}, Values: []string{"1"}}, nil); err != nil {
 		t.Fatalf("missing generated value: %v", err)
 	}
-	example, unknown := review.Outcome(0)
-	batchExample, batchUnknown := PrepareGenImages([]LoggedImage{first, folded}, meta).Outcome(meta[1])
-	if example != "" || unknown || example != batchExample || unknown != batchUnknown {
-		t.Fatalf("case-folded outcome = (%q, %t), batch = (%q, %t)", example, unknown, batchExample, batchUnknown)
+	if example, unknown := review.Outcome(0); example != "" || unknown {
+		t.Fatalf("case-folded outcome = (%q, %t)", example, unknown)
 	}
 }
 
@@ -212,10 +206,6 @@ func TestStreamReviewUnknownImagesStillDetectDependencyClash(t *testing.T) {
 	if example == "" || unknown || !strings.Contains(example, "g=3") {
 		t.Fatalf("clash outcome = (%q, %t)", example, unknown)
 	}
-	batchExample, batchUnknown := PrepareGenImages([]LoggedImage{first, second}, meta).Outcome(meta[1])
-	if example != batchExample || unknown != batchUnknown {
-		t.Fatalf("stream clash = (%q, %t), batch = (%q, %t)", example, unknown, batchExample, batchUnknown)
-	}
 }
 
 func TestStreamReviewMismatchPrecedesLaterExactClash(t *testing.T) {
@@ -233,13 +223,12 @@ func TestStreamReviewMismatchPrecedesLaterExactClash(t *testing.T) {
 	}
 	review.SetExactClash(0, "later clash", "4")
 	example, unknown := review.Outcome(0)
-	batchExample, batchUnknown := PrepareGenImages([]LoggedImage{image}, meta).Outcome(meta[1])
-	if example != want || unknown || example != batchExample || unknown != batchUnknown {
-		t.Fatalf("mismatch after clash = (%q, %t), want %q and batch (%q, %t)", example, unknown, want, batchExample, batchUnknown)
+	if example != want || unknown {
+		t.Fatalf("mismatch after clash = (%q, %t), want %q", example, unknown, want)
 	}
 }
 
-func TestStreamReviewDivisionSweepMatchesBatch(t *testing.T) {
+func TestStreamReviewDivisionSweep(t *testing.T) {
 	meta := []SchemaCol{
 		{Name: "a", base: "bigint"},
 		{Name: "b", base: "bigint"},
@@ -291,18 +280,11 @@ func TestStreamReviewDivisionSweepMatchesBatch(t *testing.T) {
 	if !reflect.DeepEqual(fit, []int{0}) || !reflect.DeepEqual(unchecked, []int{28, 29, 30}) {
 		t.Fatalf("division fit = %v, unchecked = %v; want [0], [28 29 30]", fit, unchecked)
 	}
-	batch := PrepareGenImages(images, meta)
-	batchFit, batchUnchecked := batch.DivIncrementFit(meta[2])
-	if !reflect.DeepEqual(fit, batchFit) || !reflect.DeepEqual(unchecked, batchUnchecked) {
-		t.Fatalf("stream fit = %v, %v; batch = %v, %v", fit, unchecked, batchFit, batchUnchecked)
-	}
 	if review.NeedsAnyDiv() || review.NeedsDiv(0) {
 		t.Fatal("finished division sweep still needs work")
 	}
-	example, unknown := review.Outcome(0)
-	batchExample, batchUnknown := batch.Outcome(meta[2])
-	if example == "" || example != review.Example(images[0]) || unknown || example != batchExample || unknown != batchUnknown {
-		t.Fatalf("division remains a mismatch: stream (%q, %t), batch (%q, %t)", example, unknown, batchExample, batchUnknown)
+	if example, unknown := review.Outcome(0); example == "" || example != review.Example(images[0]) || unknown {
+		t.Fatalf("division remains a mismatch: (%q, %t)", example, unknown)
 	}
 	review.SetSawClash(0)
 	if fit, unchecked := review.DivIncrementFit(0); fit != nil || unchecked != nil {

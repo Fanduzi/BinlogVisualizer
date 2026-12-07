@@ -108,3 +108,9 @@ func TestValidateJSONDiffs(t *testing.T) {
 		}
 	}
 }
+
+// payloadError is the payload check decodePayload runs.
+func payloadError(body, fde []byte) error {
+	_, err := decodePayload(body, fde)
+	return err
+}

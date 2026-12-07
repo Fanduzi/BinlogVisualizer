@@ -1242,21 +1242,13 @@ func (p *scrReader) publishedFinish() error {
 // numbers are literals: MySQL 5.7 rejects a variable. Errno 1287 is the
 // deprecation warning from assigning a user variable inside an expression,
 // and SQLSTATE class 00/01 is success or a warning. The first real errno
-// sticks, so a later 1243 does not replace 1143, 1146, or 1054.
-// ponytail: three conditions; the statement error has been 1 or 2.
+// sticks, so a later 1243 does not replace 1143, 1146, or 1054. Three
+// conditions are captured; the statement error has been 1 or 2.
 func captureCondition(n int) string {
 	return fmt.Sprintf("        GET STACKED DIAGNOSTICS CONDITION %d @binlogviz_seen_errno = MYSQL_ERRNO, @binlogviz_seen_sqlstate = RETURNED_SQLSTATE, @binlogviz_seen_msg = MESSAGE_TEXT;\n"+
 		"        IF @binlogviz_errno IS NULL AND @binlogviz_seen_errno IS NOT NULL AND NOT (@binlogviz_seen_errno <=> 1287) AND LEFT(IFNULL(@binlogviz_seen_sqlstate, ''), 2) NOT IN ('00', '01') THEN\n"+
 		"          SET @binlogviz_errno = @binlogviz_seen_errno, @binlogviz_errmsg = @binlogviz_seen_msg;\n"+
 		"        END IF;\n", n)
-}
-
-func chain(payloads []string) string {
-	d := sha256hex(digestDomain)
-	for _, payload := range payloads {
-		d = chainStep(d, payload)
-	}
-	return chainStep(d, trailerMark)
 }
 
 // payloadQuote is safe for the client to parse before the script has changed

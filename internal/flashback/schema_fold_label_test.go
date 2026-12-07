@@ -18,18 +18,21 @@ func TestSchemaCatalogFoldLabelOnEveryRefusal(t *testing.T) {
 	mk := func(table, gen string) model.FlashRow {
 		return model.FlashRow{Schema: "p225", Table: table, Op: "DELETE", Columns: []string{"id", gen}, Cols: intCols(2), Before: []string{"1", "9"}, PK: []int{0}}
 	}
-	if err := i18n.Init("en"); err != nil {
-		t.Fatal(err)
-	}
 	for _, tc := range []struct{ lang, a, b string }{
 		{"en", "p225.mixa (schema file table P225.MixA, letter case differs): ", "p225.mixb (schema file table P225.MixB, letter case differs): "},
 		{"zh-CN", "p225.mixa（schema file 中的表为 P225.MixA，仅大小写不同）：", "p225.mixb（schema file 中的表为 P225.MixB，仅大小写不同）："},
 	} {
-		i18n.SetLanguage(tc.lang)
+		i18n.ResetForTesting()
+		if err := i18n.Init(tc.lang); err != nil {
+			t.Fatal(err)
+		}
 		a := analyzer.New(analyzer.Options{Flashback: true, SchemaSQL: file})
 		consumeFlash(t, a, flashEvent(mk("mixa", "Ga")), flashEvent(mk("mixb", "Gb")))
 		_, err := a.Planner().SQL()
-		i18n.SetLanguage("en")
+		i18n.ResetForTesting()
+		if err := i18n.Init("en"); err != nil {
+			t.Fatal(err)
+		}
 		if err == nil {
 			t.Fatalf("%s: wrong generated values were accepted", tc.lang)
 		}

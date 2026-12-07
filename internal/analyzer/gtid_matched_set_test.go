@@ -178,7 +178,7 @@ func TestMatchedGTIDSetMariaDBAlternatingWriters(t *testing.T) {
 	}
 	// A third writer in the same domain pushes the shared form to 6 entries,
 	// over the lowered ceiling; exact per server is gone (dropped at 5).
-	err = set.observe("0-9-200001")
+	err = set.read("0-9-200001", false)
 	if err == nil {
 		err = set.add("0-9-200001")
 	}
@@ -336,7 +336,7 @@ func TestSharedRangesCountPerServerRanges(t *testing.T) {
 				server = 7 + i%2 // alternating writers
 			}
 			id := fmt.Sprintf("%d-%d-%d", round%2, server, i+1)
-			if err := set.observe(id); err != nil {
+			if err := set.read(id, false); err != nil {
 				t.Fatal(err)
 			}
 			if err := set.add(id); err != nil {

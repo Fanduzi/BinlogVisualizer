@@ -397,14 +397,14 @@ func TestGeneratedOutOfRangeIsUnverified(t *testing.T) {
 	// One clipped row makes the column unverifiable even when another row matches.
 	g := SchemaCol{Name: "g", base: "tinyint", Expr: "(`a` * 100)"}
 	meta := []SchemaCol{a, g}
-	example, unknown := generatedColumnOutcome(g, []LoggedImage{
+	example, unknown := genOutcome(t, g, []LoggedImage{
 		{Columns: []string{"a", "g"}, Values: []string{"1", "100"}},
 		{Columns: []string{"a", "g"}, Values: []string{"5", "127"}},
 	}, meta)
 	if example != "" || !unknown {
 		t.Fatalf("mixed clip: example %q unverified %v", example, unknown)
 	}
-	example, unknown = generatedColumnOutcome(g, []LoggedImage{
+	example, unknown = genOutcome(t, g, []LoggedImage{
 		{Columns: []string{"a", "g"}, Values: []string{"5", "127"}},
 		{Columns: []string{"a", "g"}, Values: []string{"5", "50"}},
 	}, meta)
@@ -478,7 +478,7 @@ func TestDecimalPrecisionOverflowUnverified(t *testing.T) {
 
 func assertGenOutcome(t *testing.T, col SchemaCol, meta []SchemaCol, cols, vals []string, want string) {
 	t.Helper()
-	example, unknown := generatedColumnOutcome(col, []LoggedImage{{Columns: cols, Values: vals}}, meta)
+	example, unknown := genOutcome(t, col, []LoggedImage{{Columns: cols, Values: vals}}, meta)
 	got := "match"
 	if example != "" {
 		got = "mismatch"
@@ -488,4 +488,28 @@ func assertGenOutcome(t *testing.T, col SchemaCol, meta []SchemaCol, cols, vals 
 	if got != want {
 		t.Fatalf("got %s want %s example %q", got, want, example)
 	}
+}
+
+// genOutcome is one generated column's outcome over rows, through the review
+// the flashback planner runs.
+func genOutcome(t *testing.T, col SchemaCol, rows []LoggedImage, meta []SchemaCol) (string, bool) {
+	t.Helper()
+	schema := append([]SchemaCol(nil), meta...)
+	for i := range schema {
+		if schema[i].Name == col.Name {
+			schema[i].Generated = true
+		}
+	}
+	review := NewStreamReview(schema)
+	for _, row := range rows {
+		review.Observe(row)
+	}
+	review.Finish()
+	for i := 0; i < review.Len(); i++ {
+		if review.Col(i).Name == col.Name {
+			return review.Outcome(i)
+		}
+	}
+	t.Fatalf("column %s is not a generated column of the schema", col.Name)
+	return "", false
 }

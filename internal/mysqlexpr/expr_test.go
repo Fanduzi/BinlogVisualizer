@@ -159,7 +159,7 @@ func TestGeneratedExactTypesAndJSONKinds(t *testing.T) {
 func TestIssue182ListedCases(t *testing.T) {
 	check := func(t *testing.T, col SchemaCol, meta []SchemaCol, columns, values []string, contradict, unverified bool) {
 		t.Helper()
-		example, unknown := generatedColumnOutcome(col, []LoggedImage{{Columns: columns, Values: values}}, meta)
+		example, unknown := genOutcome(t, col, []LoggedImage{{Columns: columns, Values: values}}, meta)
 		if contradict {
 			if example == "" {
 				t.Fatalf("%s: expected a contradiction, unverified=%v", col.Expr, unknown)

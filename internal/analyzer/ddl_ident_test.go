@@ -255,12 +255,12 @@ func TestDigitLeadingNamesAreTables(t *testing.T) {
 		{"CREATE INDEX `ON` ON t (c INT)", "t"},
 	}
 	for _, tc := range cases {
-		stmt, ok := ParseDDLStatement(tc.sql)
+		stmt, ok := parseDDLStatementPlain(tc.sql)
 		if !ok || stmt.Table != tc.table {
 			t.Errorf("%s: ok=%v table=%q, want %s", tc.sql, ok, stmt.Table, tc.table)
 		}
 	}
-	if stmt, ok := ParseDDLStatement("ALTER TABLE 1e5 ADD COLUMN c INT"); ok && stmt.Table == "1e5" {
+	if stmt, ok := parseDDLStatementPlain("ALTER TABLE 1e5 ADD COLUMN c INT"); ok && stmt.Table == "1e5" {
 		t.Fatal("1e5 was read as a table")
 	}
 }
@@ -280,7 +280,7 @@ func TestUserStatementsKeepAccount(t *testing.T) {
 			t.Errorf("%s: ok=%v table=%q object=%q", tc.sql, ok, ev.Table, ev.Object)
 		}
 	}
-	grant, ok := ParseDDLStatement("GRANT SELECT ON t TO 'repl'@'%'")
+	grant, ok := parseDDLStatementPlain("GRANT SELECT ON t TO 'repl'@'%'")
 	if !ok || grant.Operation != "GRANT" || grant.Object != "privilege" || strings.Contains(grant.Table, "repl") {
 		t.Fatalf("grant changed: %+v", grant)
 	}

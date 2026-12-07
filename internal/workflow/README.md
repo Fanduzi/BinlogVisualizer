@@ -83,11 +83,11 @@ When `plan_path` is untrusted:
 - `ValidatePlan(Plan) error` — Checks structural and cross-reference rules, including duplicate window, compare-job, and trend-job names.
 - `PlanInputWarnings(Plan) []string` — Non-fatal warnings for placeholder or missing `defaults.input.from_dir`.
 - `ArtifactPath(root, kind, name, format string) string` — Resolves deterministic artifact file paths.
-- `BuildDescription(plan Plan) Description` — Builds a static workflow preview from plan-only data using deterministic artifact naming. `BuildDescriptionIn` is the same preview with a display zone for window times; a nil zone keeps the UTC `Z` spelling.
+- `BuildDescriptionIn(plan Plan, loc *time.Location) Description` — Builds a static workflow preview from plan-only data using deterministic artifact naming, with a display zone for window times; a nil zone keeps the UTC `Z` spelling.
 - `Description` / `WindowDescription` / `CompareDescription` / `TrendDescription` — Structured static preview model for text/json rendering.
 - `BuildStatus(outputDir string, manifest Manifest, plan *Plan) (Status, error)` — Builds a read-only runtime inspection model from manifest data, artifact presence checks, and dry resume planning.
 - `Status` / `StepStatus` / `ArtifactStatus` / `ResumePreviewStep` — Structured runtime status model for text/json rendering.
-- `DiscoverCleanCandidates(outputDir string, manifest Manifest, includeSnapshots bool) (CleanResult, error)` — Discovers orphaned workflow-generated artifacts and optional snapshot JSON files using the manifest as the source of truth.
+- `DiscoverCleanCandidatesWithOptions(outputDir string, manifest Manifest, opts CleanOptions) (CleanResult, error)` — Discovers orphaned workflow-generated artifacts and optional snapshot JSON files using the manifest as the source of truth; `opts.Force` decides what an unlisted artifact of a recorded step kind may delete.
 - `ApplyClean(result CleanResult) CleanResult` — Applies best-effort deletion for discovered cleanup candidates and records deleted/skipped paths.
 - `CleanOptions` / `CleanResult` / `CleanCounts` — Structured cleanup model for text/json rendering and apply-mode summaries.
 - `BuildExport(outputDir string, manifest Manifest, opts ExportOptions) (ExportResult, error)` — Builds a manifest-driven, read-only export bundle including `manifest.json`, manifest-declared artifacts, optional `index.html`, `plan.yaml` only when `manifest.plan_path` stays inside the workflow root, still matches `manifest.plan_sha256`, and still parses as the recorded workflow metadata, plus opt-in referenced snapshots.

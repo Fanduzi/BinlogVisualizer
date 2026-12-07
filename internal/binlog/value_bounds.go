@@ -248,12 +248,6 @@ const payloadEventChunk = 1 << 20
 // its largest event. MySQL maps each table a transaction touches once.
 const maxPayloadTableMaps = 1 << 16
 
-// checkPayload runs the payload checks alone; tests use it.
-func checkPayload(body []byte, fde []byte) error {
-	_, err := decodePayload(body, fde)
-	return err
-}
-
 // streamedPayload is a transaction payload checked by decodePayload whose
 // inner events are not held: each decodes the frame again and hands the
 // inner events to fn one at a time, so a consumer never holds more than the

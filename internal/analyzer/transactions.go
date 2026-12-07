@@ -731,8 +731,9 @@ func (b *TransactionBuilder) accumulateRowEvent(ev model.NormalizedEvent, relati
 	b.appendRowImages(ev)
 }
 
-// appendRowImages keeps at most MaxRowImagesPerTxn cell images on the open transaction.
-// ponytail: one capped slice per in-flight transaction; evicting to a side store only matters if --top-transactions 0 is used on a huge file.
+// appendRowImages keeps at most MaxRowImagesPerTxn cell images on the open
+// transaction: one capped slice per in-flight transaction. Evicting to a side
+// store would only matter for --top-transactions 0 on a huge file.
 func (b *TransactionBuilder) appendRowImages(ev model.NormalizedEvent) {
 	if b.current == nil || (len(ev.RowImages) == 0 && ev.RowImagesOmitted == 0) {
 		return
