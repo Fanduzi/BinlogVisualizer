@@ -9,6 +9,9 @@ on:
   # commit passes verify and flashback e2e (production-readiness F3).
   workflow_call:
 
+permissions:
+  contents: read
+
 jobs:
   verify:
     name: verify

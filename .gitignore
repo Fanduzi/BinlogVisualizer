@@ -11,11 +11,13 @@
 # IDE
 .idea/
 .vscode/
+.cursor/
 *.swp
 *.swo
 
-# Claude Code
+# Local agent state
 .claude/
+.pi/
 .worktrees/
 CLAUDE.md
 AGENTS.md

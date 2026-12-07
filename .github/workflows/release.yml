@@ -1,8 +1,3 @@
-# input: version tags matching v*.
-# output: tested darwin/linux amd64/arm64 release archives, checksums, a GitHub Release with bilingual notes, and a synchronized Homebrew cask.
-# pos: the only trusted release pipeline, validating downstream publishing access before creating a GitHub Release and using native macOS plus manylinux2014 builds.
-# note: if this file changes, keep scripts/pack_release_archive.sh, .goreleaser.yml, install.sh, and README.md artifact naming in sync.
-
 name: release
 
 on:
@@ -11,24 +6,10 @@ on:
       - "v*"
   workflow_dispatch:
 
-jobs:
-  test:
-    name: test
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-      - uses: goreleaser/goreleaser-action@v6
-        with:
-          version: latest
-          install-only: true
-      - name: Run tests
-        run: go test ./...
-      - name: Validate GoReleaser config
-        run: goreleaser check
+permissions:
+  contents: read
 
+jobs:
   ci:
     name: ci
     # The full CI workflow (verify and flashback e2e on MySQL 8.0) on the
@@ -88,7 +69,7 @@ jobs:
 
   build:
     name: build-${{ matrix.goos }}-${{ matrix.goarch }}
-    needs: [test, ci, release-prep]
+    needs: [ci, release-prep]
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -174,6 +155,8 @@ jobs:
               export PATH="/usr/local/go/bin:${PATH}"
               GO_TARBALL="go${GO_VERSION}.linux-${TARGET_GOARCH}.tar.gz"
               curl -fsSLo "/tmp/${GO_TARBALL}" "https://go.dev/dl/${GO_TARBALL}"
+              GO_SHA256="$(curl -fsSL "https://dl.google.com/go/${GO_TARBALL}.sha256")"
+              printf "%s  %s\n" "${GO_SHA256}" "/tmp/${GO_TARBALL}" | sha256sum -c --strict -
               rm -rf /usr/local/go
               tar -C /usr/local -xzf "/tmp/${GO_TARBALL}"
               go build -buildvcs=false -trimpath \

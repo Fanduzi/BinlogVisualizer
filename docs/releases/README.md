@@ -39,21 +39,18 @@ Versions v0.2.1 through v0.4.0 predate this convention and have no note file; th
 
 | Section | Written for |
 |---|---|
+| `## Install or upgrade` / `## 安装或升级` | How to install or upgrade to the current release |
 | `## Highlights` / `## Added` | What a user can now do that they could not before |
 | `## Fixes` | What used to be wrong and is right now |
 | `## Compatibility` | Flags, JSON report versions, and anything that changes for an existing script |
 | `## Known issues / out of scope` | What this version still does not do, so nobody files it as a bug |
 | `## Tests and CI`, `## Verification`, `## Architecture` | The engineering record of how it was proven; skip it if you use the tool |
 
-A note states no install command and no download link: the README install lines resolve
-`releases/latest`, so they never go stale.
-
 ## Adding a note
 
-Start from [TEMPLATE.md](TEMPLATE.md). From v0.40.0 on, both files must carry a
-`## Install or upgrade` section before the engineering detail, because the GitHub release body
-is these notes and the first thing a reader needs is the upgrade line. The section order in
-the template is the order the release page should read in.
+Start from [TEMPLATE.md](TEMPLATE.md). Starting with v0.40.0, open the English
+and Chinese notes with `## Install or upgrade` and `## 安装或升级`, respectively.
+Follow the template’s section order and use its commands to install the current release.
 
 Both files, the `CHANGELOG.md` section, and the table above belong in the release-preparation
 commit. `make release-check VERSION=vX.Y.Z` (and the `release-prep` job in
