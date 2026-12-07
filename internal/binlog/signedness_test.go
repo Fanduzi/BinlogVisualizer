@@ -282,7 +282,7 @@ func TestYearSignednessInsideTransactionPayload(t *testing.T) {
 			},
 		},
 	}
-	raws, ok := expandTransactionPayload(ev, "mysql-bin.000001", "8.0.46", map[uint64]cachedTableName{}, nil, true, true)
+	raws, ok := expandTransactionPayload(ev, "mysql-bin.000001", "8.0.46", map[uint64]cachedTableName{}, nil, nil, true, true)
 	if !ok || len(raws) != 2 {
 		t.Fatalf("payload: ok=%v n=%d", ok, len(raws))
 	}

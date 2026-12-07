@@ -4,6 +4,7 @@ package schemacatalog
 import (
 	"sort"
 	"strings"
+	"sync"
 
 	"binlogviz/internal/model"
 	"binlogviz/internal/mysqlexpr"
@@ -72,24 +73,25 @@ func New(flagDB string) *Catalog {
 	return &Catalog{flagDB: strings.Trim(strings.TrimSpace(flagDB), "`")}
 }
 
-// loadFile reads one --schema-file. Call it before any observe call.
-func (g *Catalog) LoadFile(sql string) { g.noteScript(sql) }
-
-// observeTable records that the binlog has a table map for schema.table.
+// ObserveTable records that the binlog has a table map for schema.table.
 // It returns tables whose unqualified schema-file binding was dropped by this
 // call because the name is now seen in a second schema.
 func (g *Catalog) ObserveTable(schema, table string) []string {
 	if schema == "" || table == "" {
 		return nil
 	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
 	before := len(g.abandoned)
 	g.observe(schema, table)
 	return g.abandonedSince(before)
 }
 
-// observeDDL replays one binlog DDL statement run with session schema.
-// It returns tables whose unqualified binding was dropped, as observeTable.
+// ObserveDDL replays one binlog DDL statement run with session schema.
+// It returns tables whose unqualified binding was dropped, as ObserveTable.
 func (g *Catalog) ObserveDDL(session, sql string) []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
 	before := len(g.abandoned)
 	g.note(session, sql)
 	return g.abandonedSince(before)
@@ -103,19 +105,8 @@ func (g *Catalog) abandonedSince(before int) []string {
 	return out
 }
 
-// resolve binds schema.table for a selected row event. The first call for a
-// name may bind a letter-case match from the schema file; later calls and
-// peek return the same binding.
-func (g *Catalog) Resolve(schema, table string) Resolution {
-	g.foldCase(schema, table)
-	return g.Peek(schema, table)
-}
-
-// peek reports the current binding of schema.table without binding anything.
-func (g *Catalog) Peek(schema, table string) Resolution {
-	if g == nil {
-		return Resolution{}
-	}
+// peek reads the current binding with g.mu held.
+func (g *Catalog) peek(schema, table string) Resolution {
 	key := generatedKey(schema, table)
 	res := Resolution{FileTable: g.foldFrom[key]}
 	if why, bad := g.bad[key]; bad {
@@ -156,15 +147,14 @@ func (g *Catalog) Peek(schema, table string) Resolution {
 	return res
 }
 
-// warnings returns the schema warnings in print order: letter-case notes,
-// the header/--schema-file-db conflict, then unqualified tables not used.
-func (g *Catalog) Warnings() []model.FlashbackWarning { return g.schemaWarnings() }
-
 // Catalog records generated column names learned from CREATE and ALTER
 // statements in the parsed binlog. A table missing from cols was not defined
 // in this input. bad means a definition was seen and could not be read, so
 // undo SQL must refuse that table instead of assigning a generated column.
 type Catalog struct {
+	// mu guards every field below: parallel parse workers resolve against one
+	// catalog, and Resolve binds a letter-case match as it reads.
+	mu             sync.Mutex
 	cols           map[string]map[string]struct{}
 	defs           map[string][]mysqlexpr.SchemaCol
 	fromFile       map[string]bool
@@ -190,17 +180,20 @@ type Catalog struct {
 	keyNotes []model.FlashbackWarning
 }
 
-// noteScript reads mysqldump --no-data output or SHOW CREATE TABLE text.
-// USE sets the schema for a following unqualified CREATE. Without USE, the
-// mysqldump "-- Host: ... Database:" header or flagDB is that schema. Each
-// header of concatenated dumps sets the schema for the dump that follows it.
+// LoadFile reads mysqldump --no-data output or SHOW CREATE TABLE text before
+// binlog observations. USE sets the schema for a following unqualified CREATE.
+// Without USE, the mysqldump "-- Host: ... Database:" header or flagDB is that
+// schema. Each header of concatenated dumps sets the schema for the dump that
+// follows it.
 // A row of "name<TAB>CREATE TABLE ..." is the mysql batch format. Several of
 // those rows may sit in one file with no ';' between them. mysql --batch
 // writes each newline inside a field as the two characters \ n.
-func (g *Catalog) noteScript(sql string) {
+func (g *Catalog) LoadFile(sql string) {
 	if g == nil || strings.TrimSpace(sql) == "" {
 		return
 	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
 	g.readingFile = true
 	defer func() { g.readingFile = false }()
 	g.headerDB = mysqlexpr.DumpDatabase(sql)
@@ -748,10 +741,14 @@ func (g *Catalog) foldCase(schema, table string) {
 	}))
 }
 
-func (g *Catalog) schemaWarnings() []model.FlashbackWarning {
+// Warnings returns the schema warnings in print order: letter-case notes,
+// the header/--schema-file-db conflict, then unqualified tables not used.
+func (g *Catalog) Warnings() []model.FlashbackWarning {
 	if g == nil {
 		return nil
 	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
 	var out []model.FlashbackWarning
 	out = append(out, g.foldNotes...)
 	out = append(out, g.keyNotes...)

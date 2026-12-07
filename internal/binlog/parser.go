@@ -19,8 +19,6 @@ type parser struct {
 	captureFlash bool
 	captureRedo  bool
 	flashSchema  FlashSchemaResolver
-	// schemaKeys caches the key metadata a definition supplied, per table (ADR 0032).
-	schemaKeys map[string]definitionKey
 }
 
 type cachedTableName struct {
@@ -76,7 +74,6 @@ func (p *parser) SetFlashSchemaResolver(r FlashSchemaResolver) {
 		return
 	}
 	p.flashSchema = r
-	p.schemaKeys = map[string]definitionKey{}
 }
 
 // SetCaptureFlashback keeps exact cell literals on ROW events for undo SQL.
@@ -134,6 +131,11 @@ func (p *parser) parseFiles(paths []string, startOffset int64, onProgress func(P
 	if startOffset < 0 {
 		startOffset = 0
 	}
+	// Each parallel parse worker owns its cache of definition keys.
+	var schemaKeys map[string]definitionKey
+	if p.flashSchema != nil {
+		schemaKeys = make(map[string]definitionKey)
+	}
 
 	for index, path := range paths {
 		tableNames := make(map[uint64]cachedTableName)
@@ -174,7 +176,7 @@ func (p *parser) parseFiles(paths []string, startOffset int64, onProgress func(P
 
 			raw := rawEventFromHeader(ev.Header, path, serverVersion)
 			raw.flashSchema = p.flashSchema
-			raw.schemaKeys = p.schemaKeys
+			raw.schemaKeys = schemaKeys
 			raw.PositionStart, raw.PositionEnd, raw.BinlogBytes, cursor = deriveEventPositionRange(ev.Header, cursor)
 			raw.Position = uint32(raw.PositionEnd)
 
@@ -185,7 +187,7 @@ func (p *parser) parseFiles(paths []string, startOffset int64, onProgress func(P
 			}
 
 			if payload, ok := ev.Event.(*streamedPayload); ok {
-				emitted, err := streamTransactionPayload(payload, path, serverVersion, tableNames, p.flashSchema, p.captureRows, p.captureFlash, p.captureRedo, func(inner RawEvent) error {
+				emitted, err := streamTransactionPayload(payload, path, serverVersion, tableNames, p.flashSchema, schemaKeys, p.captureRows, p.captureFlash, p.captureRedo, func(inner RawEvent) error {
 					inner.PositionStart, inner.PositionEnd, inner.Position = raw.PositionStart, raw.PositionEnd, uint32(raw.PositionEnd)
 					inner.BinlogBytes = 0
 					if !emittedAny {
@@ -208,7 +210,7 @@ func (p *parser) parseFiles(paths []string, startOffset int64, onProgress func(P
 					return nil
 				}
 			}
-			if inners, ok := expandTransactionPayload(ev, path, serverVersion, tableNames, p.flashSchema, p.captureRows, p.captureFlash, p.captureRedo); ok {
+			if inners, ok := expandTransactionPayload(ev, path, serverVersion, tableNames, p.flashSchema, schemaKeys, p.captureRows, p.captureFlash, p.captureRedo); ok {
 				assignPayloadWrapperFileSpan(inners, raw.PositionStart, raw.PositionEnd, raw.BinlogBytes)
 				for i := range inners {
 					if inners[i].ServerVersion != "" {
@@ -477,7 +479,7 @@ func logicalRowCount(et replication.EventType, imageCount int) int {
 // decoded successfully. The wrapper is not a canonical kind and is omitted.
 // Inner file positions always use the wrapper's file-relative range; inner
 // LogPos is the uncompressed stream and is not a binlog offset.
-func expandTransactionPayload(ev *replication.BinlogEvent, path, serverVersion string, tableNames map[uint64]cachedTableName, schema FlashSchemaResolver, captureRows ...bool) ([]RawEvent, bool) {
+func expandTransactionPayload(ev *replication.BinlogEvent, path, serverVersion string, tableNames map[uint64]cachedTableName, schema FlashSchemaResolver, schemaKeys map[string]definitionKey, captureRows ...bool) ([]RawEvent, bool) {
 	capture := len(captureRows) > 0 && captureRows[0]
 	flash := len(captureRows) > 1 && captureRows[1]
 	redo := len(captureRows) > 2 && captureRows[2]
@@ -494,7 +496,7 @@ func expandTransactionPayload(ev *replication.BinlogEvent, path, serverVersion s
 		if inner == nil || inner.Header == nil {
 			continue
 		}
-		out = append(out, payloadInnerRaw(inner, path, serverVersion, tableNames, schema, capture, flash, redo))
+		out = append(out, payloadInnerRaw(inner, path, serverVersion, tableNames, schema, schemaKeys, capture, flash, redo))
 	}
 	assignPayloadWrapperFileSpan(out, wrapperStart, wrapperEnd, wrapperBytes)
 	return out, len(out) > 0
@@ -505,23 +507,23 @@ func expandTransactionPayload(ev *replication.BinlogEvent, path, serverVersion s
 // time, and returns how many it handed on. emit sets the file span. Every
 // inner RawEvent carries serverVersion as of the payload's start, as the
 // expanded slice did. A corruptCause comes back unwrapped.
-func streamTransactionPayload(payload *streamedPayload, path, serverVersion string, tableNames map[uint64]cachedTableName, schema FlashSchemaResolver, capture, flash, redo bool, emit func(RawEvent) error) (int, error) {
+func streamTransactionPayload(payload *streamedPayload, path, serverVersion string, tableNames map[uint64]cachedTableName, schema FlashSchemaResolver, schemaKeys map[string]definitionKey, capture, flash, redo bool, emit func(RawEvent) error) (int, error) {
 	emitted := 0
 	err := payload.each(func(inner *replication.BinlogEvent) error {
 		if inner == nil || inner.Header == nil {
 			return nil
 		}
 		emitted++
-		return emit(payloadInnerRaw(inner, path, serverVersion, tableNames, schema, capture, flash, redo))
+		return emit(payloadInnerRaw(inner, path, serverVersion, tableNames, schema, schemaKeys, capture, flash, redo))
 	})
 	return emitted, err
 }
 
 // payloadInnerRaw builds the RawEvent of one decoded payload inner event.
-func payloadInnerRaw(inner *replication.BinlogEvent, path, serverVersion string, tableNames map[uint64]cachedTableName, schema FlashSchemaResolver, capture, flash, redo bool) RawEvent {
+func payloadInnerRaw(inner *replication.BinlogEvent, path, serverVersion string, tableNames map[uint64]cachedTableName, schema FlashSchemaResolver, schemaKeys map[string]definitionKey, capture, flash, redo bool) RawEvent {
 	raw := rawEventFromHeader(inner.Header, path, serverVersion)
 	raw.flashSchema = schema
-	raw.schemaKeys = map[string]definitionKey{}
+	raw.schemaKeys = schemaKeys
 	// go-mysql v1.14 decodes payload inners on a fresh parser, so the UTC
 	// location above never reaches them, and neither does SetRowsEventDecodeFunc.
 	// Delete both rewrites when that parser inherits the outer parser.

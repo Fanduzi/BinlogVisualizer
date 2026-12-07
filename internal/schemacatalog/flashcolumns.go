@@ -8,6 +8,28 @@ import (
 	"binlogviz/internal/mysqlexpr"
 )
 
+// Resolve binds schema.table for a selected row event. The first call for a
+// name may bind a letter-case match from the schema file.
+func (g *Catalog) Resolve(schema, table string) Resolution {
+	if g == nil {
+		return Resolution{}
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.foldCase(schema, table)
+	return g.peek(schema, table)
+}
+
+// Peek reports the current binding of schema.table without binding anything.
+func (g *Catalog) Peek(schema, table string) Resolution {
+	if g == nil {
+		return Resolution{}
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.peek(schema, table)
+}
+
 // FlashColumns is the resolver hook the undo capture uses when the binlog has
 // no column names (ADR 0030): the definition's columns in table order, and the
 // primary-key column indexes it declares (empty when it declares no key, which
