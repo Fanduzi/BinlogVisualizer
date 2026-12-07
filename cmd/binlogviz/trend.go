@@ -77,7 +77,7 @@ func newTrendCommand() *cobra.Command {
 func renderTrend(result trendpkg.Result, format string, loc *time.Location) (string, error) {
 	switch format {
 	case "text":
-		return trendpkg.RenderText(result)
+		return trendpkg.RenderTextIn(result, loc)
 	case "json":
 		return trendpkg.RenderJSON(result)
 	case "html":

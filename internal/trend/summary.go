@@ -114,8 +114,12 @@ func topTableIncreaseFinding(trends []TableTrend) *TrendFinding {
 	if len(trends) == 0 {
 		return nil
 	}
-	// Already sorted by abs(delta) desc from buildTableTrends
 	top := trends[0]
+	for _, trend := range trends[1:] {
+		if trend.DeltaRows > top.DeltaRows {
+			top = trend
+		}
+	}
 	if top.DeltaRows < trendMinDelta {
 		return nil
 	}
@@ -170,19 +174,9 @@ func spikePersistenceFinding(points []Point) *TrendFinding {
 	}
 	sort.Ints(rows)
 	median := rows[len(rows)/2]
-
-	var maxIdx int
-	var maxVal int
-	for i, r := range rows {
-		if r > maxVal {
-			maxVal = r
-			maxIdx = i
-		}
-	}
-	_ = maxIdx
+	maxVal := rows[len(rows)-1]
 
 	if median > 0 && float64(maxVal) > 2.0*float64(median) {
-		// Find which point has this max
 		for _, p := range points {
 			if p.Summary.TotalRows == maxVal {
 				return &TrendFinding{
@@ -199,6 +193,5 @@ func spikePersistenceFinding(points []Point) *TrendFinding {
 		}
 	}
 
-	_ = maxIdx
 	return nil
 }

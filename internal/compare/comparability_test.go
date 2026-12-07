@@ -307,6 +307,24 @@ func TestGuardedCompareRenderersLeadWithEvidenceAndSuppressOrdinaryNarratives(t 
 	}
 }
 
+func TestGuardedCompareShowsDMLAndThreadIDs(t *testing.T) {
+	current := comparableInputReport("shop", "mysql", 7, "8.4.0", 1200)
+	baseline := comparableInputReport("shop", "mysql", 7, "8.4.0", 200)
+	current.Scope.DML = []string{"insert"}
+	baseline.Scope.DML = []string{"update"}
+	current.Selection = &InputSelection{ThreadIDs: []uint32{7, 9}}
+	baseline.Selection = &InputSelection{ThreadIDs: []uint32{11}}
+	out, err := RenderText(BuildCompareResult(current, baseline))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{ReasonIncompatibleScope, "dml=insert", "dml=update", "thread_ids=[7 9]", "thread_ids=[11]"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing comparability guard evidence %q", want)
+		}
+	}
+}
+
 func TestGuardedCompareRenderersDoNotRequirePrebuiltFinding(t *testing.T) {
 	result := CompareResult{Comparability: Comparability{
 		Verdict:     VerdictUnknown,

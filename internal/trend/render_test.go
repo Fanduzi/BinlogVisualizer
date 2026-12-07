@@ -278,7 +278,7 @@ func TestRenderHTMLPatternTrendLegendSitsBelowChart(t *testing.T) {
 
 	for _, token := range []string{
 		".pattern-chart { width: 100%; height: 420px; min-height: 420px; }",
-		"legend: { type: 'scroll', bottom: 0, textStyle: { color: '#e5eefc' } }",
+		"legend: { type: 'scroll', bottom: 0, textStyle: { color: text } }",
 		"grid: { left: 50, right: 24, top: 24, bottom: 72 }",
 	} {
 		if !strings.Contains(html, token) {

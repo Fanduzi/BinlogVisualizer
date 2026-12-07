@@ -232,11 +232,22 @@ type htmlTxnCompare struct {
 }
 
 type htmlDurationCompare struct {
+	// Use the Go duration grammar for the chart, including fractional units.
 	BaselineDuration string               `json:"baseline_duration"`
+	BaselineSeconds  float64              `json:"baseline_seconds"`
 	BaselineKey      string               `json:"baseline_key"`
 	CurrentDuration  string               `json:"current_duration"`
+	CurrentSeconds   float64              `json:"current_seconds"`
 	CurrentKey       string               `json:"current_key"`
 	CurrentEvidence  *TransactionEvidence `json:"current_evidence,omitempty"`
+}
+
+func durationSeconds(value string) float64 {
+	d, err := time.ParseDuration(value)
+	if err != nil {
+		return 0
+	}
+	return d.Seconds()
 }
 
 type htmlHotIntervalData struct {
@@ -285,8 +296,10 @@ func buildTxnDiagnosticData(delta DiagnosticsDelta) htmlTxnDiagnosticData {
 		},
 		LongestTxn: htmlDurationCompare{
 			BaselineDuration: delta.TxnDiagnostics.LongestTxnDelta.BaselineDuration,
+			BaselineSeconds:  durationSeconds(delta.TxnDiagnostics.LongestTxnDelta.BaselineDuration),
 			BaselineKey:      delta.TxnDiagnostics.LongestTxnDelta.BaselineKey,
 			CurrentDuration:  delta.TxnDiagnostics.LongestTxnDelta.CurrentDuration,
+			CurrentSeconds:   durationSeconds(delta.TxnDiagnostics.LongestTxnDelta.CurrentDuration),
 			CurrentKey:       delta.TxnDiagnostics.LongestTxnDelta.CurrentKey,
 			CurrentEvidence:  delta.TxnDiagnostics.LongestTxnDelta.CurrentEvidence,
 		},
@@ -1453,8 +1466,8 @@ const compareHTMLTemplateTail = `
         xAxis: { type: 'value', axisLabel: { color: muted }, splitLine: { lineStyle: { color: border } } },
         yAxis: { type: 'category', data: [_lLargestTxnRows, _lLongestTxnSec], axisLabel: { color: text } },
         series: [
-          { name: _lBaseline, type: 'bar', data: [window.compareTxnDiagnostics.largest_txn.baseline_rows, parseDur(window.compareTxnDiagnostics.longest_txn.baseline_duration)], itemStyle: { color: primary, borderRadius: [0, 4, 4, 0] } },
-          { name: _lCurrent, type: 'bar', data: [window.compareTxnDiagnostics.largest_txn.current_rows, parseDur(window.compareTxnDiagnostics.longest_txn.current_duration)], itemStyle: { color: accent, borderRadius: [0, 4, 4, 0] } },
+          { name: _lBaseline, type: 'bar', data: [window.compareTxnDiagnostics.largest_txn.baseline_rows, window.compareTxnDiagnostics.longest_txn.baseline_seconds], itemStyle: { color: primary, borderRadius: [0, 4, 4, 0] } },
+          { name: _lCurrent, type: 'bar', data: [window.compareTxnDiagnostics.largest_txn.current_rows, window.compareTxnDiagnostics.longest_txn.current_seconds], itemStyle: { color: accent, borderRadius: [0, 4, 4, 0] } },
         ],
       });
 
@@ -1532,20 +1545,9 @@ const compareHTMLTemplateTail = `
       });
     }
 
-    function parseDur(s) {
-      if (!s) return 0;
-      var total = 0;
-      var m = s.match(/(\d+)h/); if (m) total += parseInt(m[1]) * 3600;
-      m = s.match(/(\d+)m(?!s)/); if (m) total += parseInt(m[1]) * 60;
-      m = s.match(/(\d+(?:\.\d+)?)s/); if (m) total += parseFloat(m[1]);
-      m = s.match(/(\d+)ms/); if (m) total += parseInt(m[1]) / 1000;
-      m = s.match(/(\d+)us/); if (m) total += parseInt(m[1]) / 1000000;
-      return total;
-    }
-
     function setTheme(name) {
       document.documentElement.setAttribute('data-theme', name);
-      localStorage.setItem('bvtheme', name);
+      try { localStorage.setItem('bvtheme', name); } catch (e) {}
       document.querySelectorAll('.theme-btn').forEach(function(b) {
         b.classList.toggle('active', b.getAttribute('data-t') === name);
       });
@@ -1556,8 +1558,9 @@ const compareHTMLTemplateTail = `
       btn.addEventListener('click', function() { setTheme(btn.getAttribute('data-t')); });
     });
 
-    var savedTheme = localStorage.getItem('bvtheme') || 'nebula';
-    setTheme(savedTheme);
+    var savedTheme;
+    try { savedTheme = localStorage.getItem('bvtheme'); } catch (e) {}
+    setTheme(savedTheme || 'nebula');
 
     // Back to Top button listener
     var backToTopBtn = document.getElementById('btn-back-to-top');

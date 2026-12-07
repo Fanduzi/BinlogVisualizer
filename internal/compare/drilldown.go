@@ -133,28 +133,33 @@ func compareSignalFlags(change PatternChange, totalMovement int) CompareDrilldow
 
 func compareKeyPoints(change PatternChange, flags CompareDrilldownSignals) []CompareKeyPoint {
 	var kps []CompareKeyPoint
+	rows := summarizeRowCounts(change)
+	txns := summarizeTxnContext(change)
+	if !flags.DominantDelta {
+		rows += ", " + txns
+	}
 
 	if flags.NewPattern {
 		kps = append(kps, CompareKeyPoint{
 			Label:   "new in current window",
-			Summary: summarizeRowCounts(change),
+			Summary: rows,
 		})
 	} else if flags.Disappeared {
 		kps = append(kps, CompareKeyPoint{
 			Label:   "absent in current window",
-			Summary: summarizeRowCounts(change),
+			Summary: rows,
 		})
 	} else {
 		kps = append(kps, CompareKeyPoint{
 			Label:   "baseline context",
-			Summary: summarizeRowCounts(change),
+			Summary: rows,
 		})
 	}
 
 	if flags.DominantDelta && len(kps) < compareKeyPointsCap {
 		kps = append(kps, CompareKeyPoint{
 			Label:   "current context",
-			Summary: summarizeTxnContext(change),
+			Summary: txns,
 		})
 	}
 
@@ -185,15 +190,11 @@ func formatCompareWhySelected(change PatternChange, flags CompareDrilldownSignal
 }
 
 func summarizeRowCounts(change PatternChange) string {
-	return formatRowTxnString(change.BaselineRows, change.CurrentRows, change.DeltaRows, change.BaselineTxnCount, change.CurrentTxnCount, change.DeltaTxnCount)
+	return fmt.Sprintf("rows %d→%d (%+d)", change.BaselineRows, change.CurrentRows, change.DeltaRows)
 }
 
 func summarizeTxnContext(change PatternChange) string {
-	return formatRowTxnString(change.BaselineRows, change.CurrentRows, change.DeltaRows, change.BaselineTxnCount, change.CurrentTxnCount, change.DeltaTxnCount)
-}
-
-func formatRowTxnString(bRows, cRows, dRows, bTxns, cTxns, dTxns int) string {
-	return fmt.Sprintf("rows %d→%d (%+d), txns %d→%d (%+d)", bRows, cRows, dRows, bTxns, cTxns, dTxns)
+	return fmt.Sprintf("txns %d→%d (%+d)", change.BaselineTxnCount, change.CurrentTxnCount, change.DeltaTxnCount)
 }
 
 func absInt(v int) int {

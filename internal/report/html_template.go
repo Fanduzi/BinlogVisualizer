@@ -1165,16 +1165,16 @@ const htmlReportTemplateTail = `
             <tr class="table-summary-row{{if .HasActivity}} has-activity{{end}}" data-table-row="{{.Key}}" data-table-key="{{.Key}}" {{if .HasActivity}}data-table-dom-id="{{.DOMID}}"{{end}} title="{{if .HasActivity}}Click to view activity timeline & ops chart{{end}}">
               <td class="name">{{if .HasActivity}}<span class="table-chevron">▶</span>{{end}}{{.Schema}}</td>
               <td class="name" style="font-weight:600">{{.Table}}</td>
-              <td class="num">{{fmtIntHTML .Total}}</td>
+              <td class="num" data-raw="{{.Total}}">{{fmtIntHTML .Total}}</td>
               <td class="num" data-raw="{{.BinlogBytes}}" style="font-family:'JetBrains Mono',monospace;color:var(--primary);font-weight:600">{{.BinlogBytesFormatted}}</td>
-              <td class="num op-ins">{{.InsertPct}}</td>
-              <td class="num op-upd">{{.UpdatePct}}</td>
-              <td class="num op-del">{{.DeletePct}}</td>
-              <td class="num">{{.DDLPct}}</td>
-              <td class="num">{{fmtIntHTML .Txns}}</td>
+              <td class="num op-ins" data-raw="{{.Inserts}}">{{.InsertPct}}</td>
+              <td class="num op-upd" data-raw="{{.Updates}}">{{.UpdatePct}}</td>
+              <td class="num op-del" data-raw="{{.Deletes}}">{{.DeletePct}}</td>
+              <td class="num" data-raw="{{.DDLCount}}">{{.DDLPct}}</td>
+              <td class="num" data-raw="{{.Txns}}">{{fmtIntHTML .Txns}}</td>
             </tr>
             {{if .HasActivity}}
-            <tr class="table-detail-row" data-table-key="{{.Key}}" hidden>
+            <tr class="table-detail-row" id="table-detail-{{.DOMID}}" data-table-key="{{.Key}}" data-table-dom-id="{{.DOMID}}" hidden>
               <td colspan="9">
                 <div class="table-detail-panel">
                   <div class="table-detail-grid">
@@ -1621,8 +1621,14 @@ const htmlReportTemplateTail = `
   var opsPie       = {{.OpsPie}};
   window.tableActivitySeries = {{.TableActivitySeries}};
 
-  var c0, c1, c2, c3;
+  var c0, c1, c2, c3, cThroughput;
   var tableCharts = {};
+
+  function escapeHTML(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function(c) {
+      return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c];
+    });
+  }
 
   function cssVar(name) {
     return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -1733,7 +1739,7 @@ const htmlReportTemplateTail = `
           formatter: function(params) {
             if (!params || !params.length) return '';
             var p = params[0];
-            return '<div style="font-weight:700;margin-bottom:4px;color:' + text + '">' + p.name + '</div>' +
+            return '<div style="font-weight:700;margin-bottom:4px;color:' + text + '">' + escapeHTML(p.name) + '</div>' +
                    '<div style="display:flex;align-items:center;gap:6px">' +
                    '<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:' + accent + '"></span>' +
                    '<span>{{t "report.html.analyze.avgTPSPerMinute"}}:</span> <strong>' + Number(p.value).toFixed(2) + '</strong></div>';
@@ -1785,7 +1791,7 @@ const htmlReportTemplateTail = `
           formatter: function(params) {
             if (!params || !params.length) return '';
             var p = params[0];
-            return '<div style="font-weight:700;margin-bottom:4px;color:' + text + '">' + p.name + '</div>' +
+            return '<div style="font-weight:700;margin-bottom:4px;color:' + text + '">' + escapeHTML(p.name) + '</div>' +
                    '<div style="display:flex;align-items:center;gap:6px">' +
                    '<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:' + primary + '"></span>' +
                    '<span>{{t "report.html.common.rows"}}:</span> <strong>' + Number(p.value).toLocaleString() + '</strong></div>';
@@ -1841,7 +1847,7 @@ const htmlReportTemplateTail = `
           formatter: function(params) {
             if (!params || !params.length) return '';
             var p = params[0];
-            return '<div style="font-weight:700;margin-bottom:4px">' + p.name + '</div>' +
+            return '<div style="font-weight:700;margin-bottom:4px">' + escapeHTML(p.name) + '</div>' +
                    '<div>{{t "report.html.common.totalRows"}}: <strong>' + Number(p.value).toLocaleString() + '</strong></div>';
           }
         },
@@ -1869,7 +1875,7 @@ const htmlReportTemplateTail = `
           ...t.tooltip,
           trigger: 'item',
           formatter: function(p) {
-            return '<div style="font-weight:700;margin-bottom:4px">' + p.name + '</div>' +
+            return '<div style="font-weight:700;margin-bottom:4px">' + escapeHTML(p.name) + '</div>' +
                    '<div>' + p.marker + ' ' + Number(p.value).toLocaleString() + ' (' + p.percent + '%)</div>';
           }
         },
@@ -1984,7 +1990,7 @@ const htmlReportTemplateTail = `
   // Theme switching
   function setTheme(name) {
     document.documentElement.setAttribute('data-theme', name);
-    localStorage.setItem('bvtheme', name);
+    try { localStorage.setItem('bvtheme', name); } catch (e) {}
     document.querySelectorAll('.theme-btn').forEach(function(b) {
       b.classList.toggle('active', b.getAttribute('data-t') === name);
     });
@@ -1995,14 +2001,13 @@ const htmlReportTemplateTail = `
     });
     tableCharts = {};
     document.querySelectorAll('tr.table-detail-row:not([hidden])').forEach(function(row) {
-      var key = row.getAttribute('data-table-key');
-      var summaryRow = document.querySelector('tr.table-summary-row[data-table-key="' + key + '"]');
-      if (summaryRow) {
-        var domID = summaryRow.getAttribute('data-table-dom-id');
-        renderTableCharts(key, domID);
-      }
+      renderTableCharts(row.getAttribute('data-table-key'), row.getAttribute('data-table-dom-id'));
     });
     renderThroughputChart();
+  }
+
+  function detailRowFor(domID) {
+    return domID ? document.getElementById('table-detail-' + domID) : null;
   }
 
   document.querySelectorAll('.theme-btn').forEach(function(btn) {
@@ -2014,7 +2019,7 @@ const htmlReportTemplateTail = `
     row.addEventListener('click', function() {
       var tableKey = row.getAttribute('data-table-key');
       var domID = row.getAttribute('data-table-dom-id');
-      var detail = document.querySelector('tr.table-detail-row[data-table-key="' + tableKey + '"]');
+      var detail = detailRowFor(domID);
       if (!detail) return;
       var isHidden = detail.hasAttribute('hidden');
       document.querySelectorAll('tr.table-detail-row').forEach(function(other) {
@@ -2043,7 +2048,7 @@ const htmlReportTemplateTail = `
         var key = (row.getAttribute('data-table-key') || '').toLowerCase();
         var match = key.indexOf(query) !== -1;
         row.style.display = match ? '' : 'none';
-        var detail = document.querySelector('tr.table-detail-row[data-table-key="' + row.getAttribute('data-table-key') + '"]');
+        var detail = detailRowFor(row.getAttribute('data-table-dom-id'));
         if (detail && !match) {
           detail.setAttribute('hidden', '');
           row.classList.remove('open');
@@ -2080,30 +2085,19 @@ const htmlReportTemplateTail = `
       if (!tbody) return;
       var rows = Array.from(tbody.querySelectorAll('tr.table-summary-row'));
       rows.sort(function(a, b) {
-        var aVal, bVal;
-        if (sortKey === 'schema') {
-          aVal = a.cells[0].textContent.trim();
-          bVal = b.cells[0].textContent.trim();
-          return currentSortAsc ? aVal.localeCompare(bVal) : bVal.localeCompare(aVal);
-        } else if (sortKey === 'table') {
-          aVal = a.cells[1].textContent.trim();
-          bVal = b.cells[1].textContent.trim();
-          return currentSortAsc ? aVal.localeCompare(bVal) : bVal.localeCompare(aVal);
-        } else if (sortKey === 'bytes') {
-          aVal = parseInt(a.cells[3].getAttribute('data-raw'), 10) || 0;
-          bVal = parseInt(b.cells[3].getAttribute('data-raw'), 10) || 0;
-          return currentSortAsc ? aVal - bVal : bVal - aVal;
-        } else {
-          var colIdx = { total: 2, bytes: 3, ins: 4, upd: 5, del: 6, ddl: 7, txns: 8 }[sortKey] || 2;
-          aVal = parseInt(a.cells[colIdx].textContent.replace(/[^0-9]/g, ''), 10) || 0;
-          bVal = parseInt(b.cells[colIdx].textContent.replace(/[^0-9]/g, ''), 10) || 0;
-          return currentSortAsc ? aVal - bVal : bVal - aVal;
+        var colIdx = { schema: 0, table: 1, total: 2, bytes: 3, ins: 4, upd: 5, del: 6, ddl: 7, txns: 8 }[sortKey];
+        if (colIdx < 2) {
+          var aText = a.cells[colIdx].textContent.trim();
+          var bText = b.cells[colIdx].textContent.trim();
+          return currentSortAsc ? aText.localeCompare(bText) : bText.localeCompare(aText);
         }
+        var aVal = Number(a.cells[colIdx].dataset.raw);
+        var bVal = Number(b.cells[colIdx].dataset.raw);
+        return currentSortAsc ? aVal - bVal : bVal - aVal;
       });
       rows.forEach(function(row) {
         tbody.appendChild(row);
-        var key = row.getAttribute('data-table-key');
-        var detail = tbody.querySelector('tr.table-detail-row[data-table-key="' + key + '"]');
+        var detail = detailRowFor(row.getAttribute('data-table-dom-id'));
         if (detail) tbody.appendChild(detail);
       });
     });
@@ -2123,8 +2117,8 @@ const htmlReportTemplateTail = `
     var border = cssVar('--border');
     var muted = cssVar('--muted');
 
-    var c = echarts.init(el, null, {renderer: 'svg'});
-    c.setOption({
+    cThroughput = cThroughput || echarts.init(el, null, {renderer: 'svg'});
+    cThroughput.setOption({
       ...t,
       toolbox: makeToolbox(),
       legend: { textStyle: { color: muted, fontSize: 11 }, top: 2, left: 'center', itemGap: 24 },
@@ -2182,10 +2176,7 @@ const htmlReportTemplateTail = `
         }
       ]
     });
-
-    window.addEventListener('resize', function() { c.resize(); });
   }
-  renderThroughputChart();
 
   // One-click Copy Helper
   document.querySelectorAll('button.copy-btn[data-copy]').forEach(function(btn) {
@@ -2237,14 +2228,16 @@ const htmlReportTemplateTail = `
   }
 
   // Initialize Theme
-  var saved = localStorage.getItem('bvtheme') || 'nebula';
-  setTheme(saved);
+  var saved;
+  try { saved = localStorage.getItem('bvtheme'); } catch (e) {}
+  setTheme(saved || 'nebula');
 
   window.addEventListener('resize', function() {
     c0 && c0.resize();
     c1 && c1.resize();
     c2 && c2.resize();
     c3 && c3.resize();
+    cThroughput && cThroughput.resize();
     Object.keys(tableCharts).forEach(function(key) {
       tableCharts[key].activity.resize();
       tableCharts[key].ops.resize();

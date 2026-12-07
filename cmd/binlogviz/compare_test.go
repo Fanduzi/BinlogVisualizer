@@ -149,6 +149,20 @@ func TestCompareCommandTextOutputContainsCompareSummary(t *testing.T) {
 	}
 }
 
+func TestCompareTextUsesRequestedTimezoneForSnapshotWindows(t *testing.T) {
+	dir := t.TempDir()
+	writeSnapshotFixture(t, dir, "current", compareSnapshotFixtureJSON("current", "Current", "2026-03-20T10:30:00Z"))
+	writeSnapshotFixture(t, dir, "baseline", compareSnapshotFixtureJSON("baseline", "Baseline", "2026-03-20T10:30:00Z"))
+	code, out, stderr := runRoot(t, "compare", "--current-snapshot", "current", "--baseline-snapshot", "baseline", "--snapshot-dir", dir, "--tz", "Asia/Kolkata")
+	if code != 0 {
+		t.Fatalf("compare --tz exit %d: %s", code, stderr)
+	}
+	const window = "2026-03-20T15:30:00+05:30 -> 2026-03-20T16:00:00+05:30"
+	if strings.Count(out, window) != 2 {
+		t.Fatalf("expected both snapshot windows in Asia/Kolkata, got %s", out)
+	}
+}
+
 func TestCompareCommandJSONOutputIsValidJSON(t *testing.T) {
 	cmd := newCompareCommand()
 	cmd.SetArgs([]string{
