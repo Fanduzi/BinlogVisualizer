@@ -22,7 +22,7 @@ func TestRenderTextLocalizesSectionsToChinese(t *testing.T) {
 		t.Fatalf("load baseline report: %v", err)
 	}
 
-	output, err := RenderText(BuildCompareResult(current, baseline))
+	output, err := RenderTextIn(BuildCompareResult(current, baseline), nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

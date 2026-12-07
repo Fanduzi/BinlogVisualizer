@@ -277,7 +277,7 @@ func TestGuardedCompareRenderersLeadWithEvidenceAndSuppressOrdinaryNarratives(t 
 	}
 
 	for name, render := range map[string]func(CompareResult) (string, error){
-		"text": RenderText,
+		"text": func(r CompareResult) (string, error) { return RenderTextIn(r, nil) },
 		"html": RenderHTML,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -314,7 +314,7 @@ func TestGuardedCompareShowsDMLAndThreadIDs(t *testing.T) {
 	baseline.Scope.DML = []string{"update"}
 	current.Selection = &InputSelection{ThreadIDs: []uint32{7, 9}}
 	baseline.Selection = &InputSelection{ThreadIDs: []uint32{11}}
-	out, err := RenderText(BuildCompareResult(current, baseline))
+	out, err := RenderTextIn(BuildCompareResult(current, baseline), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -330,7 +330,7 @@ func TestGuardedCompareRenderersDoNotRequirePrebuiltFinding(t *testing.T) {
 		Verdict:     VerdictUnknown,
 		ReasonCodes: []string{ReasonMissingWorkloadIdentity},
 	}}
-	for name, render := range map[string]func(CompareResult) (string, error){"text": RenderText, "html": RenderHTML} {
+	for name, render := range map[string]func(CompareResult) (string, error){"text": func(r CompareResult) (string, error) { return RenderTextIn(r, nil) }, "html": RenderHTML} {
 		t.Run(name, func(t *testing.T) {
 			output, err := render(result)
 			if err != nil {

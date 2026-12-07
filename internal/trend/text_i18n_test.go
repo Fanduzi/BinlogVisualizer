@@ -14,7 +14,7 @@ func TestRenderTextLocalizesSectionsToChinese(t *testing.T) {
 
 	result := mustBuildPatternTrendResult(t)
 
-	output, err := RenderText(result)
+	output, err := RenderTextIn(result, nil)
 	if err != nil {
 		t.Fatalf("render text: %v", err)
 	}
