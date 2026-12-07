@@ -1,6 +1,3 @@
-// input: docs/landing/index.html served from file:// at phone, tablet and desktop viewport widths.
-// output: exit 1 when documentElement.scrollWidth exceeds the viewport at any width, i.e. the page scrolls horizontally.
-// pos: CI landing-layout check; the Go landing guard cannot see layout, only markup (#451).
 import { chromium } from "playwright";
 
 const page_url = "file://" + process.cwd() + "/docs/landing/index.html";

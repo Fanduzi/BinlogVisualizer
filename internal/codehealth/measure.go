@@ -348,6 +348,9 @@ func statements(list []ast.Stmt) int {
 			total += statements(s.Body.List)
 		case *ast.IfStmt:
 			total += statements(s.Body.List)
+			if s.Else != nil {
+				total += statements([]ast.Stmt{s.Else})
+			}
 		case *ast.SwitchStmt:
 			total += statements(s.Body.List)
 		case *ast.TypeSwitchStmt:
@@ -357,7 +360,9 @@ func statements(list []ast.Stmt) int {
 		case *ast.CaseClause:
 			total += statements(s.Body)
 		case *ast.AssignStmt:
-			total += literalStatements(s.Rhs[0])
+			for _, rhs := range s.Rhs {
+				total += literalStatements(rhs)
+			}
 		case *ast.GoStmt:
 			total += literalStatements(s.Call.Fun)
 		case *ast.DeferStmt:

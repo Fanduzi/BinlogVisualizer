@@ -134,6 +134,43 @@ func TestFunctionsCountLikeFunlen(t *testing.T) {
 	}
 }
 
+func TestStatementsCountElseAndAllRhs(t *testing.T) {
+	src := `package p
+
+func Plain(x int) int {
+	if x > 0 {
+		return 1
+	} else {
+		return 2
+	}
+}
+
+func Chained(x int) int {
+	if x > 0 {
+		return 1
+	} else if x < 0 {
+		return 2
+	} else {
+		return 3
+	}
+}
+
+func Pair() {
+	a, b := 1, func() {
+		_ = 1
+		_ = 2
+	}
+	_, _ = a, b
+}
+`
+	m := measure(t, tree{"p.go": src}, nil)
+	got := funcValues(m.Funcs, statementsOf)
+	want := map[string]int{".:Plain": 3, ".:Chained": 5, ".:Pair": 4}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("statements %v, want %v", got, want)
+	}
+}
+
 func TestCountLines(t *testing.T) {
 	for src, want := range map[string]int{"": 0, "a": 1, "a\n": 1, "a\nb": 2, "a\nb\n": 2, "\n\n": 2} {
 		if got := countLines([]byte(src)); got != want {
