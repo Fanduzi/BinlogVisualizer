@@ -23,7 +23,7 @@ func TestHTMLChartLabelsCarryDateAcrossDays(t *testing.T) {
 		return model.AnalysisResult{Minutes: buckets}
 	}
 
-	multi, err := RenderHTMLWithOptions(mk(day1, day2), DefaultOptions())
+	multi, err := Render(mk(day1, day2), Options{}, "html")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +32,7 @@ func TestHTMLChartLabelsCarryDateAcrossDays(t *testing.T) {
 	}
 
 	noon := time.Date(2026, 3, 15, 12, 5, 0, 0, time.UTC)
-	single, err := RenderHTMLWithOptions(mk(noon, noon.Add(10*time.Minute)), DefaultOptions())
+	single, err := Render(mk(noon, noon.Add(10*time.Minute)), Options{}, "html")
 	if err != nil {
 		t.Fatal(err)
 	}

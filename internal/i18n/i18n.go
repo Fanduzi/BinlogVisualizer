@@ -148,14 +148,6 @@ func Tf(key string, data map[string]any) string {
 	return T(key, data)
 }
 
-// MustInit initializes i18n and panics on error.
-// Use this in tests or when initialization must succeed.
-func MustInit(lang string) {
-	if err := Init(lang); err != nil {
-		panic(err)
-	}
-}
-
 // CurrentLanguage returns the current language tag.
 // Returns "en" if i18n is not initialized.
 func CurrentLanguage() string {
@@ -175,15 +167,4 @@ func CurrentLanguage() string {
 		return "en"
 	}
 	return lang
-}
-
-// ResetForTesting resets the i18n state for test isolation.
-// This function is intended for testing purposes only.
-func ResetForTesting() {
-	mu.Lock()
-	defer mu.Unlock()
-	bundle = nil
-	localizer = nil
-	initOnce = sync.Once{}
-	initErr = nil
 }

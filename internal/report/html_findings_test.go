@@ -22,7 +22,7 @@ func TestRenderHTMLShowsNeutralDDLStateInsteadOfHealthyState(t *testing.T) {
 		},
 	}
 
-	out, err := RenderHTML(result)
+	out, err := Render(result, Options{}, "html")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -47,9 +47,9 @@ func TestRenderHTMLShowsNeutralDDLStateInsteadOfHealthyState(t *testing.T) {
 
 func TestRenderHTMLShowsDiagnosticFindingsWithoutAlerts(t *testing.T) {
 	const message = "A diagnostic finding without a corresponding alert"
-	out, err := RenderHTML(model.AnalysisResult{Diagnostics: model.Diagnostics{
+	out, err := Render(model.AnalysisResult{Diagnostics: model.Diagnostics{
 		Findings: []model.Finding{{Severity: "warning", Message: message}},
-	}})
+	}}, Options{}, "html")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +59,7 @@ func TestRenderHTMLShowsDiagnosticFindingsWithoutAlerts(t *testing.T) {
 }
 
 func TestRenderHTMLKeepsHealthyStateWithoutDDL(t *testing.T) {
-	out, err := RenderHTML(model.AnalysisResult{})
+	out, err := Render(model.AnalysisResult{}, Options{}, "html")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

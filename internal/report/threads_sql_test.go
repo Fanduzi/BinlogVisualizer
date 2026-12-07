@@ -16,7 +16,7 @@ func TestRenderTextTopThreadsRanksAndOmitsAbsentIdentity(t *testing.T) {
 			{ThreadID: 14, ServerID: 1, ActorUser: "app", ActorHost: "db.local", Schema: "reviewdb", TotalRows: 50001, EventCount: 12, TxnCount: 1, BinlogBytes: 512, Share: 0.274},
 		},
 	}
-	out, err := RenderTextWithOptions(result, Options{TopN: 10, TopThreads: 10, TopThreadsSet: true})
+	out, err := Render(result, Options{TopN: 10, TopThreads: 10, TopThreadsSet: true}, "text")
 	if err != nil {
 		t.Fatalf("RenderText: %v", err)
 	}
@@ -31,7 +31,7 @@ func TestRenderTextTopThreadsRanksAndOmitsAbsentIdentity(t *testing.T) {
 	if !strings.Contains(out, "app@db.local") || !strings.Contains(out, "reviewdb") || !strings.Contains(out, "72.6%") {
 		t.Fatalf("missing actor, schema, or share:\n%s", out)
 	}
-	limited, err := RenderTextWithOptions(result, Options{TopN: 10, TopThreads: 1, TopThreadsSet: true})
+	limited, err := Render(result, Options{TopN: 10, TopThreads: 1, TopThreadsSet: true}, "text")
 	if err != nil {
 		t.Fatalf("limited RenderText: %v", err)
 	}
@@ -48,7 +48,7 @@ func TestRenderTextTopThreadsOmitsUserHostColumnWhenAbsent(t *testing.T) {
 			{ThreadID: 3, ServerID: 1, TotalRows: 4, EventCount: 2, TxnCount: 1, Share: 1},
 		},
 	}
-	out, err := RenderText(result)
+	out, err := Render(result, Options{}, "text")
 	if err != nil {
 		t.Fatalf("RenderText: %v", err)
 	}
@@ -72,7 +72,7 @@ func TestRenderTextSQLContextModesOnTransactionsAndPatterns(t *testing.T) {
 			{PatternKey: "p1", Label: "delete victims", TotalRows: 2, TxnCount: 1, AvgRowsPerTxn: 2, SampleQuerySummary: "DELETE FROM victims WHERE id IN (2,3)"},
 		},
 	}
-	summary, err := RenderTextWithOptions(result, Options{ShowPatterns: true, SQLContextMode: SQLContextSummary, TopN: 5})
+	summary, err := Render(result, Options{ShowPatterns: true, SQLContextMode: SQLContextSummary, TopN: 5}, "text")
 	if err != nil {
 		t.Fatalf("summary: %v", err)
 	}
@@ -82,14 +82,14 @@ func TestRenderTextSQLContextModesOnTransactionsAndPatterns(t *testing.T) {
 	if !strings.Contains(summary, "Query: DELETE FROM victims WHERE id IN (2,3)") {
 		t.Fatalf("summary patterns missing query line:\n%s", summary)
 	}
-	full, err := RenderTextWithOptions(result, Options{ShowPatterns: true, SQLContextMode: SQLContextFull, TopN: 5})
+	full, err := Render(result, Options{ShowPatterns: true, SQLContextMode: SQLContextFull, TopN: 5}, "text")
 	if err != nil {
 		t.Fatalf("full: %v", err)
 	}
 	if !strings.Contains(full, "Query: UPDATE orders SET status = 'paid' WHERE id = 42") {
 		t.Fatalf("full text missing stored SQL:\n%s", full)
 	}
-	off, err := RenderTextWithOptions(result, Options{ShowPatterns: true, SQLContextMode: SQLContextOff, TopN: 5})
+	off, err := Render(result, Options{ShowPatterns: true, SQLContextMode: SQLContextOff, TopN: 5}, "text")
 	if err != nil {
 		t.Fatalf("off: %v", err)
 	}
@@ -151,7 +151,7 @@ func TestRenderMarkdownAndHTMLIncludeThreadsAndHonorSQLContext(t *testing.T) {
 			LargestTransactions: []model.Transaction{txn},
 		},
 	}
-	md, err := RenderMarkdownWithOptions(result, Options{SQLContextMode: SQLContextOff, TopN: 5, TopThreads: 5, TopThreadsSet: true})
+	md, err := Render(result, Options{SQLContextMode: SQLContextOff, TopN: 5, TopThreads: 5, TopThreadsSet: true}, "markdown")
 	if err != nil {
 		t.Fatalf("markdown: %v", err)
 	}
@@ -164,7 +164,7 @@ func TestRenderMarkdownAndHTMLIncludeThreadsAndHonorSQLContext(t *testing.T) {
 	if strings.Contains(md, "UPDATE orders") {
 		t.Fatalf("markdown off mode printed query text:\n%s", md)
 	}
-	htmlOff, err := RenderHTMLWithOptions(result, Options{SQLContextMode: SQLContextOff, TopN: 5, TopThreads: 5, TopThreadsSet: true})
+	htmlOff, err := Render(result, Options{SQLContextMode: SQLContextOff, TopN: 5, TopThreads: 5, TopThreadsSet: true}, "html")
 	if err != nil {
 		t.Fatalf("html off: %v", err)
 	}
@@ -176,7 +176,7 @@ func TestRenderMarkdownAndHTMLIncludeThreadsAndHonorSQLContext(t *testing.T) {
 	if strings.Contains(htmlOff, "UPDATE orders") {
 		t.Fatalf("html off mode printed query text")
 	}
-	htmlFull, err := RenderHTMLWithOptions(result, Options{SQLContextMode: SQLContextFull, TopN: 5})
+	htmlFull, err := Render(result, Options{SQLContextMode: SQLContextFull, TopN: 5}, "html")
 	if err != nil {
 		t.Fatalf("html full: %v", err)
 	}

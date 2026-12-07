@@ -184,7 +184,7 @@ func TestTransactionEvidenceForDoesNotTrustRetainedSpanWithoutFullReplayContract
 }
 
 func TestReportV3ReplayEvidencePreservesFullSpanCommandWithoutTrustingRetainedLegacySpan(t *testing.T) {
-	payload, err := report.RenderJSON(model.AnalysisResult{
+	payload, err := report.Render(model.AnalysisResult{
 		Summary: model.WorkloadSummary{TotalTransactions: 1, PartialTransactions: 1},
 		Transactions: []model.Transaction{{
 			TxnKey:          "txn-53",
@@ -202,7 +202,7 @@ func TestReportV3ReplayEvidencePreservesFullSpanCommandWithoutTrustingRetainedLe
 				PositionEnd:     3449,
 			},
 		}},
-	})
+	}, report.Options{}, "json")
 	if err != nil {
 		t.Fatalf("RenderJSON: %v", err)
 	}

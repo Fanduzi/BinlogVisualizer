@@ -23,7 +23,7 @@ func TestMarkdownPatternDrilldown_IntentionallyOmitted(t *testing.T) {
 		},
 	}
 
-	out, err := RenderMarkdown(result)
+	out, err := Render(result, Options{}, "markdown")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

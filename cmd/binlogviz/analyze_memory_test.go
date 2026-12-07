@@ -146,7 +146,7 @@ func measureAnalyzeHeap(t *testing.T, path string, opts analyzer.Options, wantTx
 		return sa
 	}
 	runtime.GC()
-	if err := runAnalysisStreamingWithDeps([]string{path}, opts, report.DefaultOptions(), "json", binlog.NewParser(), nil, factory, nil, ""); err != nil {
+	if err := runAnalysisStreamingWithSnapshotDeps([]string{path}, opts, report.Options{}, "json", binlog.NewParser(), nil, factory, nil, "", nil, model.FileCoverage{}, "", "", outputDestination{}, nil, sqlOutput{}); err != nil {
 		t.Fatalf("analyze %s: %v", filepath.Base(path), err)
 	}
 	if sa == nil || sa.result == nil {

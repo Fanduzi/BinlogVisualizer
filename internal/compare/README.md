@@ -28,7 +28,7 @@ Compare-input validation, diff construction, and renderer output for text/JSON/H
 - `AssessComparability(inputs []ComparabilityInput) Comparability` — Returns the shared structured verdict and visible evidence used by compare and trend.
 - `RenderTextIn(result CompareResult, loc *time.Location) (string, error)` — Renders terminal-friendly compare output; a nil zone keeps stored UTC window timestamps.
 - `RenderJSON(result CompareResult) (string, error)` — Serializes compare results with stable JSON fields.
-- `RenderHTML(result CompareResult) (string, error)` — Renders the chart-based compare HTML report. `RenderHTMLIn` is the same report with a display zone; a nil zone keeps the historical UTC generated-at line and the hot-interval Minute cells. A zone rewrites those Minute cells the same way it rewrites the window.
+- `RenderHTMLIn(result CompareResult, loc *time.Location) (string, error)` — Renders the chart-based compare HTML report; a nil zone keeps the historical UTC generated-at line and the hot-interval Minute cells. A zone rewrites those Minute cells the same way it rewrites the window.
 - `TransactionEvidenceFor(txn InputTransaction) *TransactionEvidence` — Converts analyze transaction fields into replay-ready evidence while omitting unusable commands.
 
 ## Dependencies

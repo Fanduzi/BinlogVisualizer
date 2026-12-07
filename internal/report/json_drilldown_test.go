@@ -33,7 +33,7 @@ func makeBoundedTxns(n int) []model.PatternRepresentativeTxn {
 }
 
 func TestJSONPatternDrilldown_AlwaysPresent(t *testing.T) {
-	out, err := RenderJSON(model.AnalysisResult{})
+	out, err := Render(model.AnalysisResult{}, Options{}, "json")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -60,7 +60,7 @@ func TestJSONPatternDrilldown_BoundedFields(t *testing.T) {
 		},
 	}
 
-	out, err := RenderJSON(result)
+	out, err := Render(result, Options{}, "json")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -103,7 +103,7 @@ func TestJSONPatternDrilldown_NestedListsBounded(t *testing.T) {
 		},
 	}
 
-	out, err := RenderJSON(result)
+	out, err := Render(result, Options{}, "json")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -136,11 +136,11 @@ func TestJSONPatternDrilldown_DeterministicSerialization(t *testing.T) {
 		},
 	}
 
-	out1, err := RenderJSON(result)
+	out1, err := Render(result, Options{}, "json")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	out2, err := RenderJSON(result)
+	out2, err := Render(result, Options{}, "json")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -162,7 +162,7 @@ func TestJSONPatternDrilldown_SharesAndWhySerialize(t *testing.T) {
 		},
 	}
 
-	out, err := RenderJSON(result)
+	out, err := Render(result, Options{}, "json")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -190,7 +190,7 @@ func TestJSONPatternDrilldown_ContractStability(t *testing.T) {
 	var parsed map[string]any
 
 	// Empty result
-	out, _ := RenderJSON(model.AnalysisResult{})
+	out, _ := Render(model.AnalysisResult{}, Options{}, "json")
 	if err := json.Unmarshal([]byte(out), &parsed); err != nil {
 		t.Fatal(err)
 	}
@@ -199,11 +199,11 @@ func TestJSONPatternDrilldown_ContractStability(t *testing.T) {
 	}
 
 	// With data
-	out, _ = RenderJSON(model.AnalysisResult{
+	out, _ = Render(model.AnalysisResult{
 		PatternDrilldowns: []model.PatternDrilldown{
 			{PatternKey: "p1", WhySelected: "test"},
 		},
-	})
+	}, Options{}, "json")
 	if err := json.Unmarshal([]byte(out), &parsed); err != nil {
 		t.Fatal(err)
 	}

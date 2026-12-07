@@ -36,7 +36,7 @@ func TestRenderTextTopFindingsComeFromAlertsNotHotIntervals(t *testing.T) {
 		Tables:    map[string]int{"testdb.users": 2},
 	}}
 
-	out, err := RenderText(result)
+	out, err := Render(result, Options{}, "text")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -57,7 +57,7 @@ func TestRenderTextCleanReportOmitsFirstSuspiciousPosition(t *testing.T) {
 	result.Alerts = nil
 	result.Diagnostics.Findings = nil
 
-	out, err := RenderText(result)
+	out, err := Render(result, Options{}, "text")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -78,7 +78,7 @@ func TestRenderTextUsesTransactionBackedFindingLocation(t *testing.T) {
 		TxnKey: "txn-largest",
 	}}
 
-	out, err := RenderText(result)
+	out, err := Render(result, Options{}, "text")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -96,7 +96,7 @@ func TestRenderTextUsesTransactionBackedAlertLocation(t *testing.T) {
 		TxnKey: "txn-largest",
 	}}
 
-	out, err := RenderText(result)
+	out, err := Render(result, Options{}, "text")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -118,7 +118,7 @@ func TestRenderTextTopFindingsUseSameAlertsAsJSON(t *testing.T) {
 		Message:  "Write spike detected",
 	}}
 
-	out, err := RenderText(result)
+	out, err := Render(result, Options{}, "text")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -132,7 +132,7 @@ func TestRenderTextTopFindingsUseSameAlertsAsJSON(t *testing.T) {
 
 func TestRenderTextIncidentBriefPutsTablesAndTxnsBeforeFindings(t *testing.T) {
 	result := productTextFixture()
-	out, err := RenderText(result)
+	out, err := Render(result, Options{}, "text")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -154,7 +154,7 @@ func TestRenderTextIncidentBriefPutsTablesAndTxnsBeforeFindings(t *testing.T) {
 func TestRenderTextDefaultIsConciseDiagnosticSummary(t *testing.T) {
 	result := productTextFixture()
 
-	out, err := RenderText(result)
+	out, err := Render(result, Options{}, "text")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -184,7 +184,7 @@ func TestRenderTextDistinguishesInputFileSizeFromCountedEventBytes(t *testing.T)
 		},
 	}
 
-	out, err := RenderText(result)
+	out, err := Render(result, Options{}, "text")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -208,7 +208,7 @@ func TestRenderTextShowsUnavailableWhenSelectedFileSizeIsMissing(t *testing.T) {
 		},
 	}
 
-	out, err := RenderText(result)
+	out, err := Render(result, Options{}, "text")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -226,7 +226,7 @@ func TestRenderTextTopTablesUsesAlignedTableAndTopLimit(t *testing.T) {
 		{Schema: "epct", Table: "enter_dealer_contract_base_quarter", TotalRows: 2744948, TxnCount: 1486, EventCount: 128304},
 		{Schema: "shop", Table: "users", TotalRows: 1000, TxnCount: 20, EventCount: 80},
 	}
-	out, err := RenderTextWithOptions(result, Options{TopN: 1})
+	out, err := Render(result, Options{TopN: 1}, "text")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -271,7 +271,7 @@ func TestRenderTextTopTablesOperationBreakdown(t *testing.T) {
 		},
 	}
 
-	out, err := RenderText(result)
+	out, err := Render(result, Options{}, "text")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -296,7 +296,7 @@ func TestRenderTextTopTablesInsertOnly(t *testing.T) {
 		},
 	}
 
-	out, err := RenderText(result)
+	out, err := Render(result, Options{}, "text")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -319,7 +319,7 @@ func TestRenderTextTopTablesUpdateOnly(t *testing.T) {
 		},
 	}
 
-	out, err := RenderText(result)
+	out, err := Render(result, Options{}, "text")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -342,7 +342,7 @@ func TestRenderTextTopTablesDeleteOnly(t *testing.T) {
 		},
 	}
 
-	out, err := RenderText(result)
+	out, err := Render(result, Options{}, "text")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -365,7 +365,7 @@ func TestRenderTextTopTablesDDLZeroDenominator(t *testing.T) {
 		},
 	}
 
-	out, err := RenderText(result)
+	out, err := Render(result, Options{}, "text")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -385,7 +385,7 @@ func TestRenderTextTopTablesDDLZeroAffectedRows(t *testing.T) {
 		},
 	}
 
-	out, err := RenderText(result)
+	out, err := Render(result, Options{}, "text")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -408,7 +408,7 @@ func TestRenderTextTopTablesDDLOnly(t *testing.T) {
 		},
 	}
 
-	out, err := RenderText(result)
+	out, err := Render(result, Options{}, "text")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -424,7 +424,7 @@ func TestRenderTextTopTablesFootnote(t *testing.T) {
 		{Schema: "shop", Table: "orders", TotalRows: 100, InsertRows: 100, TxnCount: 1, EventCount: 10},
 	}
 
-	out, err := RenderText(result)
+	out, err := Render(result, Options{}, "text")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -445,7 +445,7 @@ func TestRenderTextTopTablesReportsOmittedTables(t *testing.T) {
 		{Schema: "shop", Table: "payments", TotalRows: 2, InsertRows: 2, EventCount: 1},
 	}
 
-	out, err := RenderTextWithOptions(result, Options{TopN: 1})
+	out, err := Render(result, Options{TopN: 1}, "text")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -467,7 +467,7 @@ func TestRenderTextTopTablesSupportsExplicitUnlimitedLimit(t *testing.T) {
 		{Schema: "shop", Table: "payments", TotalRows: 2},
 	}
 
-	out, err := RenderTextWithOptions(result, Options{TopN: 1, TopTablesSet: true})
+	out, err := Render(result, Options{TopN: 1, TopTablesSet: true}, "text")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -501,7 +501,7 @@ func TestRenderTextKeyTransactionsAreTheListedSet(t *testing.T) {
 		{TxnKey: "txn-wide-b", TotalRows: 100, Duration: 7 * time.Second, Tables: map[string]int{"shop.orders": 1, "shop.users": 1, "shop.shipments": 1}},
 	}
 
-	out, err := RenderTextWithOptions(result, Options{TopN: 1})
+	out, err := Render(result, Options{TopN: 1}, "text")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -530,7 +530,7 @@ func TestRenderTextShowsListedTransactionsNotTheFourthChampion(t *testing.T) {
 		TxnKey: "txn-largest-d", TotalRows: 2000, Tables: map[string]int{"shop.audit": 2000},
 	})
 
-	out, err := RenderText(result)
+	out, err := Render(result, Options{}, "text")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -547,7 +547,7 @@ func TestRenderTextShowsListedTransactionsNotTheFourthChampion(t *testing.T) {
 func TestRenderTextActivitySectionIncludesMiniSeries(t *testing.T) {
 	result := productTextFixture()
 
-	out, err := RenderText(result)
+	out, err := Render(result, Options{}, "text")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -567,7 +567,7 @@ func TestRenderTextSubsecondTPSIsNAWhileRowsPerMinuteStayNumeric(t *testing.T) {
 	result.Timeseries.TPSSeries = []model.TimeseriesPoint{{Minute: start, Value: 4.0 / 60.0}}
 	result.Timeseries.RowsSeries = []model.TimeseriesPoint{{Minute: start, Value: 4}}
 
-	out, err := RenderText(result)
+	out, err := Render(result, Options{}, "text")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -592,7 +592,7 @@ func TestRenderTextSubsecondTPSIsNAWhileRowsPerMinuteStayNumeric(t *testing.T) {
 func TestRenderTextDurationAtLeastOneSecondKeepsNumericTPSPeak(t *testing.T) {
 	result := productTextFixture()
 
-	out, err := RenderText(result)
+	out, err := Render(result, Options{}, "text")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -625,7 +625,7 @@ func TestRenderTextDetailsCanShowMinuteAndPatternSections(t *testing.T) {
 		AvgRowsPerTxn: 90,
 	}}
 
-	out, err := RenderTextWithOptions(result, Options{Details: true})
+	out, err := Render(result, Options{Details: true}, "text")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -651,7 +651,7 @@ func TestRenderTextDefaultDoesNotRenderPatternDrilldowns(t *testing.T) {
 		WhySelected: "high row share",
 	}}
 
-	out, err := RenderText(result)
+	out, err := Render(result, Options{}, "text")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -661,7 +661,7 @@ func TestRenderTextDefaultDoesNotRenderPatternDrilldowns(t *testing.T) {
 }
 
 func TestRenderTextAndHTMLShareTopNDefault(t *testing.T) {
-	if DefaultOptions().TopN != DefaultTopN {
+	if normalizeOptions(Options{}).TopN != DefaultTopN {
 		t.Fatalf("default options top N drifted from product default")
 	}
 }
@@ -791,11 +791,11 @@ func TestRenderTextAndHTMLShowIncompleteTransactionSummary(t *testing.T) {
 		}},
 	}
 
-	textOut, err := RenderText(result)
+	textOut, err := Render(result, Options{}, "text")
 	if err != nil {
 		t.Fatalf("RenderText returned error: %v", err)
 	}
-	htmlOut, err := RenderHTML(result)
+	htmlOut, err := Render(result, Options{}, "html")
 	if err != nil {
 		t.Fatalf("RenderHTML returned error: %v", err)
 	}
@@ -854,7 +854,7 @@ func TestRenderTextShowsDDLTimelineAndOpenDML(t *testing.T) {
 		{BinlogPath: "mysql-bin.000002", Size: 2000, FirstEventAt: start.Add(10 * time.Minute), LastEventAt: start.Add(20 * time.Minute)},
 	}
 
-	out, err := RenderText(result)
+	out, err := Render(result, Options{}, "text")
 	if err != nil {
 		t.Fatalf("RenderText: %v", err)
 	}
@@ -912,9 +912,9 @@ func TestHumanReportsPrintPresentIdentityOnly(t *testing.T) {
 		name string
 		fn   func(model.AnalysisResult) (string, error)
 	}{
-		{name: "text", fn: RenderText},
-		{name: "markdown", fn: RenderMarkdown},
-		{name: "html", fn: RenderHTML},
+		{name: "text", fn: func(result model.AnalysisResult) (string, error) { return Render(result, Options{}, "text") }},
+		{name: "markdown", fn: func(result model.AnalysisResult) (string, error) { return Render(result, Options{}, "markdown") }},
+		{name: "html", fn: func(result model.AnalysisResult) (string, error) { return Render(result, Options{}, "html") }},
 	} {
 		out, err := render.fn(result)
 		if err != nil {
@@ -938,9 +938,9 @@ func TestHumanReportsPrintPresentIdentityOnly(t *testing.T) {
 		name string
 		fn   func(model.AnalysisResult) (string, error)
 	}{
-		{name: "text", fn: RenderText},
-		{name: "markdown", fn: RenderMarkdown},
-		{name: "html", fn: RenderHTML},
+		{name: "text", fn: func(result model.AnalysisResult) (string, error) { return Render(result, Options{}, "text") }},
+		{name: "markdown", fn: func(result model.AnalysisResult) (string, error) { return Render(result, Options{}, "markdown") }},
+		{name: "html", fn: func(result model.AnalysisResult) (string, error) { return Render(result, Options{}, "html") }},
 	} {
 		out, err := render.fn(empty)
 		if err != nil {

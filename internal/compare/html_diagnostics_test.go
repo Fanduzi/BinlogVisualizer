@@ -57,7 +57,7 @@ func TestRenderHTMLIncludesDiagnosticsDeltaSections(t *testing.T) {
 		AlertChanges: AlertDelta{},
 	}
 
-	html, err := RenderHTML(result)
+	html, err := RenderHTMLIn(result, nil)
 	if err != nil {
 		t.Fatalf("RenderHTML: %v", err)
 	}
@@ -126,7 +126,7 @@ func TestRenderHTMLIncludesCurrentTxnReplayEvidence(t *testing.T) {
 	}
 
 	result := BuildCompareResult(current, InputReport{})
-	html, err := RenderHTML(result)
+	html, err := RenderHTMLIn(result, nil)
 	if err != nil {
 		t.Fatalf("RenderHTML: %v", err)
 	}
@@ -152,7 +152,7 @@ func TestRenderHTMLDiagnosticsSectionsGracefulWhenEmpty(t *testing.T) {
 		AlertChanges: AlertDelta{},
 	}
 
-	html, err := RenderHTML(result)
+	html, err := RenderHTMLIn(result, nil)
 	if err != nil {
 		t.Fatalf("RenderHTML: %v", err)
 	}
@@ -204,7 +204,7 @@ func TestRenderHTMLDiagnosticsEscapesMaliciousContent(t *testing.T) {
 		AlertChanges: AlertDelta{},
 	}
 
-	html, err := RenderHTML(result)
+	html, err := RenderHTMLIn(result, nil)
 	if err != nil {
 		t.Fatalf("RenderHTML: %v", err)
 	}
@@ -224,9 +224,10 @@ func TestRenderHTMLDiagnosticsEscapesMaliciousContent(t *testing.T) {
 }
 
 func TestRenderHTMLLocalizesHotIntervalSourcesToChinese(t *testing.T) {
-	i18n.ResetForTesting()
-	i18n.MustInit("zh-CN")
-	t.Cleanup(i18n.ResetForTesting)
+	t.Cleanup(func() { _ = i18n.Init("en") })
+	if err := i18n.Init("zh-CN"); err != nil {
+		t.Fatal(err)
+	}
 
 	result := CompareResult{
 		CurrentLabel:  "current",
@@ -246,7 +247,7 @@ func TestRenderHTMLLocalizesHotIntervalSourcesToChinese(t *testing.T) {
 		AlertChanges: AlertDelta{},
 	}
 
-	html, err := RenderHTML(result)
+	html, err := RenderHTMLIn(result, nil)
 	if err != nil {
 		t.Fatalf("RenderHTML: %v", err)
 	}
@@ -264,9 +265,9 @@ func TestRenderHTMLLocalizesHotIntervalSourcesToChinese(t *testing.T) {
 }
 
 func TestCompareHTMLMinuteFollowsTimezone(t *testing.T) {
-	i18n.ResetForTesting()
-	i18n.MustInit("en")
-	t.Cleanup(i18n.ResetForTesting)
+	if err := i18n.Init("en"); err != nil {
+		t.Fatal(err)
+	}
 	loc, err := time.LoadLocation("Asia/Kolkata")
 	if err != nil {
 		t.Fatal(err)
@@ -298,7 +299,7 @@ func TestCompareHTMLMinuteFollowsTimezone(t *testing.T) {
 	if strings.Contains(plain, "2026-03-20T10:05:00Z") {
 		t.Fatal("minute cell stayed Z")
 	}
-	untimed, err := RenderHTML(result)
+	untimed, err := RenderHTMLIn(result, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

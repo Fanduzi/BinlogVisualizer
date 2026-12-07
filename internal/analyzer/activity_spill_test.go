@@ -154,7 +154,7 @@ func TestSpilledJSONMatchesEncoder(t *testing.T) {
 			spilled.MinuteTables.Close()
 		}
 	})
-	opts := report.DefaultOptions()
+	opts := report.Options{}
 	got, err := report.RenderJSONWithOptions(*spilled, opts)
 	if err != nil {
 		t.Fatal(err)
@@ -167,10 +167,10 @@ func TestSpilledJSONMatchesEncoder(t *testing.T) {
 		t.Fatalf("RenderJSON spilled differs\n%s\n%s", got, want)
 	}
 	var spilledBuf, inlineBuf bytes.Buffer
-	if err := report.RenderJSONToWithOptions(*spilled, &spilledBuf, opts); err != nil {
+	if err := report.Write(&spilledBuf, *spilled, opts, "json"); err != nil {
 		t.Fatal(err)
 	}
-	if err := report.RenderJSONToWithOptions(*inline, &inlineBuf, opts); err != nil {
+	if err := report.Write(&inlineBuf, *inline, opts, "json"); err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(spilledBuf.Bytes(), inlineBuf.Bytes()) {
@@ -224,7 +224,7 @@ func TestAlternatingMinuteSpillStaysBounded(t *testing.T) {
 	if lim := 2 * spillIOLimit(points, src.spillBytes()); src.spillIO() > lim {
 		t.Fatalf("spill io %d exceeds %d (%.2f× the %d-byte file)", src.spillIO(), lim, float64(src.spillIO())/float64(src.spillBytes()), src.spillBytes())
 	}
-	opts := report.DefaultOptions()
+	opts := report.Options{}
 	got, err := report.RenderJSONWithOptions(*spilled, opts)
 	if err != nil {
 		t.Fatal(err)
@@ -409,7 +409,7 @@ func TestLaggingChannelsSpillKeepsUp(t *testing.T) {
 	if spillDur > budget {
 		t.Fatalf("spill %s exceeds %s (inline %s)", spillDur, budget, inlineDur)
 	}
-	opts := report.DefaultOptions()
+	opts := report.Options{}
 	got, err := report.RenderJSONWithOptions(*spilled, opts)
 	if err != nil {
 		t.Fatal(err)
@@ -587,7 +587,7 @@ func TestSpilledDDLMinuteOmitsZeroRowTable(t *testing.T) {
 	if spilled.MinuteTables == nil {
 		t.Fatal("DDL series was inlined")
 	}
-	opts := report.DefaultOptions()
+	opts := report.Options{}
 	got, err := report.RenderJSONWithOptions(*spilled, opts)
 	if err != nil {
 		t.Fatal(err)
@@ -776,13 +776,13 @@ func TestInterleavedChannelsStayResident(t *testing.T) {
 			}
 			inlineStart := time.Now()
 			inline := analyzeWithLimit(t, events, 1<<30)
-			if _, err := report.RenderJSONWithOptions(*inline, report.DefaultOptions()); err != nil {
+			if _, err := report.RenderJSONWithOptions(*inline, report.Options{}); err != nil {
 				t.Fatal(err)
 			}
 			inlineDur := time.Since(inlineStart)
 			spillStart := time.Now()
 			spilled := analyzeWithLimit(t, events, 0)
-			got, err := report.RenderJSONWithOptions(*spilled, report.DefaultOptions())
+			got, err := report.RenderJSONWithOptions(*spilled, report.Options{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -817,7 +817,7 @@ func TestInterleavedChannelsStayResident(t *testing.T) {
 			if spillDur > budget {
 				t.Fatalf("spill %s exceeds %s (inline %s)", spillDur, budget, inlineDur)
 			}
-			want, err := report.RenderJSONWithOptions(*inline, report.DefaultOptions())
+			want, err := report.RenderJSONWithOptions(*inline, report.Options{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1107,7 +1107,7 @@ func measureSequential(t *testing.T, points int) seqMeasure {
 
 func mustJSON(t *testing.T, result *model.AnalysisResult) string {
 	t.Helper()
-	got, err := report.RenderJSONWithOptions(*result, report.DefaultOptions())
+	got, err := report.RenderJSONWithOptions(*result, report.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}

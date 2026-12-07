@@ -2,6 +2,7 @@ package flashback_test
 
 import (
 	"binlogviz/internal/analyzer"
+	"binlogviz/internal/flashback"
 	"binlogviz/internal/guard"
 	"regexp"
 	"strings"
@@ -903,16 +904,16 @@ func TestSchemaFileLayoutsBindWithoutUSE(t *testing.T) {
 	}
 
 	batch := "gen\t" + strings.ReplaceAll(gen, "\n", "\\n") + "\nwide\t" + strings.ReplaceAll(wide, "\n", "\\n")
-	a := analyzer.New(analyzer.Options{Flashback: true, SchemaSQL: batch})
+	a, plan := flashRun(t, analyzer.Options{}, flashback.Options{SchemaSQL: batch})
 	consumeFlash(t, a, flashEvent(genRow), flashEvent(wideRow))
-	sql, err = a.Planner().SQL()
+	sql, err = plan.SQL()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(sql, "`virt`") || !scriptHas(sql, "INSERT INTO `shop`.`wide` (`id`, `note`) SELECT 1, 'a' FROM DUAL WHERE CASE WHEN @binlogviz_ok <=> '") {
 		t.Fatalf("multi show create:\n%s", sql)
 	}
-	if warnings := a.Planner().Warnings(); len(warnings) != 0 {
+	if warnings := plan.Warnings(); len(warnings) != 0 {
 		t.Fatalf("warnings: %#v", warnings)
 	}
 }
@@ -927,36 +928,32 @@ func TestSchemaFileAmbiguousDoesNotGuess(t *testing.T) {
 		Columns: []string{"id", "virt"}, Cols: intCols(2),
 		Before: []string{"1", "2"}, PK: []int{0},
 	}
-	a := analyzer.New(analyzer.Options{
-		Flashback:    true,
-		SchemaSQL:    "-- Host: localhost    Database: shop\n" + gen,
-		SchemaFileDB: "other",
-	})
+	a, plan := flashRun(t, analyzer.Options{}, flashback.Options{SchemaSQL: "-- Host: localhost    Database: shop\n" + gen, SchemaFileDB: "other"})
 	consumeFlash(t, a, flashEvent(row))
-	sql, err := a.Planner().SQL()
+	sql, err := plan.SQL()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(sql, "`virt`") {
 		t.Fatalf("ambiguous db omitted the column:\n%s", sql)
 	}
-	warnings := a.Planner().Warnings()
+	warnings := plan.Warnings()
 	if len(warnings) < 2 || !strings.Contains(warnings[0], "shop") || !strings.Contains(warnings[0], "other") || !strings.Contains(strings.Join(warnings, "\n"), "generated columns cannot be ruled out") {
 		t.Fatalf("warnings: %#v", warnings)
 	}
 
-	both := analyzer.New(analyzer.Options{Flashback: true, SchemaSQL: gen})
+	both, bothPlan := flashRun(t, analyzer.Options{}, flashback.Options{SchemaSQL: gen})
 	other := row
 	other.Schema = "other"
 	consumeFlash(t, both, flashEvent(row), flashEvent(other))
-	sql, err = both.Planner().SQL()
+	sql, err = bothPlan.SQL()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if strings.Count(sql, "`virt`") != 2 {
 		t.Fatalf("two schemas guessed:\n%s", sql)
 	}
-	text := strings.Join(both.Planner().Warnings(), "\n")
+	text := strings.Join(bothPlan.Warnings(), "\n")
 	if !strings.Contains(text, "gen") || !strings.Contains(text, "shop") || !strings.Contains(text, "other") || !strings.Contains(text, "was not used") {
 		t.Fatalf("warnings: %s", text)
 	}
@@ -969,7 +966,7 @@ func TestSchemaFileAlterUsesTheDefinitionInEffect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := analyzer.New(analyzer.Options{Flashback: true, SchemaSQL: schema, GTIDSelector: selector})
+	a, plan := flashRun(t, analyzer.Options{GTIDSelector: selector}, flashback.Options{SchemaSQL: schema})
 	base := time.Date(2026, 10, 7, 0, 0, 0, 0, time.UTC)
 	events := []model.NormalizedEvent{
 		{Timestamp: base, EventType: "GTID", GTID: gtid + ":1", BinlogPath: "mysql-bin.000001", PositionStart: 100, PositionEnd: 140},
@@ -990,7 +987,7 @@ func TestSchemaFileAlterUsesTheDefinitionInEffect(t *testing.T) {
 		{Timestamp: base.Add(2 * time.Second), EventType: "XID", BinlogPath: "mysql-bin.000001", PositionStart: 420, PositionEnd: 460},
 	}
 	consumeFlash(t, a, events...)
-	sql, err := a.Planner().SQL()
+	sql, err := plan.SQL()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -998,9 +995,9 @@ func TestSchemaFileAlterUsesTheDefinitionInEffect(t *testing.T) {
 		t.Fatalf("alter sql:\n%s", sql)
 	}
 
-	refused := analyzer.New(analyzer.Options{Flashback: true, SchemaSQL: schema})
+	refused, refusedPlan := flashRun(t, analyzer.Options{}, flashback.Options{SchemaSQL: schema})
 	consumeFlash(t, refused, events...)
-	sql, err = refused.Planner().SQL()
+	sql, err = refusedPlan.SQL()
 	if err == nil || sql != "" || !strings.Contains(err.Error(), "DDL in the selected range") {
 		t.Fatalf("sql %q err %v", sql, err)
 	}
@@ -1009,7 +1006,7 @@ func TestSchemaFileAlterUsesTheDefinitionInEffect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bad := analyzer.New(analyzer.Options{Flashback: true, SchemaSQL: schema, GTIDSelector: badSel})
+	bad, badPlan := flashRun(t, analyzer.Options{GTIDSelector: badSel}, flashback.Options{SchemaSQL: schema})
 	badEvents := []model.NormalizedEvent{
 		{Timestamp: base, EventType: "GTID", GTID: gtid + ":1", BinlogPath: "mysql-bin.000001", PositionStart: 100, PositionEnd: 140},
 		{Timestamp: base, EventType: "DDL", Schema: "shop", Table: "t", QuerySQL: "ALTER TABLE shop.t ADD COLUMN", BinlogPath: "mysql-bin.000001", PositionStart: 140, PositionEnd: 180},
@@ -1022,14 +1019,14 @@ func TestSchemaFileAlterUsesTheDefinitionInEffect(t *testing.T) {
 		{Timestamp: base.Add(time.Second), EventType: "XID", BinlogPath: "mysql-bin.000001", PositionStart: 280, PositionEnd: 300},
 	}
 	consumeFlash(t, bad, badEvents...)
-	sql, err = bad.Planner().SQL()
+	sql, err = badPlan.SQL()
 	if err == nil || sql != "" || !strings.Contains(err.Error(), "shop.t: generated columns are unknown") {
 		t.Fatalf("sql %q err %v", sql, err)
 	}
 }
 
 func TestEnumIndexZeroWrapsOnlyThatStatement(t *testing.T) {
-	a := analyzer.New(analyzer.Options{Flashback: true})
+	a, plan := flashRun(t, analyzer.Options{}, flashback.Options{})
 	consumeFlash(t, a,
 		flashEvent(model.FlashRow{
 			Schema: "shop", Table: "ezero", Op: "DELETE",
@@ -1040,7 +1037,7 @@ func TestEnumIndexZeroWrapsOnlyThatStatement(t *testing.T) {
 			Columns: []string{"id", "e"}, Before: []string{"1", "0"}, PK: []int{0},
 		}),
 	)
-	sql, err := a.Planner().SQL()
+	sql, err := plan.SQL()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1085,7 +1082,7 @@ func flashSchemaSQL(t *testing.T, schema, db string, rows ...model.FlashRow) (st
 
 func flashSchemaResult(t *testing.T, schema, db string, rows ...model.FlashRow) (string, []string, error) {
 	t.Helper()
-	a := analyzer.New(analyzer.Options{Flashback: true, SchemaSQL: schema, SchemaFileDB: db})
+	a, plan := flashRun(t, analyzer.Options{}, flashback.Options{SchemaSQL: schema, SchemaFileDB: db})
 	events := make([]model.NormalizedEvent, len(rows))
 	for i, row := range rows {
 		events[i] = flashEvent(row)
@@ -1093,8 +1090,8 @@ func flashSchemaResult(t *testing.T, schema, db string, rows ...model.FlashRow) 
 		events[i].PositionEnd = events[i].PositionStart + 10
 	}
 	consumeFlash(t, a, events...)
-	sql, err := a.Planner().SQL()
-	return sql, a.Planner().Warnings(), err
+	sql, err := plan.SQL()
+	return sql, plan.Warnings(), err
 }
 
 func consumeFlash(t *testing.T, a *analyzer.Analyzer, events ...model.NormalizedEvent) {
@@ -1144,16 +1141,16 @@ func TestSchemaFileLetterCaseFold(t *testing.T) {
 		Columns: []string{"id", "Gc"}, Cols: intCols(2),
 		Before: []string{"1", "2"}, PK: []int{0},
 	}
-	a := analyzer.New(analyzer.Options{Flashback: true, SchemaSQL: gen})
+	a, plan := flashRun(t, analyzer.Options{}, flashback.Options{SchemaSQL: gen})
 	consumeFlash(t, a, flashEvent(row))
-	sql, err := a.Planner().SQL()
+	sql, err := plan.SQL()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(sql, "`Gc`") {
 		t.Fatalf("lower-case binlog name did not use the file definition:\n%s", sql)
 	}
-	text := strings.Join(a.Planner().Warnings(), "\n")
+	text := strings.Join(plan.Warnings(), "\n")
 	if !strings.Contains(text, "p185l.mixt") || !strings.Contains(text, "P185L.MixT") || strings.Contains(text, "generated columns cannot be ruled out") {
 		t.Fatalf("warnings: %s", text)
 	}
@@ -1162,16 +1159,16 @@ func TestSchemaFileLetterCaseFold(t *testing.T) {
 	// lower_case_table_names=0 server, so it is only named, not used.
 	upper := row
 	upper.Schema, upper.Table = "P185L", "mixt"
-	b := analyzer.New(analyzer.Options{Flashback: true, SchemaSQL: gen})
+	b, bPlan := flashRun(t, analyzer.Options{}, flashback.Options{SchemaSQL: gen})
 	consumeFlash(t, b, flashEvent(upper))
-	sql, err = b.Planner().SQL()
+	sql, err = bPlan.SQL()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(sql, "`Gc`") {
 		t.Fatalf("mixed-case binlog name used a folded definition:\n%s", sql)
 	}
-	text = strings.Join(b.Planner().Warnings(), "\n")
+	text = strings.Join(bPlan.Warnings(), "\n")
 	if !strings.Contains(text, "P185L.MixT") || !strings.Contains(text, "was not used") || !strings.Contains(text, "generated columns cannot be ruled out") {
 		t.Fatalf("warnings: %s", text)
 	}
@@ -1181,27 +1178,27 @@ func TestSchemaFileLetterCaseFold(t *testing.T) {
 	const label = "p185l.mixt (schema file table P185L.MixT, letter case differs): "
 	bad := row
 	bad.Before = []string{"1", "5"}
-	d := analyzer.New(analyzer.Options{Flashback: true, SchemaSQL: gen})
+	d, dPlan := flashRun(t, analyzer.Options{}, flashback.Options{SchemaSQL: gen})
 	consumeFlash(t, d, flashEvent(bad))
-	if _, err = d.Planner().SQL(); err == nil || !strings.HasPrefix(err.Error(), label) {
+	if _, err = dPlan.SQL(); err == nil || !strings.HasPrefix(err.Error(), label) {
 		t.Fatalf("generated refusal = %v", err)
 	}
 	extra := row
 	extra.Columns, extra.Cols, extra.Before = []string{"id", "Gc", "Z"}, intCols(3), []string{"1", "2", "3"}
-	e := analyzer.New(analyzer.Options{Flashback: true, SchemaSQL: gen})
+	e, ePlan := flashRun(t, analyzer.Options{}, flashback.Options{SchemaSQL: gen})
 	consumeFlash(t, e, flashEvent(extra))
-	if _, err = e.Planner().SQL(); err == nil || !strings.HasPrefix(err.Error(), label) || !strings.Contains(err.Error(), "does not match the binlog columns") {
+	if _, err = ePlan.SQL(); err == nil || !strings.HasPrefix(err.Error(), label) || !strings.Contains(err.Error(), "does not match the binlog columns") {
 		t.Fatalf("column refusal = %v", err)
 	}
-	if text := strings.Join(a.Planner().Warnings(), "\n"); !strings.Contains(text, "lower_case_table_names=0") {
+	if text := strings.Join(plan.Warnings(), "\n"); !strings.Contains(text, "lower_case_table_names=0") {
 		t.Fatalf("fold warning does not state its assumption: %s", text)
 	}
 
 	// Two file tables that fold to the same name are not guessed between.
 	two := gen + "CREATE TABLE `mixT` (\n  `id` int NOT NULL,\n  PRIMARY KEY (`id`)\n);\n"
-	c := analyzer.New(analyzer.Options{Flashback: true, SchemaSQL: two})
+	c, cPlan := flashRun(t, analyzer.Options{}, flashback.Options{SchemaSQL: two})
 	consumeFlash(t, c, flashEvent(row))
-	sql, err = c.Planner().SQL()
+	sql, err = cPlan.SQL()
 	if err != nil {
 		t.Fatal(err)
 	}

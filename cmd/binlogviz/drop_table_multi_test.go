@@ -15,7 +15,7 @@ func TestAnalyzeServerMultiDropNamesEachTable(t *testing.T) {
 	fixture := mustFixturePath(t, "mysql-8.4.11-ddlfilter-drop-multi.binlog")
 	for _, format := range []string{"json", "text", "markdown", "html"} {
 		stdout, stderr, err := captureStdoutStderrRun(t, func() error {
-			return runAnalysis([]string{fixture}, analyzer.DefaultOptions(), format)
+			return testAnalysis{}.run([]string{fixture}, analyzer.DefaultOptions(), format)
 		})
 		if err != nil {
 			t.Fatalf("%s: %v stderr=%s", format, err, stderr)
@@ -32,7 +32,7 @@ func TestAnalyzeServerMultiDropNamesEachTable(t *testing.T) {
 	}
 
 	stdout, stderr, err := captureStdoutStderrRun(t, func() error {
-		return runAnalysis([]string{fixture}, analyzer.DefaultOptions(), "json")
+		return testAnalysis{}.run([]string{fixture}, analyzer.DefaultOptions(), "json")
 	})
 	if err != nil {
 		t.Fatalf("json: %v stderr=%s", err, stderr)

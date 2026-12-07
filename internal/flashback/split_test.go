@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"binlogviz/internal/analyzer"
+	"binlogviz/internal/flashback"
 	"binlogviz/internal/model"
 	"binlogviz/internal/splitout"
 )
@@ -15,9 +16,9 @@ import (
 // splitPlan stages events through the analyzer like the command does, then
 // writes the split file set into a published sink. It returns the planner
 // and the file contents in manifest order.
-func splitPlan(t *testing.T, spec splitout.Spec, events ...model.NormalizedEvent) (*analyzer.Analyzer, []string, []string) {
+func splitPlan(t *testing.T, spec splitout.Spec, events ...model.NormalizedEvent) (*flashback.Planner, []string, []string) {
 	t.Helper()
-	a := analyzer.New(analyzer.Options{Flashback: true})
+	a, plan := flashRun(t, analyzer.Options{}, flashback.Options{})
 	for _, ev := range events {
 		if err := a.Consume(ev); err != nil {
 			t.Fatal(err)
@@ -28,7 +29,6 @@ func splitPlan(t *testing.T, spec splitout.Spec, events ...model.NormalizedEvent
 	}
 	root := t.TempDir()
 	spec.Dir = filepath.Join(root, "out")
-	plan := a.Planner()
 	if err := plan.PrepareSplit(spec); err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +51,7 @@ func splitPlan(t *testing.T, spec splitout.Spec, events ...model.NormalizedEvent
 		}
 		files = append(files, string(body))
 	}
-	return a, sink.Manifest(), files
+	return plan, sink.Manifest(), files
 }
 
 var splitBase = time.Date(2026, 10, 7, 0, 0, 0, 0, time.UTC)
@@ -126,7 +126,7 @@ func TestSplitCountChunksAndWarns(t *testing.T) {
 			{Schema: "shop", Table: "wide", Op: "DELETE", Columns: []string{"id"}, Before: []string{"2"}, PK: []int{0}},
 		}},
 		model.NormalizedEvent{Timestamp: splitBase, EventType: "XID", TxnKey: "k1", BinlogPath: "mysql-bin.000001", PositionStart: 130})
-	a, names, files := splitPlan(t, splitout.Spec{MaxStatements: 1}, events...)
+	plan, names, files := splitPlan(t, splitout.Spec{MaxStatements: 1}, events...)
 	if len(files) != 2 || names[0] != "part-000001.sql" || names[1] != "part-000002.sql" {
 		t.Fatalf("files = %d names = %v", len(files), names)
 	}
@@ -142,13 +142,13 @@ func TestSplitCountChunksAndWarns(t *testing.T) {
 		}
 	}
 	var found bool
-	for _, w := range a.Planner().Warnings() {
+	for _, w := range plan.Warnings() {
 		if strings.Contains(w, "uuid:9") && strings.Contains(w, "spans multiple output files") {
 			found = true
 		}
 	}
 	if !found {
-		t.Fatalf("no file-span warning: %#v", a.Planner().Warnings())
+		t.Fatalf("no file-span warning: %#v", plan.Warnings())
 	}
 }
 

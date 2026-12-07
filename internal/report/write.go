@@ -84,12 +84,8 @@ func spilledErr(result model.AnalysisResult) error {
 
 func newView(result model.AnalysisResult, opts Options) view.View {
 	opts = normalizeOptions(opts)
-	mode := opts.SQLContextMode
 	return view.Build(result, view.Limits{
 		TopN:            opts.TopN,
 		DiagnosticLists: opts.DiagnosticsMode == DiagnosticsFull,
-		HasQuery: func(txn model.Transaction) bool {
-			return transactionTextQuery(txn, mode) != ""
-		},
 	})
 }

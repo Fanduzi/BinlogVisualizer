@@ -101,7 +101,7 @@ func TestAnalyzeCorpusIncidentMixedSeparatesLargestLongestAndWidest(t *testing.T
 func TestAnalyzeCorpusIncidentMixedHTMLStillShowsChampionOnlyTransactionEvidence(t *testing.T) {
 	result := analyzeCorpus(t, "incident-mixed")
 
-	out, err := report.RenderHTMLWithOptions(result, report.Options{TopN: 5})
+	out, err := report.Render(result, report.Options{TopN: 5}, "html")
 	if err != nil {
 		t.Fatalf("render html: %v", err)
 	}

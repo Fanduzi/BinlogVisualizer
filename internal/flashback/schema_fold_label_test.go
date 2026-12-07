@@ -2,6 +2,7 @@ package flashback_test
 
 import (
 	"binlogviz/internal/analyzer"
+	"binlogviz/internal/flashback"
 	"strings"
 	"testing"
 
@@ -22,14 +23,12 @@ func TestSchemaCatalogFoldLabelOnEveryRefusal(t *testing.T) {
 		{"en", "p225.mixa (schema file table P225.MixA, letter case differs): ", "p225.mixb (schema file table P225.MixB, letter case differs): "},
 		{"zh-CN", "p225.mixa（schema file 中的表为 P225.MixA，仅大小写不同）：", "p225.mixb（schema file 中的表为 P225.MixB，仅大小写不同）："},
 	} {
-		i18n.ResetForTesting()
 		if err := i18n.Init(tc.lang); err != nil {
 			t.Fatal(err)
 		}
-		a := analyzer.New(analyzer.Options{Flashback: true, SchemaSQL: file})
+		a, plan := flashRun(t, analyzer.Options{}, flashback.Options{SchemaSQL: file})
 		consumeFlash(t, a, flashEvent(mk("mixa", "Ga")), flashEvent(mk("mixb", "Gb")))
-		_, err := a.Planner().SQL()
-		i18n.ResetForTesting()
+		_, err := plan.SQL()
 		if err := i18n.Init("en"); err != nil {
 			t.Fatal(err)
 		}

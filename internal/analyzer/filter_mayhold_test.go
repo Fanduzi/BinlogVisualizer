@@ -25,7 +25,7 @@ func TestFilterMayHoldLeansToRefuse(t *testing.T) {
 		{"exclude schema", Options{ExcludeSchemas: []string{"qa"}}, "qa", "x", false},
 	}
 	for _, tc := range cases {
-		f := newEventFilter(tc.opts)
+		f := NewEventFilter(tc.opts)
 		if got := f.MayHoldTable(tc.schema, tc.table); got != tc.want {
 			t.Errorf("%s: MayHoldTable(%q,%q) = %v", tc.name, tc.schema, tc.table, got)
 		}
@@ -47,7 +47,7 @@ func TestFilterMayHoldLeansToRefuse(t *testing.T) {
 		{Options{IncludeTables: []string{"rn.t1"}}, "", true},
 	}
 	for _, tc := range schemas {
-		if got := newEventFilter(tc.opts).MayHoldSchema(tc.schema); got != tc.want {
+		if got := NewEventFilter(tc.opts).MayHoldSchema(tc.schema); got != tc.want {
 			t.Errorf("%+v: MayHoldSchema(%q) = %v", tc.opts, tc.schema, got)
 		}
 	}

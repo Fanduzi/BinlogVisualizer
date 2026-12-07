@@ -66,7 +66,7 @@ func TestAnalyzeMultiAccountDropUserReportsEachAccount(t *testing.T) {
 		t.Fatalf("tables = %+v, want only qatipd.orders", result.Tables)
 	}
 
-	text, err := report.RenderTextWithOptions(*result, report.DefaultOptions())
+	text, err := report.Render(*result, report.Options{}, "text")
 	if err != nil {
 		t.Fatalf("text: %v", err)
 	}

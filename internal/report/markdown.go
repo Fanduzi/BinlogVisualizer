@@ -3,8 +3,6 @@ package report
 
 import (
 	"fmt"
-	"io"
-	"os"
 	"strings"
 
 	"binlogviz/internal/i18n"
@@ -12,17 +10,7 @@ import (
 	"binlogviz/internal/report/view"
 )
 
-// RenderMarkdown renders an AnalysisResult as GitHub-flavored Markdown.
-func RenderMarkdown(result model.AnalysisResult) (string, error) {
-	return RenderMarkdownWithOptions(result, DefaultOptions())
-}
-
 // RenderMarkdownWithOptions renders an AnalysisResult as Markdown with explicit presentation controls.
-func RenderMarkdownWithOptions(result model.AnalysisResult, opts Options) (string, error) {
-	opts = normalizeOptions(opts)
-	return renderMarkdown(result, opts, newView(result, opts))
-}
-
 func renderMarkdown(result model.AnalysisResult, opts Options, built view.View) (string, error) {
 	var buf strings.Builder
 
@@ -458,29 +446,4 @@ func formatInt64(n int64) string {
 		return "-" + string(result)
 	}
 	return string(result)
-}
-
-// RenderMarkdownTo writes the Markdown report to the specified writer.
-func RenderMarkdownTo(result model.AnalysisResult, w io.Writer) error {
-	return RenderMarkdownToWithOptions(result, w, DefaultOptions())
-}
-
-// RenderMarkdownToWithOptions writes the Markdown report with explicit presentation controls.
-func RenderMarkdownToWithOptions(result model.AnalysisResult, w io.Writer, opts Options) error {
-	text, err := RenderMarkdownWithOptions(result, opts)
-	if err != nil {
-		return err
-	}
-	_, err = fmt.Fprint(w, text)
-	return err
-}
-
-// RenderMarkdownToStdout writes the Markdown report to stdout.
-func RenderMarkdownToStdout(result model.AnalysisResult) error {
-	return RenderMarkdownTo(result, os.Stdout)
-}
-
-// RenderMarkdownToStdoutWithOptions writes the Markdown report with explicit presentation controls.
-func RenderMarkdownToStdoutWithOptions(result model.AnalysisResult, opts Options) error {
-	return RenderMarkdownToWithOptions(result, os.Stdout, opts)
 }

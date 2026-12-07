@@ -166,11 +166,11 @@ func TestRenderJSONIncludesMysqlbinlogCmdOnlyWhenUsable(t *testing.T) {
 	usable = withFullReplaySpan(usable)
 	xidOnly = withFullReplaySpan(xidOnly)
 
-	out, err := RenderJSON(model.AnalysisResult{
+	out, err := Render(model.AnalysisResult{
 		Diagnostics: model.Diagnostics{
 			LargestTransactions: []model.Transaction{usable, xidOnly},
 		},
-	})
+	}, Options{}, "json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,12 +198,12 @@ func TestRenderJSONMariaDBServerVersionUsesMariadbBinlog(t *testing.T) {
 		PositionStart:   385,
 		PositionEnd:     77914948,
 	})
-	out, err := RenderJSON(model.AnalysisResult{
+	out, err := Render(model.AnalysisResult{
 		Diagnostics: model.Diagnostics{
 			ServerVersion:       "10.11.6-MariaDB-log",
 			LargestTransactions: []model.Transaction{txn},
 		},
-	})
+	}, Options{}, "json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -234,7 +234,7 @@ func TestRenderTextAndHTMLIncludeMysqlbinlogCopy(t *testing.T) {
 		},
 	}
 
-	textOut, err := RenderText(result)
+	textOut, err := Render(result, Options{}, "text")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,7 +248,7 @@ func TestRenderTextAndHTMLIncludeMysqlbinlogCopy(t *testing.T) {
 		t.Fatalf("text replay command is not labelled as full-transaction replay\n%s", textOut)
 	}
 
-	htmlOut, err := RenderHTML(result)
+	htmlOut, err := Render(result, Options{}, "html")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -285,15 +285,15 @@ func TestRenderTextAndHTMLMatchJSONMariadbBinlogCommand(t *testing.T) {
 		},
 	}
 
-	jsonOut, err := RenderJSON(result)
+	jsonOut, err := Render(result, Options{}, "json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	textOut, err := RenderText(result)
+	textOut, err := Render(result, Options{}, "text")
 	if err != nil {
 		t.Fatal(err)
 	}
-	htmlOut, err := RenderHTML(result)
+	htmlOut, err := Render(result, Options{}, "html")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -310,14 +310,14 @@ func TestRenderTextAndHTMLMatchJSONMariadbBinlogCommand(t *testing.T) {
 
 func TestRenderTextDDLTimelineListsOperations(t *testing.T) {
 	forceEnglishReportLocale(t)
-	out, err := RenderText(model.AnalysisResult{
+	out, err := Render(model.AnalysisResult{
 		Diagnostics: model.Diagnostics{
 			DDLEvents: []model.DDLEvent{
 				{Operation: "CREATE DATABASE", Schema: "dogfood"},
 				{Operation: "CREATE TABLE", Schema: "dogfood", Table: "users"},
 			},
 		},
-	})
+	}, Options{}, "text")
 	if err != nil {
 		t.Fatal(err)
 	}

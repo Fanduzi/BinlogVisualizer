@@ -4,7 +4,6 @@ package report
 import (
 	"encoding/json"
 	"io"
-	"os"
 	"path/filepath"
 	"time"
 
@@ -448,11 +447,6 @@ type jsonRepresentativeTxn struct {
 	QuerySummary string `json:"query_summary,omitempty"`
 }
 
-// RenderJSON serializes an AnalysisResult to JSON with stable, script-friendly field names.
-func RenderJSON(result model.AnalysisResult) (string, error) {
-	return RenderJSONWithOptions(result, DefaultOptions())
-}
-
 // RenderJSONWithOptions serializes an AnalysisResult with explicit presentation controls.
 func RenderJSONWithOptions(result model.AnalysisResult, opts Options) (string, error) {
 	opts = normalizeOptions(opts)
@@ -466,17 +460,6 @@ func RenderJSONWithOptions(result model.AnalysisResult, opts Options) (string, e
 		return "", err
 	}
 	return string(data), nil
-}
-
-// RenderJSONTo writes the JSON output to the specified writer.
-func RenderJSONTo(result model.AnalysisResult, w io.Writer) error {
-	return RenderJSONToWithOptions(result, w, DefaultOptions())
-}
-
-// RenderJSONToWithOptions writes the JSON output with explicit presentation controls.
-func RenderJSONToWithOptions(result model.AnalysisResult, w io.Writer, opts Options) error {
-	opts = normalizeOptions(opts)
-	return writeJSON(w, result, opts, newView(result, opts))
 }
 
 func writeJSON(w io.Writer, result model.AnalysisResult, opts Options, built view.View) error {
@@ -513,16 +496,6 @@ func prepareSpilledJSON(result model.AnalysisResult) (model.AnalysisResult, erro
 	result.Minutes = minutes
 	result.MinuteTables = nil
 	return result, nil
-}
-
-// RenderJSONToStdout writes the JSON output to stdout.
-func RenderJSONToStdout(result model.AnalysisResult) error {
-	return RenderJSONTo(result, os.Stdout)
-}
-
-// RenderJSONToStdoutWithOptions writes the JSON output with explicit presentation controls.
-func RenderJSONToStdoutWithOptions(result model.AnalysisResult, opts Options) error {
-	return RenderJSONToWithOptions(result, os.Stdout, opts)
 }
 
 func convertToJSON(result model.AnalysisResult, opts Options, built view.View) jsonAnalysisResult {

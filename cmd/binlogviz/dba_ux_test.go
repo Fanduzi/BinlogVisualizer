@@ -8,9 +8,7 @@ import (
 	"testing"
 
 	"binlogviz/internal/analyzer"
-	"binlogviz/internal/binlog"
 	"binlogviz/internal/model"
-	"binlogviz/internal/report"
 )
 
 func TestSchemaFilterMissIsDistinctFromBadBinlog(t *testing.T) {
@@ -71,19 +69,7 @@ func TestSnapshotNameWithTextFormatFailsBeforeReport(t *testing.T) {
 	snapshotDir := t.TempDir()
 
 	stdout, stderr, err := captureStdoutStderrRun(t, func() error {
-		return runAnalysisWithParserAndTempDirAndReportAndSnapshotOptions(
-			[]string{fixture},
-			analyzer.DefaultOptions(),
-			report.DefaultOptions(),
-			"text",
-			&model.Snapshot{Name: "footgun"},
-			model.FileCoverage{},
-			"footgun",
-			snapshotDir,
-			binlog.NewParser(),
-			"",
-			nil,
-		)
+		return testAnalysis{snapshotMeta: &model.Snapshot{Name: "footgun"}, snapshotName: "footgun", snapshotDir: snapshotDir}.run([]string{fixture}, analyzer.DefaultOptions(), "text")
 	})
 	if err == nil {
 		t.Fatalf("text + --snapshot-name rendered a report instead of failing\nstdout=%s\nstderr=%s", stdout, stderr)

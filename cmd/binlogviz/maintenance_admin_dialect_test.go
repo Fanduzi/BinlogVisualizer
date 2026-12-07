@@ -22,7 +22,7 @@ func assertAnalyzeMaintenanceAdminDialect(t *testing.T, file, ddlNeedle string) 
 	forceEnglishRuntimeOutput(t)
 	fixture := mustFixturePath(t, file)
 	stdout, stderr, err := captureStdoutStderrRun(t, func() error {
-		return runAnalysis([]string{fixture}, analyzer.DefaultOptions(), "json")
+		return testAnalysis{}.run([]string{fixture}, analyzer.DefaultOptions(), "json")
 	})
 	if err != nil {
 		t.Fatalf("dialect %s then business must exit 0, got %v stderr=%q", file, err, stderr)

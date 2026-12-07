@@ -58,12 +58,6 @@ type htmlPatternTrendSeries struct {
 	SampleQuery string    `json:"sample_query,omitempty"`
 }
 
-func RenderHTML(result Result) (string, error) {
-	return RenderHTMLIn(result, nil)
-}
-
-// RenderHTMLIn is RenderHTML with a display zone. A nil loc keeps the
-// historical " UTC" spelling of the generated-at line (ADR 0017).
 func RenderHTMLIn(result Result, loc *time.Location) (string, error) {
 	echartsJS, err := report.ReadEmbeddedECharts()
 	if err != nil {

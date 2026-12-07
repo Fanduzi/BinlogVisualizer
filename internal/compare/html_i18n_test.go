@@ -10,9 +10,10 @@ import (
 )
 
 func TestRenderHTMLLocalizesCompareShellToChinese(t *testing.T) {
-	i18n.ResetForTesting()
-	i18n.MustInit("zh-CN")
-	t.Cleanup(i18n.ResetForTesting)
+	t.Cleanup(func() { _ = i18n.Init("en") })
+	if err := i18n.Init("zh-CN"); err != nil {
+		t.Fatal(err)
+	}
 
 	current, err := LoadReport(filepath.Join("testdata", "current.json"))
 	if err != nil {
@@ -23,7 +24,7 @@ func TestRenderHTMLLocalizesCompareShellToChinese(t *testing.T) {
 		t.Fatalf("load baseline report: %v", err)
 	}
 
-	out, err := RenderHTML(BuildCompareResult(current, baseline))
+	out, err := RenderHTMLIn(BuildCompareResult(current, baseline), nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -55,9 +56,10 @@ func TestRenderHTMLLocalizesCompareShellToChinese(t *testing.T) {
 }
 
 func TestRenderHTMLLocalizesFallbackSnapshotLabelsToChinese(t *testing.T) {
-	i18n.ResetForTesting()
-	i18n.MustInit("zh-CN")
-	t.Cleanup(i18n.ResetForTesting)
+	t.Cleanup(func() { _ = i18n.Init("en") })
+	if err := i18n.Init("zh-CN"); err != nil {
+		t.Fatal(err)
+	}
 
 	result := CompareResult{
 		CurrentLabel:  "current",
@@ -72,7 +74,7 @@ func TestRenderHTMLLocalizesFallbackSnapshotLabelsToChinese(t *testing.T) {
 		},
 	}
 
-	out, err := RenderHTML(result)
+	out, err := RenderHTMLIn(result, nil)
 	if err != nil {
 		t.Fatalf("RenderHTML: %v", err)
 	}
@@ -100,15 +102,16 @@ func TestRenderHTMLLocalizesFallbackSnapshotLabelsToChinese(t *testing.T) {
 }
 
 func TestRenderHTMLLocalizesComparabilityGuardToChinese(t *testing.T) {
-	i18n.ResetForTesting()
-	i18n.MustInit("zh-CN")
-	t.Cleanup(i18n.ResetForTesting)
+	t.Cleanup(func() { _ = i18n.Init("en") })
+	if err := i18n.Init("zh-CN"); err != nil {
+		t.Fatal(err)
+	}
 
 	result := CompareResult{Comparability: Comparability{
 		Verdict:     VerdictNotComparable,
 		ReasonCodes: []string{ReasonWorkloadIdentityMismatch},
 	}}
-	out, err := RenderHTML(result)
+	out, err := RenderHTMLIn(result, nil)
 	if err != nil {
 		t.Fatalf("RenderHTML: %v", err)
 	}

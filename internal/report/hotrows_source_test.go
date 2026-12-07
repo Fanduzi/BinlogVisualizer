@@ -22,7 +22,7 @@ func TestHotRowsNameTheDefinitionSource(t *testing.T) {
 		TrackLimit: 8192,
 	}
 
-	out, err := RenderText(result)
+	out, err := Render(result, Options{}, "text")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,7 +30,7 @@ func TestHotRowsNameTheDefinitionSource(t *testing.T) {
 		t.Fatalf("the section must name the source:\n%s", out)
 	}
 
-	md, err := RenderMarkdown(result)
+	md, err := Render(result, Options{}, "markdown")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +45,7 @@ func TestHotRowsNameTheDefinitionSource(t *testing.T) {
 		t.Fatalf("the Markdown row must be marked:\n%s", md)
 	}
 
-	opts := DefaultOptions()
+	opts := Options{}
 	converted := convertToJSON(result, opts, newView(result, opts))
 	if converted.HotRowsKeySource != model.HotRowKeySourceSchemaFile {
 		t.Fatalf("JSON must carry the source, got %q", converted.HotRowsKeySource)
@@ -59,7 +59,7 @@ func TestHotRowsNameTheDefinitionSource(t *testing.T) {
 	result.HotRows.Rows = append(result.HotRows.Rows, model.HotRow{
 		Schema: "shop", Table: "full", PrimaryKey: "id=9", Touches: 1, Transactions: 1,
 	})
-	out, err = RenderText(result)
+	out, err = Render(result, Options{}, "text")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +75,7 @@ func TestHotRowsNameTheDefinitionSource(t *testing.T) {
 
 	// Without a definition the line is absent and the field is omitted.
 	result.HotRows.KeySource = ""
-	out, err = RenderText(result)
+	out, err = Render(result, Options{}, "text")
 	if err != nil {
 		t.Fatal(err)
 	}

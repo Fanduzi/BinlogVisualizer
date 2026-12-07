@@ -49,12 +49,6 @@ type htmlAlertDatum struct {
 	Value int    `json:"value"`
 }
 
-func RenderHTML(result CompareResult) (string, error) {
-	return RenderHTMLIn(result, nil)
-}
-
-// RenderHTMLIn is RenderHTML with a display zone. A nil loc keeps the
-// historical " UTC" spelling of the generated-at line (ADR 0017).
 func RenderHTMLIn(result CompareResult, loc *time.Location) (string, error) {
 	echartsJS, err := report.ReadEmbeddedECharts()
 	if err != nil {

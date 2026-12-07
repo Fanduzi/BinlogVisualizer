@@ -1,13 +1,13 @@
 # Analyzer Module
 
-The expression evaluator and the schema catalog are `internal/mysqlexpr` and `internal/schemacatalog` (ADR 0012). This package calls them. `FlashbackWarning` is `internal/model`.
+The analyzer streams normalized binlog events into report aggregates and applies time, position, transaction, and object filters.
 
 ## Members
 
 | File | Responsibility |
 |------|----------------|
-| `analyzer.go` | Public analyzer entrypoint, intersected time/position windows, complete-group GTID filtering decided at the group's first in-window event and streamed (no per-event buffer, #376, docs/engineering/gtid-filter-streaming.md), `--thread-id` group selection that waits for the group's first nonzero merged thread id (ADR 0027, groupselect.go), filter-excluded DDL boundary forwarding, streaming lifecycle, selector evidence, and final result assembly from ReportAggregator plus table totals. When `Options.Flashback` is set, retained events go to `internal/flashback.Planner` (`Planner()`); an in-range DDL the object filter leaves out goes there too (only when its group matches, under GTID selectors), and the planner reads every name in it (ADR 0015). `Options.Redo` does the same for `internal/redo.Planner` (`RedoPlanner()`, ADR 0022); the two are mutually exclusive. A DDL event keeps the query event's default database as `QuerySchema`. This package keeps no flashback fields. |
-| `planners.go` | The shared flashback/redo planner seams: observe, skipped-row note, retained-event note, and reset/close — one callsite each so the two planners never drift in lifecycle order. `Options.RowWhere` (the compiled `--where`, ADR 0024) forwards into both planner option structs at construction. |
+| `analyzer.go` | Public analyzer entrypoint, intersected time/position windows, complete-group GTID filtering decided at the group's first in-window event and streamed (no per-event buffer, #376, docs/engineering/gtid-filter-streaming.md), `--thread-id` group selection that waits for the group's first nonzero merged thread id (ADR 0027, groupselect.go), filter-excluded DDL boundary forwarding, streaming lifecycle, selector evidence, and final result assembly from ReportAggregator plus table totals. A DDL event keeps the query event's default database as `QuerySchema`. |
+| `planners.go` | Forwards scanned events, skipped rows, and retained events to the command-owned `EventSink`. The optional `FilteredDDLSink` receives in-range, filter-excluded DDL whose group matches the active selectors. Flashback reads each DDL target in that event (ADR 0015). |
 | `gtid_matched_set.go` | Matched GTID evidence as an interval set (#379): ranges per MySQL server UUID; per MariaDB domain either per server or over the domain's sequence numbers shared by its servers (alternating writers, #381 QA F1; only while no sequence number of the domain repeats in the input), whichever renders fewer entries; plus the matched transaction count. Memory is O(intervals); more than `MatchedGTIDIntervalLimit` (100,000) intervals returns `MatchedGTIDLimitError`, which the CLI maps to exit 10 `matched_gtid_intervals`; its count comes from `needed` after the stopping transaction is stored and is the smaller per-domain bound the tracker can still justify (#390 QA P2, ADR 0018), and `Reason` (`repeat`, `per_server`, `form_dropped`, or plain; `Dropped` when not plain) is taken from those flags, so a message says a sequence number repeats only when one did (#390 QA P3); the per-server message claims the shared form could need fewer only when it rendered fewer (`SharedSmaller`, #403). Renders `selection.matched_gtid_set`. |
 | `gtid_range_list.go` | `rangeList`: sorted, merged sequence ranges in chunks of at most 256, so an insert in any order is O(log n + 256), not a shift of the whole list (#381 QA). Labeled lists also give a lower bound for adding a number under a second label (`repeatDelta`, #384 QA F2). |
 | `gtid_selector.go` | Parses canonical MySQL UUID sequence/range sets and MariaDB identities and `domain-server-first..last` ranges (the `matched_gtid_set` form, #381 QA F2), resolves one selector flavor, applies exclude-wins matching, and rejects anonymous groups while a selector is active. |
@@ -44,7 +44,8 @@ The expression evaluator and the schema catalog are `internal/mysqlexpr` and `in
 | `ParseThreadIDs(values []string) ([]uint32, error)` | Validates `--thread-id` values: positive decimal `uint32` only; repeated and comma-separated forms accepted; sorted and deduplicated on success (ADR 0027). |
 | `ParseGTIDSelector(include, exclude []string) (*GTIDSelector, error)` | Parses and canonicalizes one explicit MySQL or MariaDB selector flavor. |
 | `Options.WorkloadID` | Carries the optional operator-provided workload token into the report (since v3) without inference. |
-| `Options.Split` | A `*splitout.Spec` carrying `--output-dir`/`--file-per-table`/`--max-statements-per-file` from the command layer to the flashback/redo output finish (ADR 0025). The analyzer itself ignores it. |
+| `Options.EventSink` | Receives events for one run. The command constructs and closes its flashback or redo planner and controls split output. |
+| `NewEventFilter(opts Options) *EventFilter` | Constructs the schema, object, and operation filter. Flashback uses its schema and object methods to match DDL targets. |
 | `(*Analyzer).Consume(ev model.NormalizedEvent) error` | Incrementally consumes one normalized event. Workload totals remain inclusive, filtered, and event-window scoped while adjacent physical events may supply transaction-boundary evidence only. |
 | `(*Analyzer).Finalize() (*model.AnalysisResult, error)` | Flushes in-flight grouping, writes optional detail-store batches, and assembles the report from `ReportAggregator.Snapshot()` plus table totals. A per-(table, minute) series past 8192 points stays on its spill file (`MinuteTables`) instead of being copied onto every minute and table. Successful calls are idempotent. DuckDB is not queried on the default path. |
 | `(*Analyzer).Analyze(events []model.NormalizedEvent) (*model.AnalysisResult, error)` | Compatibility wrapper that resets state, streams the slice through `Consume`, then calls `Finalize`. |
@@ -60,12 +61,11 @@ The expression evaluator and the schema catalog are `internal/mysqlexpr` and `in
 
 - Upstream:
   - `internal/model` provides normalized event input plus result/report structures.
-  - `internal/mysqlexpr` checks generated-column expressions and parses CREATE/ALTER column lists (ADR 0012).
-  - `internal/schemacatalog` resolves which definition applies to a binlog `db.table` (ADR 0005, ADR 0012). `FlashbackWarning` lives in `internal/model`.
-  - `internal/flashback` plans undo SQL. `internal/guard` is the apply guard. `internal/redact` strips credential literals from quoted SQL.
+  - `internal/mysqlexpr` parses DDL identifiers. `internal/redact` strips credential literals from quoted SQL.
   - `internal/detailstore` is the DuckDB adapter seam (ADR 0012): `cmd` injects `*detailstore.DuckDBStore` via `NewWithStore` only when `--detail-store duckdb` is set and CGO is enabled; this package does not import go-duckdb.
 - Downstream:
   - `internal/report` renders `model.AnalysisResult` produced by this module.
+  - `cmd/binlogviz` supplies its flashback or redo planner as an event sink.
   - Analyzer tests and benchmarks validate ordering, aggregation, and failure semantics.
 
 ## Notes

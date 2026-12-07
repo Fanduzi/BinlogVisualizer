@@ -56,7 +56,7 @@ func TestBuildHTMLHotRows_SQLContextOffHidesKeys(t *testing.T) {
 		},
 	}
 
-	opts := DefaultOptions()
+	opts := Options{}
 	opts.SQLContextMode = SQLContextOff
 	var d htmlReportData
 	buildHTMLHotRows(&d, result, opts)
@@ -87,7 +87,7 @@ func TestBuildHTMLHotRows_SQLContextSummaryShowsKeys(t *testing.T) {
 	}
 
 	var d htmlReportData
-	buildHTMLHotRows(&d, result, DefaultOptions())
+	buildHTMLHotRows(&d, result, Options{})
 
 	if len(d.HotRows) != 1 || d.HotRows[0].Key != "id=42" {
 		t.Fatalf("expected the real primary key under summary mode, got %+v", d.HotRows)
@@ -111,7 +111,7 @@ func TestBuildHTMLFileSegments_ThroughputSeriesAligned(t *testing.T) {
 	}
 
 	var d htmlReportData
-	buildHTMLFileSegments(&d, result, DefaultOptions())
+	buildHTMLFileSegments(&d, result, Options{})
 
 	var labels []string
 	var bytes []int64
@@ -147,7 +147,7 @@ func TestFmtIntHTMLGroupsNegativeNumbers(t *testing.T) {
 
 func TestBuildHTMLThreadsFormatsBytesLikeTables(t *testing.T) {
 	var d htmlReportData
-	buildHTMLThreads(&d, model.AnalysisResult{Threads: []model.ThreadStats{{BinlogBytes: 1024}}}, DefaultOptions())
+	buildHTMLThreads(&d, model.AnalysisResult{Threads: []model.ThreadStats{{BinlogBytes: 1024}}}, Options{})
 	if got := d.Threads[0].Bytes; got != "1.0 KB" {
 		t.Fatalf("thread bytes = %q, want 1.0 KB", got)
 	}
@@ -163,7 +163,7 @@ func TestBuildHTMLThreads_ColumnFlagsFollowData(t *testing.T) {
 	}
 
 	var d htmlReportData
-	buildHTMLThreads(&d, result, DefaultOptions())
+	buildHTMLThreads(&d, result, Options{})
 
 	for flag, name := range map[bool]string{
 		d.ThreadShowID:     "ThreadShowID",

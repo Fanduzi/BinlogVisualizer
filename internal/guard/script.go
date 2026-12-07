@@ -488,35 +488,9 @@ func Verify(r io.Reader) (Result, error) {
 	return verifyStream(r)
 }
 
-// ApplySQL is the script verify prints. The file is checked first. The finish
-// may commit, and the procedure name is unique to this call so a leftover
-// routine is not dropped. The XA id stays the session token.
-func ApplySQL(script string) (string, error) {
-	if _, err := verifyStream(strings.NewReader(script)); err != nil {
-		return "", err
-	}
-	n := suffixLen()
-	if len(script) < n {
-		return "", &VerifyError{Reason: "missing_trailer"}
-	}
-	token, ok := parsePublishedSuffix(script[len(script)-n:])
-	if !ok {
-		return "", &VerifyError{Reason: "missing_trailer"}
-	}
-	nonce, err := newApplyNonce()
-	if err != nil {
-		return "", err
-	}
-	var b strings.Builder
-	if err := rewriteApply(&b, strings.NewReader(script), token, nonce); err != nil {
-		return "", err
-	}
-	return b.String(), nil
-}
-
-// CopyApply streams a verified script to w. It writes nothing until the
-// no-commit suffix matches, then renames the finish procedure the same way
-// ApplySQL does. n is the byte length of r.
+// CopyApply streams a verified script to w. It checks the no-commit suffix
+// before writing and renames the finish procedure with a per-call nonce.
+// The caller runs Verify first. n is the byte length of r.
 func CopyApply(w io.Writer, r io.ReadSeeker, n int64) error {
 	nSuffix := int64(suffixLen())
 	if n < nSuffix {

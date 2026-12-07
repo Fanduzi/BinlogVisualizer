@@ -179,7 +179,7 @@ func BenchmarkAnalyzeRenderTextVsHTML(b *testing.B) {
 	b.Run("text", func(b *testing.B) {
 		b.ReportAllocs()
 		for i := 0; i < b.N; i++ {
-			if _, err := report.RenderText(result); err != nil {
+			if _, err := report.Render(result, report.Options{}, "text"); err != nil {
 				b.Fatalf("RenderText: %v", err)
 			}
 		}
@@ -188,7 +188,7 @@ func BenchmarkAnalyzeRenderTextVsHTML(b *testing.B) {
 	b.Run("html", func(b *testing.B) {
 		b.ReportAllocs()
 		for i := 0; i < b.N; i++ {
-			if _, err := report.RenderHTML(result); err != nil {
+			if _, err := report.Render(result, report.Options{}, "html"); err != nil {
 				b.Fatalf("RenderHTML: %v", err)
 			}
 		}

@@ -16,7 +16,7 @@ func assertSelectedMariaDBXACommit(t *testing.T, mock *mockParser, xid string) {
 	opts := analyzer.DefaultOptions()
 	opts.GTIDSelector = selector
 	selected, _, err := captureStdoutStderrRun(t, func() error {
-		return runAnalysisWithParser([]string{"dummy.binlog"}, opts, "json", mock)
+		return testAnalysis{parser: mock}.run([]string{"dummy.binlog"}, opts, "json")
 	})
 	if err != nil {
 		t.Fatalf("select XA COMMIT GTID: %v", err)

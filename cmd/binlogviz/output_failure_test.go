@@ -42,14 +42,11 @@ func TestAnalyzeOutputFailureCleanup(t *testing.T) {
 			opts.DetailStoreMode = analyzer.DetailStoreDuckDB
 			cleanups := 0
 			_, _, err := captureStdoutStderrRun(t, func() error {
-				return runAnalysisStreamingWithDeps([]string{"dummy.binlog"}, opts, report.DefaultOptions(), "json",
-					&mockParser{err: tc.parseErr}, binlog.NormalizeRawEvent,
-					func(analyzer.Options, *detailstore.DuckDBStore) commandAnalyzer {
-						return &fakeStreamingAnalyzer{finalResult: &model.AnalysisResult{Summary: model.WorkloadSummary{TotalEvents: 1, TotalTransactions: 1, TotalRows: 1}}}
-					},
-					func(string) (*detailstore.DuckDBStore, func() error, string, error) {
-						return nil, func() error { cleanups++; return cleanupErr }, "", nil
-					}, "")
+				return runAnalysisStreamingWithSnapshotDeps([]string{"dummy.binlog"}, opts, report.Options{}, "json", &mockParser{err: tc.parseErr}, binlog.NormalizeRawEvent, func(analyzer.Options, *detailstore.DuckDBStore) commandAnalyzer {
+					return &fakeStreamingAnalyzer{finalResult: &model.AnalysisResult{Summary: model.WorkloadSummary{TotalEvents: 1, TotalTransactions: 1, TotalRows: 1}}}
+				}, func(string) (*detailstore.DuckDBStore, func() error, string, error) {
+					return nil, func() error { cleanups++; return cleanupErr }, "", nil
+				}, "", nil, model.FileCoverage{}, "", "", outputDestination{}, nil, sqlOutput{})
 			})
 			if cleanups != 1 {
 				t.Fatalf("cleanup calls = %d, want 1", cleanups)

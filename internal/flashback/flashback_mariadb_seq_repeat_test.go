@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"binlogviz/internal/analyzer"
+	"binlogviz/internal/flashback"
 	"binlogviz/internal/model"
 )
 
@@ -79,9 +80,9 @@ func TestMatchedSetRoundTripKeepsExcludedSameSeqTransaction(t *testing.T) {
 	if hit, _ := include.Match("0-8-6"); hit {
 		t.Fatalf("matched_gtid_set %v selects the excluded 0-8-6", set)
 	}
-	fb := analyzer.New(analyzer.Options{Flashback: true, GTIDSelector: include})
+	fb, fbPlan := flashRun(t, analyzer.Options{GTIDSelector: include}, flashback.Options{})
 	consumeFlash(t, fb, events...)
-	sql, err := fb.Planner().SQL()
+	sql, err := fbPlan.SQL()
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,100 +1,44 @@
-// Package analyzer: SQL-planner wiring shared by undo (flashback) and redo.
 package analyzer
 
-import (
-	"binlogviz/internal/flashback"
-	"binlogviz/internal/model"
-	"binlogviz/internal/redo"
-)
+import "binlogviz/internal/model"
 
-// observePlanners feeds the pre-selection seam of every active SQL planner:
-// each sees all scanned events (schema changes must be learned even for
-// filtered-out tables).
-func (a *Analyzer) observePlanners(ev model.NormalizedEvent) {
-	if a.flash == nil && a.redo == nil {
+// EventSink receives the scan and selection events for one analyzer run.
+type EventSink interface {
+	// Observe sees every scanned event before the selection, because schema
+	// changes must be learned even for filtered-out tables.
+	Observe(ev model.NormalizedEvent, txnKey, gtid string)
+	// NoteSkipped records a row event the selection dropped while its group
+	// was open, so the planner can warn that the group was partly kept.
+	NoteSkipped(txnKey, gtid string)
+	// Note records one event the selection kept.
+	Note(ev model.NormalizedEvent)
+}
+
+// FilteredDDLSink optionally receives in-range DDL that the object filter leaves out.
+type FilteredDDLSink interface {
+	NoteFilteredDDL(ev model.NormalizedEvent)
+}
+
+func (a *Analyzer) observeSink(ev model.NormalizedEvent) {
+	sink := a.opts.EventSink
+	if sink == nil {
 		return
 	}
 	gtid, _, _ := a.txnBuilder.touchLocation()
-	key := a.txnBuilder.CurrentTxnKey()
-	if a.flash != nil {
-		a.flash.Observe(ev, key, gtid)
-	}
-	if a.redo != nil {
-		a.redo.Observe(ev, key, gtid)
-	}
+	sink.Observe(ev, a.txnBuilder.CurrentTxnKey(), gtid)
 }
 
-// notePlannerSkipped records a row event a filter dropped while its
-// transaction group was open. Both planners use it to warn that a group was
-// only partly kept.
-func (a *Analyzer) notePlannerSkipped(ev model.NormalizedEvent) {
-	if (a.flash == nil && a.redo == nil) || ev.EventType != "ROWS" {
+func (a *Analyzer) noteSinkSkipped(ev model.NormalizedEvent) {
+	sink := a.opts.EventSink
+	if sink == nil || ev.EventType != "ROWS" {
 		return
 	}
 	gtid, _, _ := a.txnBuilder.touchLocation()
-	key := a.txnBuilder.CurrentTxnKey()
-	if a.flash != nil {
-		a.flash.NoteSkipped(key, gtid)
-	}
-	if a.redo != nil {
-		a.redo.NoteSkipped(key, gtid)
-	}
+	sink.NoteSkipped(a.txnBuilder.CurrentTxnKey(), gtid)
 }
 
-// noteRetained records one event the selection kept for every active
-// planner.
-func (a *Analyzer) noteRetained(ev model.NormalizedEvent) {
-	if a.flash != nil {
-		a.flash.Note(ev)
+func (a *Analyzer) noteSinkRetained(ev model.NormalizedEvent) {
+	if a.opts.EventSink != nil {
+		a.opts.EventSink.Note(ev)
 	}
-	if a.redo != nil {
-		a.redo.Note(ev)
-	}
-}
-
-// initPlanners closes any previous planners and constructs the ones Options
-// asks for. Flashback and Redo are mutually exclusive.
-func (a *Analyzer) initPlanners() {
-	if a.flash != nil {
-		a.flash.Close()
-		a.flash = nil
-	}
-	if a.redo != nil {
-		a.redo.Close()
-		a.redo = nil
-	}
-	if a.opts.Flashback {
-		a.flash = flashback.New(flashback.Options{
-			SchemaSQL:     a.opts.SchemaSQL,
-			SchemaFileDB:  a.opts.SchemaFileDB,
-			Conflict:      a.opts.FlashbackConflict,
-			Plan:          a.opts.FlashbackPlan,
-			ConflictLimit: a.opts.FlashbackConflictLimit,
-			Selection:     a.flashSelection(),
-			Where:         a.opts.RowWhere,
-		})
-	}
-	if a.opts.Redo {
-		a.redo = redo.New(redo.Options{
-			SchemaSQL:    a.opts.SchemaSQL,
-			SchemaFileDB: a.opts.SchemaFileDB,
-			Where:        a.opts.RowWhere,
-		})
-	}
-}
-
-// Planner is the flashback planner for this run, or nil when flashback is off.
-func (a *Analyzer) Planner() *flashback.Planner {
-	if a == nil {
-		return nil
-	}
-	return a.flash
-}
-
-// RedoPlanner is the redo planner for this run, or nil when redo is off.
-func (a *Analyzer) RedoPlanner() *redo.Planner {
-	if a == nil {
-		return nil
-	}
-	return a.redo
 }

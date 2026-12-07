@@ -178,7 +178,7 @@ func assertRenderedMinute(t *testing.T, result *model.AnalysisResult, jsonMinute
 	if err := i18n.Init("en"); err != nil {
 		t.Fatalf("i18n: %v", err)
 	}
-	opts := report.DefaultOptions()
+	opts := report.Options{}
 	opts.ShowMinutes = true
 
 	raw, err := report.RenderJSONWithOptions(*result, opts)
@@ -254,7 +254,7 @@ func assertRenderedMinute(t *testing.T, result *model.AnalysisResult, jsonMinute
 		t.Fatalf("json hot intervals list %s %d times", jsonMinute, hotSeen)
 	}
 
-	text, err := report.RenderTextWithOptions(*result, opts)
+	text, err := report.Render(*result, opts, "text")
 	if err != nil {
 		t.Fatalf("text: %v", err)
 	}
@@ -267,7 +267,7 @@ func assertRenderedMinute(t *testing.T, result *model.AnalysisResult, jsonMinute
 		t.Fatalf("text minute line %q count=%d\n%s", detail, strings.Count(text, detail), text)
 	}
 
-	md, err := report.RenderMarkdownWithOptions(*result, opts)
+	md, err := report.Render(*result, opts, "markdown")
 	if err != nil {
 		t.Fatalf("markdown: %v", err)
 	}
@@ -276,7 +276,7 @@ func assertRenderedMinute(t *testing.T, result *model.AnalysisResult, jsonMinute
 		t.Fatalf("markdown line %q count=%d, want 2 (busiest and minute table)\n%s", mdLine, strings.Count(md, mdLine), md)
 	}
 
-	html, err := report.RenderHTMLWithOptions(*result, opts)
+	html, err := report.Render(*result, opts, "html")
 	if err != nil {
 		t.Fatalf("html: %v", err)
 	}

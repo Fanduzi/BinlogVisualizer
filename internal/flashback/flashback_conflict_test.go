@@ -26,19 +26,18 @@ func orderUpdate(id, before, after string) model.FlashRow {
 }
 
 // conflictRun selects GTID :5 and feeds every transaction in order.
-func conflictRun(t *testing.T, policy string, txns ...conflictTxn) *analyzer.Analyzer {
+func conflictRun(t *testing.T, policy string, txns ...conflictTxn) (*analyzer.Analyzer, *flashback.Planner) {
 	t.Helper()
-	return conflictRunOpts(t, analyzer.Options{FlashbackConflict: policy}, txns...)
+	return conflictRunOpts(t, flashback.Options{Conflict: policy}, txns...)
 }
 
-func conflictRunOpts(t *testing.T, opts analyzer.Options, txns ...conflictTxn) *analyzer.Analyzer {
+func conflictRunOpts(t *testing.T, popts flashback.Options, txns ...conflictTxn) (*analyzer.Analyzer, *flashback.Planner) {
 	t.Helper()
 	selector, err := analyzer.ParseGTIDSelector([]string{conflictUUID + ":5"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	opts.Flashback, opts.GTIDSelector = true, selector
-	a := analyzer.New(opts)
+	a, plan := flashRun(t, analyzer.Options{GTIDSelector: selector}, popts)
 	base := time.Date(2026, 10, 14, 6, 5, 6, 0, time.UTC)
 	pos := int64(4)
 	ev := func(e model.NormalizedEvent) {
@@ -61,17 +60,17 @@ func conflictRunOpts(t *testing.T, opts analyzer.Options, txns ...conflictTxn) *
 	if _, err := a.Finalize(); err != nil {
 		t.Fatal(err)
 	}
-	return a
+	return a, plan
 }
 
 // #259: an undo must not silently overwrite a later change to the same row.
 func TestFlashbackRefusesLaterChangeToSameRow(t *testing.T) {
-	a := conflictRun(t, "",
+	_, plan := conflictRun(t, "",
 		conflictTxn{"5", []model.FlashRow{orderUpdate("1014", "18.50", "17.50"), orderUpdate("1015", "1.00", "2.00")}},
 		conflictTxn{"6", []model.FlashRow{orderUpdate("1014", "17.50", "18.50")}},
 	)
 	var b strings.Builder
-	_, err := a.Planner().WriteFlashback(&b)
+	_, err := plan.WriteFlashback(&b)
 	var conflict *flashback.FlashbackConflictError
 	if !errors.As(err, &conflict) {
 		t.Fatalf("want a conflict refusal, got %v", err)
@@ -89,22 +88,22 @@ func TestFlashbackRefusesLaterChangeToSameRow(t *testing.T) {
 }
 
 func TestFlashbackNoConflictForOtherRowsOrSameTransaction(t *testing.T) {
-	a := conflictRun(t, "",
+	_, plan := conflictRun(t, "",
 		conflictTxn{"5", []model.FlashRow{orderUpdate("1", "1", "2"), orderUpdate("1", "2", "3")}},
 		conflictTxn{"6", []model.FlashRow{orderUpdate("2", "1", "2")}},
 	)
-	if _, err := a.Planner().WriteFlashback(&countWriter{}); err != nil {
+	if _, err := plan.WriteFlashback(&countWriter{}); err != nil {
 		t.Fatal(err)
 	}
 }
 
 // An earlier change to the row is not a conflict: the undo restores its after image.
 func TestFlashbackEarlierChangeIsNotConflict(t *testing.T) {
-	a := conflictRun(t, "",
+	_, plan := conflictRun(t, "",
 		conflictTxn{"4", []model.FlashRow{orderUpdate("1", "0", "1")}},
 		conflictTxn{"5", []model.FlashRow{orderUpdate("1", "1", "2")}},
 	)
-	if _, err := a.Planner().WriteFlashback(&countWriter{}); err != nil {
+	if _, err := plan.WriteFlashback(&countWriter{}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -114,11 +113,11 @@ func TestFlashbackEarlierChangeIsNotConflict(t *testing.T) {
 func TestFlashbackConflictGuardMatchesPostImage(t *testing.T) {
 	del := model.FlashRow{Schema: "shop", Table: "orders", Op: "DELETE", Columns: []string{"id", "amount"}, Before: []string{"7", "1.00"}, PK: []int{0}}
 	ins := model.FlashRow{Schema: "shop", Table: "orders", Op: "INSERT", Columns: []string{"id", "amount"}, After: []string{"8", "2.00"}, PK: []int{0}}
-	a := conflictRun(t, "guard",
+	_, plan := conflictRun(t, "guard",
 		conflictTxn{"5", []model.FlashRow{orderUpdate("1014", "18.50", "17.50"), del, ins}},
 		conflictTxn{"6", []model.FlashRow{orderUpdate("1014", "17.50", "18.50")}},
 	)
-	sql, err := a.Planner().SQL()
+	sql, err := plan.SQL()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,11 +145,12 @@ func TestFlashbackConflictGuardKeyMoveSkipsReusedKey(t *testing.T) {
 		{"5", []model.FlashRow{move("1", "101"), move("2", "102"), same}},
 		{"6", []model.FlashRow{reuse}},
 	}
-	refuse := conflictRun(t, "", txns...)
-	if _, err := refuse.Planner().SQL(); err == nil {
+	_, refusePlan := conflictRun(t, "", txns...)
+	if _, err := refusePlan.SQL(); err == nil {
 		t.Fatal("default policy must refuse the reused key")
 	}
-	sql, err := conflictRun(t, "guard", txns...).Planner().SQL()
+	_, guardPlan := conflictRun(t, "guard", txns...)
+	sql, err := guardPlan.SQL()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +163,8 @@ func TestFlashbackConflictGuardKeyMoveSkipsReusedKey(t *testing.T) {
 			t.Fatalf("missing %s in:\n%s", want, sql)
 		}
 	}
-	plain, err := conflictRun(t, "", txns[0]).Planner().SQL()
+	_, plainPlan := conflictRun(t, "", txns[0])
+	plain, err := plainPlan.SQL()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,25 +174,25 @@ func TestFlashbackConflictGuardKeyMoveSkipsReusedKey(t *testing.T) {
 }
 
 func TestFlashbackPlanReportsRowsAndConflicts(t *testing.T) {
-	a := conflictRun(t, "",
+	_, plan := conflictRun(t, "",
 		conflictTxn{"5", []model.FlashRow{orderUpdate("1014", "18.50", "17.50"), orderUpdate("1015", "1", "2")}},
 		conflictTxn{"6", []model.FlashRow{orderUpdate("1014", "17.50", "18.50")}},
 	)
 	var b strings.Builder
-	err := a.Planner().WritePlan(&b)
+	err := plan.WritePlan(&b)
 	var conflict *flashback.FlashbackConflictError
 	if !errors.As(err, &conflict) {
 		t.Fatalf("the plan keeps the refusal exit: %v", err)
 	}
-	var plan flashback.FlashbackPlan
-	if jerr := json.Unmarshal([]byte(b.String()), &plan); jerr != nil {
+	var decoded flashback.FlashbackPlan
+	if jerr := json.Unmarshal([]byte(b.String()), &decoded); jerr != nil {
 		t.Fatalf("%v: %s", jerr, b.String())
 	}
-	if plan.PlanVersion != 2 || !plan.Experimental || plan.Transactions != 1 || plan.Rows != 2 || plan.Conflicts.Count != 1 ||
-		plan.ConflictPolicy != "refuse" || !plan.WouldRefuse || len(plan.Tables) != 1 || plan.Tables[0].Update != 2 {
+	if decoded.PlanVersion != 2 || !decoded.Experimental || decoded.Transactions != 1 || decoded.Rows != 2 || decoded.Conflicts.Count != 1 ||
+		decoded.ConflictPolicy != "refuse" || !decoded.WouldRefuse || len(decoded.Tables) != 1 || decoded.Tables[0].Update != 2 {
 		t.Fatalf("plan: %s", b.String())
 	}
-	if plan.Refusal == nil || plan.Refusal.Kind != "conflict" || !strings.Contains(plan.Refusal.Message, "1014") {
+	if decoded.Refusal == nil || decoded.Refusal.Kind != "conflict" || !strings.Contains(decoded.Refusal.Message, "1014") {
 		t.Fatalf("refusal: %s", b.String())
 	}
 }
@@ -203,7 +204,7 @@ func TestFlashbackPlanOnRefusalNamesReason(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := analyzer.New(analyzer.Options{Flashback: true, FlashbackPlan: true, GTIDSelector: selector})
+	a, plan := flashRun(t, analyzer.Options{GTIDSelector: selector}, flashback.Options{Plan: true})
 	base := time.Date(2026, 10, 14, 6, 5, 6, 0, time.UTC)
 	pos := int64(4)
 	for _, e := range []model.NormalizedEvent{
@@ -224,16 +225,16 @@ func TestFlashbackPlanOnRefusalNamesReason(t *testing.T) {
 		t.Fatal(err)
 	}
 	var b strings.Builder
-	perr := a.Planner().WritePlan(&b)
+	perr := plan.WritePlan(&b)
 	if perr == nil {
 		t.Fatal("the plan keeps the refusal error")
 	}
-	var plan flashback.FlashbackPlan
-	if jerr := json.Unmarshal([]byte(b.String()), &plan); jerr != nil {
+	var decoded flashback.FlashbackPlan
+	if jerr := json.Unmarshal([]byte(b.String()), &decoded); jerr != nil {
 		t.Fatalf("a refusal must still print the plan: %v: %q", jerr, b.String())
 	}
-	if !plan.WouldRefuse || plan.Refusal == nil || plan.Refusal.Kind != "refused" || plan.Refusal.Message != perr.Error() ||
-		plan.Rows != 0 || plan.Tables == nil || plan.Warnings == nil || plan.Conflicts.Listed == nil {
+	if !decoded.WouldRefuse || decoded.Refusal == nil || decoded.Refusal.Kind != "refused" || decoded.Refusal.Message != perr.Error() ||
+		decoded.Rows != 0 || decoded.Tables == nil || decoded.Warnings == nil || decoded.Conflicts.Listed == nil {
 		t.Fatalf("plan: %s", b.String())
 	}
 	var raw map[string]any
@@ -248,11 +249,11 @@ func TestFlashbackPlanOnRefusalNamesReason(t *testing.T) {
 
 // A plan with nothing refused has refusal null and warnings as objects.
 func TestFlashbackPlanCleanRunHasNullRefusal(t *testing.T) {
-	a := conflictRunOpts(t, analyzer.Options{FlashbackPlan: true},
+	_, plan := conflictRunOpts(t, flashback.Options{Plan: true},
 		conflictTxn{"5", []model.FlashRow{orderUpdate("1", "1", "2")}},
 	)
 	var b strings.Builder
-	if err := a.Planner().WritePlan(&b); err != nil {
+	if err := plan.WritePlan(&b); err != nil {
 		t.Fatal(err)
 	}
 	var raw map[string]json.RawMessage
@@ -269,7 +270,7 @@ func TestFlashbackPlanCleanRunHasNullRefusal(t *testing.T) {
 		t.Fatalf("plan: %s", b.String())
 	}
 	// Stderr keeps the v0.25.0 text.
-	if lines := a.Planner().Warnings(); len(lines) != 1 || lines[0] != "warning: "+warnings[0].Message {
+	if lines := plan.Warnings(); len(lines) != 1 || lines[0] != "warning: "+warnings[0].Message {
 		t.Fatalf("stderr lines: %q", lines)
 	}
 }
@@ -283,18 +284,18 @@ func TestFlashbackConflictLimit(t *testing.T) {
 		later = append(later, orderUpdate(id, "2", "3"))
 	}
 	for _, tc := range []struct{ limit, listed int }{{0, 20}, {3, 3}, {-1, 25}} {
-		a := conflictRunOpts(t, analyzer.Options{FlashbackConflictLimit: tc.limit}, conflictTxn{"5", sel}, conflictTxn{"6", later})
+		_, plan := conflictRunOpts(t, flashback.Options{ConflictLimit: tc.limit}, conflictTxn{"5", sel}, conflictTxn{"6", later})
 		var b strings.Builder
-		_ = a.Planner().WritePlan(&b)
-		var plan flashback.FlashbackPlan
-		if err := json.Unmarshal([]byte(b.String()), &plan); err != nil {
+		_ = plan.WritePlan(&b)
+		var decoded flashback.FlashbackPlan
+		if err := json.Unmarshal([]byte(b.String()), &decoded); err != nil {
 			t.Fatal(err)
 		}
-		if plan.Conflicts.Count != 25 || len(plan.Conflicts.Listed) != tc.listed || plan.Conflicts.Omitted != 25-tc.listed {
-			t.Fatalf("limit %d: count %d listed %d omitted %d", tc.limit, plan.Conflicts.Count, len(plan.Conflicts.Listed), plan.Conflicts.Omitted)
+		if decoded.Conflicts.Count != 25 || len(decoded.Conflicts.Listed) != tc.listed || decoded.Conflicts.Omitted != 25-tc.listed {
+			t.Fatalf("limit %d: count %d listed %d omitted %d", tc.limit, decoded.Conflicts.Count, len(decoded.Conflicts.Listed), decoded.Conflicts.Omitted)
 		}
 		var conflict *flashback.FlashbackConflictError
-		if _, err := a.Planner().WriteFlashback(&countWriter{}); !errors.As(err, &conflict) || len(conflict.Listed) != tc.listed {
+		if _, err := plan.WriteFlashback(&countWriter{}); !errors.As(err, &conflict) || len(conflict.Listed) != tc.listed {
 			t.Fatalf("limit %d: exit 7 details list %v", tc.limit, err)
 		}
 	}
@@ -307,7 +308,7 @@ func TestFlashbackSelectedLaterChangeIsNotConflict(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := analyzer.New(analyzer.Options{Flashback: true, GTIDSelector: selector})
+	a, plan := flashRun(t, analyzer.Options{GTIDSelector: selector}, flashback.Options{})
 	base := time.Date(2026, 10, 14, 6, 5, 6, 0, time.UTC)
 	pos := int64(4)
 	ev := func(e model.NormalizedEvent) {
@@ -333,7 +334,7 @@ func TestFlashbackSelectedLaterChangeIsNotConflict(t *testing.T) {
 	if _, err := a.Finalize(); err != nil {
 		t.Fatal(err)
 	}
-	_, err = a.Planner().WriteFlashback(&countWriter{})
+	_, err = plan.WriteFlashback(&countWriter{})
 	var conflict *flashback.FlashbackConflictError
 	if !errors.As(err, &conflict) || conflict.Count != 1 || conflict.Listed[0].Key != "id=2" || conflict.Listed[0].LaterGTID != conflictUUID+":7" {
 		t.Fatalf("want only the unselected :7 change, got %v %+v", err, conflict)
@@ -342,7 +343,7 @@ func TestFlashbackSelectedLaterChangeIsNotConflict(t *testing.T) {
 
 // A whole-file undo (no selectors) has no conflicts: every later change is selected.
 func TestFlashbackWholeRangeHasNoConflict(t *testing.T) {
-	a := analyzer.New(analyzer.Options{Flashback: true})
+	a, plan := flashRun(t, analyzer.Options{}, flashback.Options{})
 	base := time.Date(2026, 10, 14, 6, 5, 6, 0, time.UTC)
 	pos := int64(4)
 	for i, gno := range []string{"1", "2", "3"} {
@@ -363,7 +364,7 @@ func TestFlashbackWholeRangeHasNoConflict(t *testing.T) {
 	if _, err := a.Finalize(); err != nil {
 		t.Fatal(err)
 	}
-	if rows, err := a.Planner().WriteFlashback(&countWriter{}); err != nil || rows != 3 {
+	if rows, err := plan.WriteFlashback(&countWriter{}); err != nil || rows != 3 {
 		t.Fatalf("rows %d err %v", rows, err)
 	}
 }

@@ -113,7 +113,7 @@ func mustFixturePath(t *testing.T, name string) string {
 func TestRunAnalysisRealFixtureMultiFileOrderedInput(t *testing.T) {
 	fixture := mustFixturePath(t, "minimal.binlog")
 	out, err := captureStdoutRun(t, func() error {
-		return runAnalysisWithReportOptions([]string{fixture, fixture}, analyzer.DefaultOptions(), report.DefaultOptions(), "json")
+		return testAnalysis{}.run([]string{fixture, fixture}, analyzer.DefaultOptions(), "json")
 	})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -156,7 +156,7 @@ func TestRunAnalysisJSONProgressDoesNotPolluteStdout(t *testing.T) {
 	}
 
 	stdout, stderr, err := captureStdoutStderrRun(t, func() error {
-		return runAnalysisWithParserAndTempDirAndReportOptions([]string{fixture}, analyzer.DefaultOptions(), report.DefaultOptions(), "json", parser, "", nil)
+		return testAnalysis{parser: parser}.run([]string{fixture}, analyzer.DefaultOptions(), "json")
 	})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -202,7 +202,7 @@ func TestRunAnalysisTextModeWritesProgressToStderr(t *testing.T) {
 	}
 
 	stdout, stderr, err := captureStdoutStderrRun(t, func() error {
-		return runAnalysisWithParserAndTempDirAndReportOptions([]string{fixture}, analyzer.DefaultOptions(), report.DefaultOptions(), "text", parser, "", nil)
+		return testAnalysis{parser: parser}.run([]string{fixture}, analyzer.DefaultOptions(), "text")
 	})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -273,7 +273,7 @@ func TestRunAnalysisRowsQueryPresentWithFullContext(t *testing.T) {
 	}
 
 	out, err := captureStdoutRun(t, func() error {
-		return runAnalysisWithParserAndTempDirAndReportOptions([]string{"dummy.binlog"}, analyzer.DefaultOptions(), report.Options{SQLContextMode: report.SQLContextFull}, "json", parser, "", nil)
+		return testAnalysis{parser: parser, reportOpts: report.Options{SQLContextMode: report.SQLContextFull}}.run([]string{"dummy.binlog"}, analyzer.DefaultOptions(), "json")
 	})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -293,7 +293,7 @@ func TestRunAnalysisRowsQueryAbsentOmitsFullContext(t *testing.T) {
 	}
 
 	out, err := captureStdoutRun(t, func() error {
-		return runAnalysisWithParserAndTempDirAndReportOptions([]string{"dummy.binlog"}, analyzer.DefaultOptions(), report.Options{SQLContextMode: report.SQLContextFull}, "json", parser, "", nil)
+		return testAnalysis{parser: parser, reportOpts: report.Options{SQLContextMode: report.SQLContextFull}}.run([]string{"dummy.binlog"}, analyzer.DefaultOptions(), "json")
 	})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -317,7 +317,7 @@ func TestRunAnalysisLargeTransactionAlertStreamingPath(t *testing.T) {
 	}
 
 	out, err := captureStdoutRun(t, func() error {
-		return runAnalysisWithParser([]string{"dummy.binlog"}, opts, "json", parser)
+		return testAnalysis{parser: parser}.run([]string{"dummy.binlog"}, opts, "json")
 	})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -352,9 +352,9 @@ func TestRunAnalysisStopsParsingImmediatelyOnConsumeFailure(t *testing.T) {
 	}
 
 	_, err := captureStdoutRun(t, func() error {
-		return runAnalysisStreamingWithDeps([]string{"dummy.binlog"}, analyzer.DefaultOptions(), report.DefaultOptions(), "text", parser, binlog.NormalizeRawEvent, func(opts analyzer.Options, store *detailstore.DuckDBStore) commandAnalyzer {
+		return runAnalysisStreamingWithSnapshotDeps([]string{"dummy.binlog"}, analyzer.DefaultOptions(), report.Options{}, "text", parser, binlog.NormalizeRawEvent, func(opts analyzer.Options, store *detailstore.DuckDBStore) commandAnalyzer {
 			return streamAnalyzer
-		}, createDuckDBTempStore, "")
+		}, createDuckDBTempStore, "", nil, model.FileCoverage{}, "", "", outputDestination{}, nil, sqlOutput{})
 	})
 	if err == nil {
 		t.Fatal("expected consume failure")
@@ -397,7 +397,7 @@ func TestRunAnalysisRowsQueryPresentAndAbsentRegressionJSONShape(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			out, err := captureStdoutRun(t, func() error {
-				return runAnalysisWithParserAndTempDirAndReportOptions([]string{"dummy.binlog"}, analyzer.DefaultOptions(), report.Options{SQLContextMode: report.SQLContextSummary}, "json", &mockParser{events: tt.events}, "", nil)
+				return testAnalysis{parser: &mockParser{events: tt.events}, reportOpts: report.Options{SQLContextMode: report.SQLContextSummary}}.run([]string{"dummy.binlog"}, analyzer.DefaultOptions(), "json")
 			})
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)

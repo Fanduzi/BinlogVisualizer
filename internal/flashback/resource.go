@@ -1,13 +1,9 @@
 package flashback
 
 import (
-	"os"
-	"runtime"
-	"runtime/debug"
-	"strconv"
-
 	"binlogviz/internal/clierr"
 	"binlogviz/internal/i18n"
+	"binlogviz/internal/reslimit"
 )
 
 // ResourceError is an enforced ceiling (ADR 0012). Reason is spill_limit or
@@ -33,10 +29,10 @@ func (e *ResourceError) Error() string {
 // read. Unset means no spill ceiling, and the memory ceiling stays GOMEMLIMIT
 // (ADR 0013).
 func ValidateResourceEnv() error {
-	if _, err := parseByteCeiling("BINLOGVIZ_SPILL_BYTES"); err != nil {
+	if _, err := spillLimitFromEnv(); err != nil {
 		return err
 	}
-	_, err := parseByteCeiling("BINLOGVIZ_MEMORY_BYTES")
+	_, err := memoryLimitFromEnv()
 	return err
 }
 
@@ -48,26 +44,15 @@ func memoryLimitFromEnv() (int64, error) {
 	return parseByteCeiling("BINLOGVIZ_MEMORY_BYTES")
 }
 
-// parseByteCeiling returns 0 when name is unset. A set value must be a
-// positive base-10 integer: empty, 0, negative, and unit suffixes are usage
-// errors.
 func parseByteCeiling(name string) (int64, error) {
-	v, ok := os.LookupEnv(name)
-	if !ok {
-		return 0, nil
-	}
-	n, err := strconv.ParseInt(v, 10, 64)
-	if err != nil || n <= 0 {
-		shown := v
-		if shown == "" {
-			shown = "empty"
-		}
+	limit, invalid := reslimit.ByteCeiling(name)
+	if invalid != "" {
 		return 0, clierr.Errorf(clierr.KindUsage, "%s", i18n.Tf("error.flashbackByteEnv", map[string]any{
 			"Name":  name,
-			"Value": shown,
+			"Value": invalid,
 		}))
 	}
-	return n, nil
+	return limit, nil
 }
 
 // reviewBudget fails when the row spill plus the review spill pass the ceiling.
@@ -97,11 +82,7 @@ func (a *Planner) checkMemory() error {
 	if a == nil {
 		return nil
 	}
-	limit := a.memLimit
-	if limit == 0 {
-		limit = debug.SetMemoryLimit(-1)
-	}
-	return heapOver(limit)
+	return heapOver(a.memLimit)
 }
 
 // CheckMemory is the flashback heap ceiling for paths that are not the planner,
@@ -111,26 +92,12 @@ func CheckMemory() error {
 	if err != nil {
 		return err
 	}
-	if limit == 0 {
-		limit = debug.SetMemoryLimit(-1)
-	}
 	return heapOver(limit)
 }
 
 func heapOver(limit int64) error {
-	if limit <= 0 || limit > 1<<62 {
-		return nil
+	if ceiling, used, over := reslimit.HeapOver(limit); over {
+		return &ResourceError{Reason: "memory_limit", Limit: ceiling, Used: used}
 	}
-	var m runtime.MemStats
-	runtime.ReadMemStats(&m)
-	if int64(m.HeapAlloc) < limit*9/10 {
-		return nil
-	}
-	runtime.GC()
-	runtime.ReadMemStats(&m)
-	used := int64(m.HeapAlloc)
-	if used < limit*9/10 {
-		return nil
-	}
-	return &ResourceError{Reason: "memory_limit", Limit: limit, Used: used}
+	return nil
 }

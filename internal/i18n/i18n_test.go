@@ -31,7 +31,6 @@ func TestInit(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ResetForTesting()
 			err := Init(tt.lang)
 			if (err != nil) != tt.wantErr {
 				t.Errorf("Init() error = %v, wantErr %v", err, tt.wantErr)
@@ -41,8 +40,9 @@ func TestInit(t *testing.T) {
 }
 
 func TestT(t *testing.T) {
-	ResetForTesting()
-	MustInit("en")
+	if err := Init("en"); err != nil {
+		t.Fatal(err)
+	}
 
 	tests := []struct {
 		name     string
@@ -111,8 +111,9 @@ func TestT(t *testing.T) {
 }
 
 func TestChineseTranslation(t *testing.T) {
-	ResetForTesting()
-	MustInit("zh-CN")
+	if err := Init("zh-CN"); err != nil {
+		t.Fatal(err)
+	}
 
 	tests := []struct {
 		name     string
@@ -244,14 +245,16 @@ func TestDetectLanguageFromEnv(t *testing.T) {
 }
 
 func TestInitSwitchesLanguage(t *testing.T) {
-	ResetForTesting()
-	MustInit("en")
+	if err := Init("en"); err != nil {
+		t.Fatal(err)
+	}
 	if got := T("cmd.root.short"); got != "Analyze MySQL binlog files" {
 		t.Errorf("Expected English translation, got: %v", got)
 	}
 
-	ResetForTesting()
-	MustInit("zh-CN")
+	if err := Init("zh-CN"); err != nil {
+		t.Fatal(err)
+	}
 	if got := T("cmd.root.short"); got != "分析 MySQL binlog 文件" {
 		t.Errorf("Expected Chinese translation, got: %v", got)
 	}
@@ -286,8 +289,9 @@ func TestIsChineseLocale(t *testing.T) {
 }
 
 func TestTf(t *testing.T) {
-	ResetForTesting()
-	MustInit("en")
+	if err := Init("en"); err != nil {
+		t.Fatal(err)
+	}
 
 	got := Tf("error.fileNotFound", map[string]any{"Path": "/test/path"})
 	expected := "file not found: /test/path"
@@ -298,22 +302,25 @@ func TestTf(t *testing.T) {
 }
 
 func TestCurrentLanguage(t *testing.T) {
-	ResetForTesting()
-	MustInit("en")
+	if err := Init("en"); err != nil {
+		t.Fatal(err)
+	}
 	if got := CurrentLanguage(); got != "en" {
 		t.Errorf("CurrentLanguage() = %v, want en", got)
 	}
 
-	ResetForTesting()
-	MustInit("zh-CN")
+	if err := Init("zh-CN"); err != nil {
+		t.Fatal(err)
+	}
 	if got := CurrentLanguage(); got != "zh-CN" {
 		t.Errorf("CurrentLanguage() = %v, want zh-CN", got)
 	}
 }
 
 func TestConcurrentAccess(t *testing.T) {
-	ResetForTesting()
-	MustInit("en")
+	if err := Init("en"); err != nil {
+		t.Fatal(err)
+	}
 
 	var wg sync.WaitGroup
 	for i := 0; i < 100; i++ {

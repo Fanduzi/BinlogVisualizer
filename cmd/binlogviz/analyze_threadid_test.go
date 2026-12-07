@@ -54,7 +54,7 @@ func TestAnalyzeThreadIDSelectionReportRoundTrips(t *testing.T) {
 	opts := analyzer.DefaultOptions()
 	opts.ThreadIDs = []uint32{41}
 	stdout, err := captureStdoutRun(t, func() error {
-		return runAnalysisWithParser([]string{"synthetic.bin"}, opts, "json", parser)
+		return testAnalysis{parser: parser}.run([]string{"synthetic.bin"}, opts, "json")
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -96,7 +96,7 @@ func TestAnalyzeThreadIDNoMatchExitsTwoWithoutReport(t *testing.T) {
 	opts := analyzer.DefaultOptions()
 	opts.ThreadIDs = []uint32{41}
 	stdout, err := captureStdoutRun(t, func() error {
-		return runAnalysisWithParser([]string{"synthetic.bin"}, opts, "json", parser)
+		return testAnalysis{parser: parser}.run([]string{"synthetic.bin"}, opts, "json")
 	})
 	if ExitCode(err) != 2 || stdout != "" {
 		t.Fatalf("exit=%d err=%v stdout=%q", ExitCode(err), err, stdout)

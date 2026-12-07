@@ -28,15 +28,15 @@ func TestSQLContextOffOmitsDDLStatementText(t *testing.T) {
 		},
 	}
 	for _, mode := range []SQLContextMode{SQLContextOff, SQLContextSummary, SQLContextFull} {
-		text, err := RenderTextWithOptions(result, Options{SQLContextMode: mode, TopN: 10})
+		text, err := Render(result, Options{SQLContextMode: mode, TopN: 10}, "text")
 		if err != nil {
 			t.Fatalf("text %s: %v", mode, err)
 		}
-		md, err := RenderMarkdownWithOptions(result, Options{SQLContextMode: mode})
+		md, err := Render(result, Options{SQLContextMode: mode}, "markdown")
 		if err != nil {
 			t.Fatalf("markdown %s: %v", mode, err)
 		}
-		html, err := RenderHTMLWithOptions(result, Options{SQLContextMode: mode})
+		html, err := Render(result, Options{SQLContextMode: mode}, "html")
 		if err != nil {
 			t.Fatalf("html %s: %v", mode, err)
 		}
@@ -92,15 +92,15 @@ func TestFullSQLTruncationMarkerInEveryFormat(t *testing.T) {
 		Transactions: []model.Transaction{txn},
 		Diagnostics:  model.Diagnostics{LargestTransactions: []model.Transaction{txn}},
 	}
-	text, err := RenderTextWithOptions(result, Options{SQLContextMode: SQLContextFull, TopN: 5})
+	text, err := Render(result, Options{SQLContextMode: SQLContextFull, TopN: 5}, "text")
 	if err != nil {
 		t.Fatalf("text: %v", err)
 	}
-	md, err := RenderMarkdownWithOptions(result, Options{SQLContextMode: SQLContextFull})
+	md, err := Render(result, Options{SQLContextMode: SQLContextFull}, "markdown")
 	if err != nil {
 		t.Fatalf("markdown: %v", err)
 	}
-	html, err := RenderHTMLWithOptions(result, Options{SQLContextMode: SQLContextFull})
+	html, err := Render(result, Options{SQLContextMode: SQLContextFull}, "html")
 	if err != nil {
 		t.Fatalf("html: %v", err)
 	}
@@ -125,14 +125,14 @@ func TestSummaryDisplayCutMarksOriginalLengthWithoutStorageFlag(t *testing.T) {
 	txn := model.Transaction{
 		TxnKey:       "txn-1",
 		TotalRows:    1,
-		QuerySummary: model.MakeQuerySummary(sql),
+		QuerySummary: model.FormatQuerySummary(sql, len(sql)),
 		QueryContext: qc,
 	}
 	result := model.AnalysisResult{
 		Transactions: []model.Transaction{txn},
 		Diagnostics:  model.Diagnostics{LargestTransactions: []model.Transaction{txn}},
 	}
-	text, err := RenderTextWithOptions(result, Options{SQLContextMode: SQLContextSummary, TopN: 5})
+	text, err := Render(result, Options{SQLContextMode: SQLContextSummary, TopN: 5}, "text")
 	if err != nil {
 		t.Fatalf("text: %v", err)
 	}
@@ -168,15 +168,15 @@ func TestStdinReplayNoteHasNoRerunPath(t *testing.T) {
 		Transactions: []model.Transaction{txn},
 		Diagnostics:  model.Diagnostics{LargestTransactions: []model.Transaction{txn}},
 	}
-	text, err := RenderTextWithOptions(result, Options{TopN: 5})
+	text, err := Render(result, Options{TopN: 5}, "text")
 	if err != nil {
 		t.Fatalf("text: %v", err)
 	}
-	md, err := RenderMarkdownWithOptions(result, Options{})
+	md, err := Render(result, Options{}, "markdown")
 	if err != nil {
 		t.Fatalf("markdown: %v", err)
 	}
-	html, err := RenderHTMLWithOptions(result, Options{})
+	html, err := Render(result, Options{}, "html")
 	if err != nil {
 		t.Fatalf("html: %v", err)
 	}

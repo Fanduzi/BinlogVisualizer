@@ -73,15 +73,8 @@ func NewQueryContextFromNormalized(sql string, truncated bool, originalBytes int
 	}
 }
 
-// MakeQuerySummary creates a bounded summary from SQL.
-// The summary is whitespace-compressed and limited to MaxQuerySummaryChars
-// of SQL. A cut, including a stored SQL that was already shorter than the
-// original, appends TruncationMarker with the original byte length.
-func MakeQuerySummary(sql string) string {
-	return FormatQuerySummary(sql, len(sql))
-}
-
-// FormatQuerySummary is MakeQuerySummary with the pre-storage byte length.
+// FormatQuerySummary creates a bounded summary from SQL with the pre-storage
+// byte length.
 // originalBytes is the SQL size before the 4096-byte store cap. query_truncated
 // still means that store cap; this marker is the visible cut.
 func FormatQuerySummary(sql string, originalBytes int) string {

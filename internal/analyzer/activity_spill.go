@@ -688,35 +688,6 @@ func (s *activityStore) readAt(off int64, n int) ([]byte, error) {
 	return buf, nil
 }
 
-func (s *activityStore) spillIO() int64 {
-	if s == nil {
-		return 0
-	}
-	return s.written + s.readBytes
-}
-
-func (s *activityStore) peakSpill() int64 {
-	if s == nil {
-		return 0
-	}
-	if s.peak > s.spillBytes() {
-		return s.peak
-	}
-	return s.spillBytes()
-}
-
-// spillBytes is the temp file's size. Zero when the series is in memory.
-func (s *activityStore) spillBytes() int64 {
-	if s == nil || s.file == nil {
-		return 0
-	}
-	info, err := s.file.Stat()
-	if err != nil {
-		return 0
-	}
-	return info.Size()
-}
-
 // inline reports whether Finalize should copy the series onto the result.
 // A small series, and a series that could not spill, is copied. A spilled
 // series stays on the file and the result reads it through MinuteTables.

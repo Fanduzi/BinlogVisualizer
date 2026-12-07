@@ -10,9 +10,9 @@ import (
 )
 
 func TestRenderHTMLProvidesRawNumbersForTableSorting(t *testing.T) {
-	out, err := RenderHTML(model.AnalysisResult{Tables: []model.TableStats{{
+	out, err := Render(model.AnalysisResult{Tables: []model.TableStats{{
 		Schema: "shop", Table: "orders", TotalRows: 100, InsertRows: 50, UpdateRows: 40, DeleteRows: 10, DDLCount: 3, EventCount: 20,
-	}}})
+	}}}, Options{}, "html")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,7 +31,7 @@ func TestRenderHTMLProvidesRawNumbersForTableSorting(t *testing.T) {
 }
 
 func TestRenderHTMLCustomTooltipsEscapeLabels(t *testing.T) {
-	out, err := RenderHTML(model.AnalysisResult{Tables: []model.TableStats{{Schema: "shop", Table: `<orders & "returns">`, TotalRows: 1}}})
+	out, err := Render(model.AnalysisResult{Tables: []model.TableStats{{Schema: "shop", Table: `<orders & "returns">`, TotalRows: 1}}}, Options{}, "html")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,11 +45,11 @@ func TestRenderHTMLCustomTooltipsEscapeLabels(t *testing.T) {
 
 func TestRenderHTMLTableDetailIDsDistinguishIdentifiers(t *testing.T) {
 	activity := []model.TableActivityPoint{{Minute: time.Date(2026, 4, 15, 10, 0, 0, 0, time.UTC), Rows: 1}}
-	out, err := RenderHTML(model.AnalysisResult{Tables: []model.TableStats{
+	out, err := Render(model.AnalysisResult{Tables: []model.TableStats{
 		{Schema: "db", Table: "a_b", Activity: activity},
 		{Schema: "db", Table: "a-b", Activity: activity},
 		{Schema: "db", Table: `a"b`, Activity: activity},
-	}})
+	}}, Options{}, "html")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -15,12 +15,9 @@ const (
 
 // Limits is what Build needs from the renderer. TopN is the normalized
 // report top. DiagnosticLists is false for --diagnostics summary and off.
-// HasQuery reports whether text would print a query line. Nil means no
-// query fallback.
 type Limits struct {
 	TopN            int
 	DiagnosticLists bool
-	HasQuery        func(model.Transaction) bool
 }
 
 // Evidence is one HTML transaction card and every category it wins.
@@ -34,22 +31,18 @@ type Text struct {
 	Largest []model.Transaction
 	Longest []model.Transaction
 	Widest  []model.Transaction
-	// QueryFallback is set when none of the three slices has query text.
-	// Text prints only the query line.
-	QueryFallback *model.Transaction
 	// ByteLeaders is the summary byte ranking: min(3, TopN) entries,
 	// stopped at the first non-positive byte count.
 	ByteLeaders []model.Transaction
 }
 
 // View is the selection for one report.
-// Key and Listed are the same slice: AnalysisResult.Transactions in analyzer
-// order. Omitted is max(0, TotalTransactions-len(Key)).
-// Largest, Longest, Widest, and LargestBytes are the full diagnostic
-// lists, or nil when the JSON document does not keep them.
+// Key is AnalysisResult.Transactions in analyzer order. Omitted is
+// max(0, TotalTransactions-len(Key)). Largest, Longest, Widest, and
+// LargestBytes are the full diagnostic lists, or nil when the JSON document
+// does not keep them.
 type View struct {
 	Key          []model.Transaction
-	Listed       []model.Transaction
 	Omitted      int
 	Text         Text
 	Evidence     []Evidence
@@ -78,7 +71,6 @@ func Build(result model.AnalysisResult, lim Limits) View {
 	textWidest := take(result.Diagnostics.WidestTransactions, widestN)
 	out := View{
 		Key:     key,
-		Listed:  key,
 		Omitted: omitted,
 		Text: Text{
 			Largest:     textLargest,
@@ -93,16 +85,6 @@ func Build(result model.AnalysisResult, lim Limits) View {
 			allowed,
 		),
 	}
-	if lim.HasQuery != nil && !anyQuery(lim.HasQuery, textLargest, textLongest, textWidest) {
-		for _, txn := range key {
-			if !lim.HasQuery(txn) {
-				continue
-			}
-			chosen := txn
-			out.Text.QueryFallback = &chosen
-			break
-		}
-	}
 	if lim.DiagnosticLists {
 		out.Largest = result.Diagnostics.LargestTransactions
 		out.Longest = result.Diagnostics.LongestTransactions
@@ -110,17 +92,6 @@ func Build(result model.AnalysisResult, lim Limits) View {
 		out.LargestBytes = result.Diagnostics.LargestByteTransactions
 	}
 	return out
-}
-
-func anyQuery(has func(model.Transaction) bool, lists ...[]model.Transaction) bool {
-	for _, list := range lists {
-		for _, txn := range list {
-			if has(txn) {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 func evidence(largest, longest, widest []model.Transaction, allowed map[string]struct{}) []Evidence {

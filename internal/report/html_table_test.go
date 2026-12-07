@@ -63,7 +63,7 @@ func TestBuildHTMLData_TablePercentages(t *testing.T) {
 		},
 	}
 
-	html, err := RenderHTML(result)
+	html, err := Render(result, Options{}, "html")
 	if err != nil {
 		t.Fatalf("RenderHTML() error: %v", err)
 	}
@@ -98,7 +98,7 @@ func TestBuildHTMLData_ZeroAffectedRows(t *testing.T) {
 		},
 	}
 
-	html, err := RenderHTML(result)
+	html, err := Render(result, Options{}, "html")
 	if err != nil {
 		t.Fatalf("RenderHTML() error: %v", err)
 	}
@@ -129,7 +129,7 @@ func TestBuildHTMLData_ZeroEvents(t *testing.T) {
 		},
 	}
 
-	html, err := RenderHTML(result)
+	html, err := Render(result, Options{}, "html")
 	if err != nil {
 		t.Fatalf("RenderHTML() error: %v", err)
 	}
@@ -160,7 +160,7 @@ func TestBuildHTMLData_DDLColumnPresent(t *testing.T) {
 		},
 	}
 
-	html, err := RenderHTML(result)
+	html, err := Render(result, Options{}, "html")
 	if err != nil {
 		t.Fatalf("RenderHTML() error: %v", err)
 	}
@@ -187,7 +187,7 @@ func TestBuildHTMLData_FootnotePresent(t *testing.T) {
 		},
 	}
 
-	html, err := RenderHTML(result)
+	html, err := Render(result, Options{}, "html")
 	if err != nil {
 		t.Fatalf("RenderHTML() error: %v", err)
 	}
@@ -216,7 +216,7 @@ func TestBuildHTMLData_Colspan9(t *testing.T) {
 		},
 	}
 
-	html, err := RenderHTML(result)
+	html, err := Render(result, Options{}, "html")
 	if err != nil {
 		t.Fatalf("RenderHTML() error: %v", err)
 	}
@@ -235,7 +235,7 @@ func TestBuildHTMLData_EmptyTables(t *testing.T) {
 		Tables:  []model.TableStats{},
 	}
 
-	html, err := RenderHTML(result)
+	html, err := Render(result, Options{}, "html")
 	if err != nil {
 		t.Fatalf("RenderHTML() error: %v", err)
 	}

@@ -17,7 +17,7 @@ func TestRenderHTMLIncludesCompareSections(t *testing.T) {
 		t.Fatalf("load baseline report: %v", err)
 	}
 
-	output, err := RenderHTML(BuildCompareResult(current, baseline))
+	output, err := RenderHTMLIn(BuildCompareResult(current, baseline), nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -59,11 +59,11 @@ func TestRenderHTMLIncludesCompareSections(t *testing.T) {
 }
 
 func TestRenderHTMLPlotsGoDurationSeconds(t *testing.T) {
-	out, err := RenderHTML(CompareResult{DiagnosticsDelta: DiagnosticsDelta{
+	out, err := RenderHTMLIn(CompareResult{DiagnosticsDelta: DiagnosticsDelta{
 		TxnDiagnostics: TxnDiagnosticDelta{LongestTxnDelta: TxnDurationCompare{
 			BaselineDuration: "250µs", CurrentDuration: "1.5ms",
 		}},
-	}})
+	}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +99,7 @@ func TestRenderHTMLShowsInputAndCountedBytesForBothSides(t *testing.T) {
 		},
 	}
 
-	out, err := RenderHTML(BuildCompareResult(current, baseline))
+	out, err := RenderHTMLIn(BuildCompareResult(current, baseline), nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -128,7 +128,7 @@ func TestRenderHTMLShowsUnavailableForMissingInputFileSize(t *testing.T) {
 		InputReport{},
 	)
 
-	out, err := RenderHTML(result)
+	out, err := RenderHTMLIn(result, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -153,7 +153,7 @@ func TestRenderHTMLEscapesHostileCompareContent(t *testing.T) {
 			CurrentRows:  10,
 			BaselineRows: 5,
 			DeltaRows:    5,
-			DeltaPercent: percentValue(100),
+			DeltaPercent: new(float64(100)),
 		}},
 		OperationMix: []OperationDelta{{Operation: "INSERT", Current: 10, Baseline: 5, Delta: 5}},
 		AlertChanges: AlertDelta{
@@ -166,7 +166,7 @@ func TestRenderHTMLEscapesHostileCompareContent(t *testing.T) {
 		BaselineLabel: `baseline<img src=x onerror=alert("baseline")>`,
 	}
 
-	output, err := RenderHTML(result)
+	output, err := RenderHTMLIn(result, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -194,7 +194,7 @@ func TestRenderHTMLEscapesHostileCompareContent(t *testing.T) {
 }
 
 func TestRenderHTMLIncludesSnapshotIdentityWhenPresent(t *testing.T) {
-	output, err := RenderHTML(CompareResult{
+	output, err := RenderHTMLIn(CompareResult{
 		CurrentLabel:  "Current Snapshot (current-snap)",
 		BaselineLabel: "Baseline Snapshot (baseline-snap)",
 		CurrentSnapshot: &InputSnapshot{
@@ -224,7 +224,7 @@ func TestRenderHTMLIncludesSnapshotIdentityWhenPresent(t *testing.T) {
 				EndTime:   "2026-03-13T10:30:00Z",
 			},
 		},
-	})
+	}, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -258,7 +258,7 @@ func TestRenderHTMLIncludesPatternChangeSection(t *testing.T) {
 		t.Fatalf("load baseline report: %v", err)
 	}
 
-	output, err := RenderHTML(BuildCompareResult(current, baseline))
+	output, err := RenderHTMLIn(BuildCompareResult(current, baseline), nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -287,7 +287,7 @@ func TestRenderHTMLPatternChangesUsesTallStackedLayout(t *testing.T) {
 		t.Fatalf("load baseline report: %v", err)
 	}
 
-	output, err := RenderHTML(BuildCompareResult(current, baseline))
+	output, err := RenderHTMLIn(BuildCompareResult(current, baseline), nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -319,7 +319,7 @@ func TestRenderHTMLEscapesHostilePatternContent(t *testing.T) {
 		}},
 	}
 
-	output, err := RenderHTML(result)
+	output, err := RenderHTMLIn(result, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -381,7 +381,7 @@ func TestRenderHTMLContainsCompareEvidenceRefAnchors(t *testing.T) {
 		OperationMix:   []OperationDelta{{Operation: "INSERT", Current: 1000, Baseline: 100, Delta: 900}},
 	}
 
-	html, err := RenderHTML(result)
+	html, err := RenderHTMLIn(result, nil)
 	if err != nil {
 		t.Fatalf("RenderHTML returned error: %v", err)
 	}
@@ -413,7 +413,7 @@ func TestRenderHTMLLabelsComparePatternDrilldowns(t *testing.T) {
 		}},
 	}
 
-	output, err := RenderHTML(result)
+	output, err := RenderHTMLIn(result, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -452,7 +452,7 @@ func TestRenderHTMLCompareFindingsEscapeMaliciousContent(t *testing.T) {
 		PatternChanges: []PatternChange{{PatternKey: "evil", Label: `<img src=x onerror=alert(1)>`}},
 	}
 
-	html, err := RenderHTML(result)
+	html, err := RenderHTMLIn(result, nil)
 	if err != nil {
 		t.Fatalf("RenderHTML returned error: %v", err)
 	}
@@ -495,13 +495,13 @@ func TestRenderHTMLUsesDOMAPINotInnerHTMLForFindings(t *testing.T) {
 		},
 		TableChanges: []TableChange{{
 			Schema: "evil", Table: `table<img src=x onerror=alert(1)>`,
-			CurrentRows: 10, BaselineRows: 5, DeltaRows: 5, DeltaPercent: percentValue(100),
+			CurrentRows: 10, BaselineRows: 5, DeltaRows: 5, DeltaPercent: new(float64(100)),
 		}},
 		OperationMix: []OperationDelta{},
 		AlertChanges: AlertDelta{},
 	}
 
-	output, err := RenderHTML(result)
+	output, err := RenderHTMLIn(result, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -559,7 +559,7 @@ func TestRenderHTMLIncludesRecommendationSection(t *testing.T) {
 		}},
 	}
 
-	html, err := RenderHTML(result)
+	html, err := RenderHTMLIn(result, nil)
 	if err != nil {
 		t.Fatalf("RenderHTML returned error: %v", err)
 	}
@@ -594,7 +594,7 @@ func TestRenderHTMLUsesDOMAPINotInnerHTMLForRecommendations(t *testing.T) {
 		}},
 	}
 
-	html, err := RenderHTML(result)
+	html, err := RenderHTMLIn(result, nil)
 	if err != nil {
 		t.Fatalf("RenderHTML returned error: %v", err)
 	}
@@ -615,7 +615,7 @@ func TestRenderHTMLIncludesCompareDrilldownForSelectedPatterns(t *testing.T) {
 		BaselineLabel: "baseline",
 		Summary:       SummaryDelta{TotalRowsDelta: 1000},
 		PatternChanges: []PatternChange{
-			{PatternKey: "orders.insert", Label: "orders.insert", CurrentRows: 1200, BaselineRows: 200, DeltaRows: 1000, DeltaPercent: percentValue(500), CurrentTxnCount: 140, BaselineTxnCount: 20, DeltaTxnCount: 120},
+			{PatternKey: "orders.insert", Label: "orders.insert", CurrentRows: 1200, BaselineRows: 200, DeltaRows: 1000, DeltaPercent: new(float64(500)), CurrentTxnCount: 140, BaselineTxnCount: 20, DeltaTxnCount: 120},
 		},
 		PatternDrilldowns: []PatternDrilldown{
 			{
@@ -634,7 +634,7 @@ func TestRenderHTMLIncludesCompareDrilldownForSelectedPatterns(t *testing.T) {
 		AlertChanges: AlertDelta{},
 	}
 
-	html, err := RenderHTML(result)
+	html, err := RenderHTMLIn(result, nil)
 	if err != nil {
 		t.Fatalf("RenderHTML: %v", err)
 	}
@@ -657,7 +657,7 @@ func TestRenderHTMLNoDrilldownSectionWhenEmpty(t *testing.T) {
 		AlertChanges:      AlertDelta{},
 	}
 
-	html, err := RenderHTML(result)
+	html, err := RenderHTMLIn(result, nil)
 	if err != nil {
 		t.Fatalf("RenderHTML: %v", err)
 	}
@@ -674,7 +674,7 @@ func TestRenderHTMLDrilldownBoundedKeyPoints(t *testing.T) {
 		BaselineLabel: "baseline",
 		Summary:       SummaryDelta{TotalRowsDelta: 2000},
 		PatternChanges: []PatternChange{
-			{PatternKey: "p1", Label: "p1", CurrentRows: 2200, BaselineRows: 200, DeltaRows: 2000, DeltaPercent: percentValue(1000), CurrentTxnCount: 200, BaselineTxnCount: 20, DeltaTxnCount: 180},
+			{PatternKey: "p1", Label: "p1", CurrentRows: 2200, BaselineRows: 200, DeltaRows: 2000, DeltaPercent: new(float64(1000)), CurrentTxnCount: 200, BaselineTxnCount: 20, DeltaTxnCount: 180},
 		},
 		PatternDrilldowns: []PatternDrilldown{
 			{
@@ -690,7 +690,7 @@ func TestRenderHTMLDrilldownBoundedKeyPoints(t *testing.T) {
 		AlertChanges: AlertDelta{},
 	}
 
-	html, err := RenderHTML(result)
+	html, err := RenderHTMLIn(result, nil)
 	if err != nil {
 		t.Fatalf("RenderHTML: %v", err)
 	}

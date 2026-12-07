@@ -144,11 +144,6 @@ type Options struct {
 	Display *time.Location
 }
 
-// DefaultOptions returns the backwards-compatible report presentation defaults.
-func DefaultOptions() Options {
-	return Options{SQLContextMode: SQLContextSummary, DiagnosticsMode: DiagnosticsFull, TopN: DefaultTopN, TopTables: DefaultTopN}
-}
-
 // ArchiveOptions returns opts with full diagnostics. A snapshot or workflow
 // artifact is an archive that compare and trend read later, so it never
 // takes the stdout --diagnostics budget (ADR 0011 §3).

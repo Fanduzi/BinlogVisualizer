@@ -21,7 +21,6 @@ import (
 
 func TestAnalyzeHelpDocumentsUTCTimestampSemantics(t *testing.T) {
 	t.Cleanup(func() {
-		i18n.ResetForTesting()
 		_ = i18n.Init("en")
 	})
 
@@ -33,8 +32,9 @@ func TestAnalyzeHelpDocumentsUTCTimestampSemantics(t *testing.T) {
 		{lang: "zh-CN", wants: []string{"binlog 时间戳为 utc", "显式偏移量定义该时刻", "yyyy-mm-dd hh:mm:ss", "本地时区", "server_id", "thread_id", "gtid", "xa xid", "user@host", "不输出查询文本", "热点线程", "用 -", "--top-threads", "不输出 diagnostics"}},
 	} {
 		t.Run(tc.lang, func(t *testing.T) {
-			i18n.ResetForTesting()
-			i18n.MustInit(tc.lang)
+			if err := i18n.Init(tc.lang); err != nil {
+				t.Fatal(err)
+			}
 
 			cmd := newAnalyzeCommand()
 			var out strings.Builder
@@ -738,7 +738,7 @@ func TestAnalyzeTransactionOutputReportsBoundedAndUnlimitedLists(t *testing.T) {
 				t.Fatalf("Analyze returned error: %v", err)
 			}
 
-			out, err := report.RenderJSON(*result)
+			out, err := report.Render(*result, report.Options{}, "json")
 			if err != nil {
 				t.Fatalf("RenderJSON returned error: %v", err)
 			}
@@ -762,7 +762,7 @@ func TestAnalyzeTransactionOutputReportsBoundedAndUnlimitedLists(t *testing.T) {
 				}
 			}
 
-			html, err := report.RenderHTML(*result)
+			html, err := report.Render(*result, report.Options{}, "html")
 			if err != nil {
 				t.Fatalf("RenderHTML returned error: %v", err)
 			}

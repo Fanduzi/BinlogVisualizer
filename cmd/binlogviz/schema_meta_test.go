@@ -142,7 +142,7 @@ func ddlActorReport(t *testing.T) string {
 		ActorHost: "localhost",
 	}}}
 	stdout, err := captureStdoutRun(t, func() error {
-		return runAnalysisWithParser([]string{"ddl-actor.binlog"}, analyzer.DefaultOptions(), "json", mock)
+		return testAnalysis{parser: mock}.run([]string{"ddl-actor.binlog"}, analyzer.DefaultOptions(), "json")
 	})
 	if err != nil {
 		t.Fatal(err)

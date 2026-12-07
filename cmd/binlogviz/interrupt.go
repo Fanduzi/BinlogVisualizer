@@ -64,12 +64,6 @@ func InstallInterruptHandler() {
 	})
 }
 
-type signalCleanupCase struct {
-	name string
-	sig  os.Signal
-	code int
-}
-
 type interruptError struct{}
 
 func (interruptError) Error() string {

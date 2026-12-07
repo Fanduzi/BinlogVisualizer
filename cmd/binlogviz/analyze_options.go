@@ -63,10 +63,6 @@ func buildAnalyzerOptions(opts *analyzeOptions, startTime, endTime time.Time) an
 	result.ExcludeTables = opts.excludeTables
 	result.IncludeDML = append([]string(nil), opts.dmlKinds...)
 	result.ThreadIDs = append([]uint32(nil), opts.threadIDList...)
-	result.RowWhere = opts.whereExpr
-	result.SchemaSQL = opts.schemaSQL
-	result.SchemaFileDB = opts.schemaFileDB
-	result.Split = opts.split
 	result.WorkloadID = strings.TrimSpace(opts.workloadID)
 	if mode := analyzer.DetailStoreMode(opts.detailStore); mode != "" {
 		result.DetailStoreMode = mode

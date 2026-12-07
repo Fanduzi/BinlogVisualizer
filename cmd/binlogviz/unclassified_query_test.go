@@ -43,11 +43,10 @@ func TestAnalyzeUnclassifiedQueryExitsOneWithPrefix(t *testing.T) {
 }
 
 func TestAnalyzeUnclassifiedQueryErrorIsLocalized(t *testing.T) {
-	i18n.ResetForTesting()
+	t.Cleanup(func() { _ = i18n.Init("en") })
 	if err := i18n.Init("zh-CN"); err != nil {
 		t.Fatalf("init zh-CN: %v", err)
 	}
-	t.Cleanup(i18n.ResetForTesting)
 
 	stdout, stderr, err := runAnalyzeLikeMainWithParser(t, unclassifiedReadLockEvents())
 	if err == nil {
@@ -247,7 +246,7 @@ func TestAnalyzeAdminThenBusinessExitsZero(t *testing.T) {
 	forceEnglishRuntimeOutput(t)
 	ts := time.Date(2026, 9, 16, 11, 0, 0, 0, time.UTC)
 	stdout, _, err := captureStdoutStderrRun(t, func() error {
-		return runAnalysisWithParser([]string{"dummy.binlog"}, analyzer.DefaultOptions(), "json", &mockParser{
+		return testAnalysis{parser: &mockParser{
 			events: []binlog.RawEvent{
 				mysqlCommandGTID(ts, 39, 100, 180),
 				mysqlCommandQuery(ts.Add(time.Second), "ANALYZE TABLE app.orders", 180, 240),
@@ -275,7 +274,7 @@ func TestAnalyzeAdminThenBusinessExitsZero(t *testing.T) {
 					BinlogBytes:   20,
 				},
 			},
-		})
+		}}.run([]string{"dummy.binlog"}, analyzer.DefaultOptions(), "json")
 	})
 	if err != nil {
 		t.Fatalf("ADMIN then business must exit 0, got %v", err)
@@ -310,7 +309,7 @@ func TestAnalyzeJSONCountsIgnoredQuerySeparatelyFromQueryDML(t *testing.T) {
 	forceEnglishRuntimeOutput(t)
 	ts := time.Date(2026, 9, 16, 12, 0, 0, 0, time.UTC)
 	stdout, _, err := captureStdoutStderrRun(t, func() error {
-		return runAnalysisWithParser([]string{"dummy.binlog"}, analyzer.DefaultOptions(), "json", &mockParser{
+		return testAnalysis{parser: &mockParser{
 			events: []binlog.RawEvent{
 				mysqlCommandGTID(ts, 39, 100, 180),
 				mysqlCommandQuery(ts.Add(time.Second), "SET timestamp=1710000000", 180, 220),
@@ -338,7 +337,7 @@ func TestAnalyzeJSONCountsIgnoredQuerySeparatelyFromQueryDML(t *testing.T) {
 					BinlogBytes:   20,
 				},
 			},
-		})
+		}}.run([]string{"dummy.binlog"}, analyzer.DefaultOptions(), "json")
 	})
 	if err != nil {
 		t.Fatalf("Ignored QUERY before BEGIN must succeed, got %v", err)
@@ -379,7 +378,7 @@ func runAnalyzeLikeMainWithParser(t *testing.T, events []binlog.RawEvent) (strin
 func runAnalyzeLikeMainWithParserOptions(t *testing.T, path string, events []binlog.RawEvent, opts analyzer.Options) (string, string, error) {
 	t.Helper()
 	return captureStdoutStderrRun(t, func() error {
-		err := runAnalysisWithParser([]string{path}, opts, "json", &mockParser{events: events})
+		err := testAnalysis{parser: &mockParser{events: events}}.run([]string{path}, opts, "json")
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "Error:", err)
 		}

@@ -7,8 +7,11 @@ import (
 
 	"binlogviz/internal/analyzer"
 	"binlogviz/internal/binlog"
+	"binlogviz/internal/flashback"
 	"binlogviz/internal/model"
+	"binlogviz/internal/redo"
 	"binlogviz/internal/report"
+	"binlogviz/internal/splitout"
 )
 
 // streamingRun carries the finished-parse state into finishStreamingRun.
@@ -17,7 +20,6 @@ type streamingRun struct {
 	opts           analyzer.Options
 	reportOpts     report.Options
 	format         string
-	streamAnalyzer commandAnalyzer
 	rawEvents      int
 	formatObserver binlog.FormatObserver
 	result         *model.AnalysisResult
@@ -27,6 +29,14 @@ type streamingRun struct {
 	snapshotDir    string
 	dest           outputDestination
 	pathAliases    map[string]string
+	sql            sqlOutput
+}
+
+// sqlOutput carries the command-owned planner and its output destination.
+type sqlOutput struct {
+	flashback *flashback.Planner
+	redo      *redo.Planner
+	split     *splitout.Spec
 }
 
 // finishStreamingRun owns the post-parse tail: the SQL-output branches
@@ -36,15 +46,12 @@ func finishStreamingRun(run streamingRun) error {
 	opts := run.opts
 	result := run.result
 	formatObserver := run.formatObserver
-	if opts.Redo {
-		// The report-shaped no-data guards do not fit redo: DDL/ADMIN
-		// passthrough can still emit when no row matched. The corrupt-input
-		// check still applies; the planner's own statement count is the
-		// truthful no_data arbiter (ADR 0022).
+	if run.sql.redo != nil {
+		// Redo can emit DDL or ADMIN events even when no rows matched.
 		if err := rejectEmptyOrIncompleteBinlog(run.paths, run.rawEvents); err != nil {
 			return err
 		}
-		return writeRedoSQL(run.streamAnalyzer, formatObserver, opts.Split)
+		return writeRedoSQL(run.sql.redo, formatObserver, run.sql.split)
 	}
 	if err := applyAnalyzeOutcomeGuards(run.paths, opts, result, run.rawEvents, formatObserver); err != nil {
 		return err
@@ -54,8 +61,8 @@ func finishStreamingRun(run streamingRun) error {
 	if err := noteInputFormat(result, formatObserver); err != nil {
 		return err
 	}
-	if opts.Flashback {
-		return writeFlashbackSQL(run.streamAnalyzer, opts.Split)
+	if run.sql.flashback != nil {
+		return writeFlashbackSQL(run.sql.flashback, run.sql.split)
 	}
 	if run.snapshotMeta != nil {
 		result.Snapshot = run.snapshotMeta

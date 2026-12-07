@@ -13,7 +13,7 @@ func TestAnalyzeIndexDDLFixtureAttributesIndexesToTheTable(t *testing.T) {
 	forceEnglishRuntimeOutput(t)
 	fixture := mustFixturePath(t, "mysql-8.0.46-index-ddl.binlog")
 	stdout, stderr, err := captureStdoutStderrRun(t, func() error {
-		return runAnalysis([]string{fixture}, analyzer.DefaultOptions(), "json")
+		return testAnalysis{}.run([]string{fixture}, analyzer.DefaultOptions(), "json")
 	})
 	if err != nil {
 		t.Fatalf("index DDL fixture must analyze, got %v stderr=%q", err, stderr)
@@ -27,7 +27,7 @@ func TestAnalyzeIndexDDLFixtureAttributesIndexesToTheTable(t *testing.T) {
 	opts := analyzer.DefaultOptions()
 	opts.IncludeTables = []string{"idxbug.orders"}
 	filteredOut, filteredErr, err := captureStdoutStderrRun(t, func() error {
-		return runAnalysis([]string{fixture}, opts, "json")
+		return testAnalysis{}.run([]string{fixture}, opts, "json")
 	})
 	if err != nil {
 		t.Fatalf("include-table idxbug.orders: %v stderr=%q", err, filteredErr)

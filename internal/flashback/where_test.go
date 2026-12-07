@@ -13,16 +13,16 @@ import (
 
 // whereFlashAnalyzer runs flashback with the compiled --where predicate, the
 // same Options the CLI fills (ADR 0024).
-func whereFlashAnalyzer(t *testing.T, expr string) *analyzer.Analyzer {
+func whereFlashAnalyzer(t *testing.T, expr string) (*analyzer.Analyzer, *flashback.Planner) {
 	t.Helper()
 	w, err := mysqlexpr.CompileWhere(expr)
 	if err != nil {
 		t.Fatalf("CompileWhere(%q): %v", expr, err)
 	}
-	return analyzer.New(analyzer.Options{Flashback: true, RowWhere: w})
+	return flashRun(t, analyzer.Options{}, flashback.Options{Where: w})
 }
 
-func whereRows(t *testing.T, a *analyzer.Analyzer, events ...model.NormalizedEvent) string {
+func whereRows(t *testing.T, a *analyzer.Analyzer, plan *flashback.Planner, events ...model.NormalizedEvent) string {
 	t.Helper()
 	base := time.Date(2026, 10, 7, 0, 0, 0, 0, time.UTC)
 	for i := range events {
@@ -37,7 +37,7 @@ func whereRows(t *testing.T, a *analyzer.Analyzer, events ...model.NormalizedEve
 	if _, err := a.Finalize(); err != nil {
 		t.Fatal(err)
 	}
-	sql, err := a.Planner().SQL()
+	sql, err := plan.SQL()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,8 +47,8 @@ func whereRows(t *testing.T, a *analyzer.Analyzer, events ...model.NormalizedEve
 func TestWhereUndoReadsTheMatchedImage(t *testing.T) {
 	// The predicate reads the image the operation matches on: the before
 	// image for DELETE/UPDATE, the after image for INSERT (ADR 0024).
-	a := whereFlashAnalyzer(t, "id < 400")
-	sql := whereRows(t, a,
+	a, plan := whereFlashAnalyzer(t, "id < 400")
+	sql := whereRows(t, a, plan,
 		model.NormalizedEvent{EventType: "ROWS", Operation: "DELETE", Schema: "shop", Table: "users",
 			FlashRows: []model.FlashRow{{
 				Schema: "shop", Table: "users", Op: "DELETE", Columns: []string{"id"}, Before: []string{"399"}, PK: []int{0},
@@ -90,7 +90,7 @@ func TestWhereUndoReadsTheMatchedImage(t *testing.T) {
 func TestWhereUndoRefusesUnknownColumn(t *testing.T) {
 	// A predicate naming a column the row does not have refuses
 	// where_column — the MySQL ERROR 1054 shape (ADR 0024).
-	a := whereFlashAnalyzer(t, "nosuch < 400")
+	a, plan := whereFlashAnalyzer(t, "nosuch < 400")
 	if err := a.Consume(model.NormalizedEvent{EventType: "ROWS", Operation: "DELETE", Schema: "shop", Table: "users",
 		FlashRows: []model.FlashRow{{
 			Schema: "shop", Table: "users", Op: "DELETE", Columns: []string{"id"}, Before: []string{"399"}, PK: []int{0},
@@ -100,7 +100,7 @@ func TestWhereUndoRefusesUnknownColumn(t *testing.T) {
 	if _, err := a.Finalize(); err != nil {
 		t.Fatal(err)
 	}
-	sql, err := a.Planner().SQL()
+	sql, err := plan.SQL()
 	if err == nil || sql != "" {
 		t.Fatalf("sql %q err %v", sql, err)
 	}
@@ -114,7 +114,7 @@ func TestWhereUndoPartialTransactionWarns(t *testing.T) {
 	// A transaction the predicate undoes only in part warns, exactly like a
 	// table or --dml selection does (ADR 0024).
 	const gtid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
-	a := whereFlashAnalyzer(t, "id < 400")
+	a, plan := whereFlashAnalyzer(t, "id < 400")
 	base := time.Date(2026, 10, 7, 0, 0, 0, 0, time.UTC)
 	events := []model.NormalizedEvent{
 		{Timestamp: base, EventType: "GTID", GTID: gtid + ":1", BinlogPath: "mysql-bin.000001", PositionStart: 100, PositionEnd: 140},
@@ -137,7 +137,7 @@ func TestWhereUndoPartialTransactionWarns(t *testing.T) {
 	if _, err := a.Finalize(); err != nil {
 		t.Fatal(err)
 	}
-	sql, err := a.Planner().SQL()
+	sql, err := plan.SQL()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,20 +145,20 @@ func TestWhereUndoPartialTransactionWarns(t *testing.T) {
 		t.Fatalf("partial filter:\n%s", sql)
 	}
 	found := false
-	for _, warning := range a.Planner().Warnings() {
+	for _, warning := range plan.Warnings() {
 		if strings.Contains(warning, "only partly undone") && strings.Contains(warning, gtid+":1") {
 			found = true
 		}
 	}
 	if !found {
-		t.Fatalf("no partial-transaction warning: %#v", a.Planner().Warnings())
+		t.Fatalf("no partial-transaction warning: %#v", plan.Warnings())
 	}
 }
 
 func TestWhereUndoCheckedRefusalWins(t *testing.T) {
 	// Checked-image refusals still fire before the predicate: a row the
 	// binlog could not capture is never filtered into compliance (ADR 0024).
-	a := whereFlashAnalyzer(t, "id < 400")
+	a, plan := whereFlashAnalyzer(t, "id < 400")
 	if err := a.Consume(model.NormalizedEvent{EventType: "ROWS", Operation: "DELETE", Schema: "shop", Table: "users",
 		FlashRows: []model.FlashRow{{
 			Schema: "shop", Table: "users", Op: "DELETE", Columns: []string{"id"}, Before: []string{"399"},
@@ -169,7 +169,7 @@ func TestWhereUndoCheckedRefusalWins(t *testing.T) {
 	if _, err := a.Finalize(); err != nil {
 		t.Fatal(err)
 	}
-	sql, err := a.Planner().SQL()
+	sql, err := plan.SQL()
 	if err == nil || sql != "" {
 		t.Fatalf("sql %q err %v", sql, err)
 	}

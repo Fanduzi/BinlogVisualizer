@@ -110,7 +110,7 @@ func TestHTMLPatternDrilldown_SelectedPatternsGetCard(t *testing.T) {
 		},
 	}
 
-	out, err := RenderHTML(result)
+	out, err := Render(result, Options{}, "html")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -134,7 +134,7 @@ func TestHTMLPatternDrilldown_IncludesMetricHelp(t *testing.T) {
 		},
 	}
 
-	out, err := RenderHTML(result)
+	out, err := Render(result, Options{}, "html")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -159,7 +159,7 @@ func TestHTMLPatternDrilldown_NoUnboundedList(t *testing.T) {
 		},
 	}
 
-	out, err := RenderHTML(result)
+	out, err := Render(result, Options{}, "html")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -176,7 +176,7 @@ func TestHTMLPatternDrilldown_NotRenderedWhenEmpty(t *testing.T) {
 		Summary: model.WorkloadSummary{TotalTransactions: 1},
 	}
 
-	out, err := RenderHTML(result)
+	out, err := Render(result, Options{}, "html")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -187,7 +187,7 @@ func TestHTMLPatternDrilldown_NotRenderedWhenEmpty(t *testing.T) {
 }
 
 func TestRenderHTMLUsesExpandedResponsiveChartLayout(t *testing.T) {
-	out, err := RenderHTML(model.AnalysisResult{})
+	out, err := Render(model.AnalysisResult{}, Options{}, "html")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -204,7 +204,7 @@ func TestRenderHTMLUsesExpandedResponsiveChartLayout(t *testing.T) {
 }
 
 func TestRenderHTMLTopTablesChartHidesLegend(t *testing.T) {
-	out, err := RenderHTML(model.AnalysisResult{})
+	out, err := Render(model.AnalysisResult{}, Options{}, "html")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -238,7 +238,7 @@ func TestRenderHTMLTopTablesExposeInlineActivityPanel(t *testing.T) {
 		}},
 	}
 
-	out, err := RenderHTML(result)
+	out, err := Render(result, Options{}, "html")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -290,7 +290,7 @@ func TestRenderHTMLFileCoverageSection(t *testing.T) {
 		},
 	}
 
-	out, err := RenderHTML(result)
+	out, err := Render(result, Options{}, "html")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -320,7 +320,7 @@ func TestRenderHTMLDistinguishesInputFileSizeFromCountedEventBytes(t *testing.T)
 		},
 	}
 
-	out, err := RenderHTML(result)
+	out, err := Render(result, Options{}, "html")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -340,13 +340,13 @@ func TestRenderHTMLDistinguishesInputFileSizeFromCountedEventBytes(t *testing.T)
 }
 
 func TestRenderHTMLShowsUnavailableWhenSelectedFileSizeIsMissing(t *testing.T) {
-	out, err := RenderHTML(model.AnalysisResult{
+	out, err := Render(model.AnalysisResult{
 		Diagnostics: model.Diagnostics{
 			FileCoverage: model.FileCoverage{
 				Selected: []model.FileCoverageItem{{BinlogPath: "legacy.binlog"}},
 			},
 		},
-	})
+	}, Options{}, "html")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -365,7 +365,7 @@ func TestRenderHTMLShowsUnavailableWhenSelectedFileSizeIsMissing(t *testing.T) {
 }
 
 func TestRenderHTMLHidesFileCoverageSectionWhenEmpty(t *testing.T) {
-	out, err := RenderHTML(model.AnalysisResult{})
+	out, err := Render(model.AnalysisResult{}, Options{}, "html")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -398,7 +398,7 @@ func TestRenderHTMLBinlogThroughputSection(t *testing.T) {
 		},
 	}
 
-	out, err := RenderHTML(result)
+	out, err := Render(result, Options{}, "html")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -458,7 +458,7 @@ func TestRenderHTMLTransactionEvidenceCards(t *testing.T) {
 		result.Diagnostics.WidestTransactions[0],
 	)
 
-	out, err := RenderHTML(result)
+	out, err := Render(result, Options{}, "html")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -510,7 +510,7 @@ func TestRenderHTMLTransactionEvidenceDeduplicatesUniformChampion(t *testing.T) 
 		},
 	}
 
-	out, err := RenderHTML(result)
+	out, err := Render(result, Options{}, "html")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -552,7 +552,7 @@ func TestRenderHTMLTransactionEvidenceIsSearchable(t *testing.T) {
 	}
 	result.Transactions = append(result.Transactions, result.Diagnostics.LargestTransactions[0])
 
-	out, err := RenderHTML(result)
+	out, err := Render(result, Options{}, "html")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -571,7 +571,7 @@ func TestRenderHTMLTransactionEvidenceIsSearchable(t *testing.T) {
 }
 
 func TestAnalyzeHTMLUsesDBAReadingPath(t *testing.T) {
-	out, err := RenderHTML(productHTMLFixture())
+	out, err := Render(productHTMLFixture(), Options{}, "html")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -598,7 +598,7 @@ func TestAnalyzeHTMLUsesDBAReadingPath(t *testing.T) {
 }
 
 func TestAnalyzeHTMLIncludesReadableTPSChart(t *testing.T) {
-	out, err := RenderHTML(productHTMLFixture())
+	out, err := Render(productHTMLFixture(), Options{}, "html")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -627,7 +627,7 @@ func TestAnalyzeHTMLTransactionEvidenceKeepsDistinctWinners(t *testing.T) {
 		Tables: map[string]int{"shop.orders": 1, "shop.users": 1, "shop.payments": 1},
 	})
 
-	out, err := RenderHTMLWithOptions(result, Options{TopN: 5})
+	out, err := Render(result, Options{TopN: 5}, "html")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -651,7 +651,7 @@ func TestAnalyzeHTMLTransactionEvidenceKeepsDistinctWinners(t *testing.T) {
 }
 
 func TestAnalyzeHTMLExplainsAnalyzedFilesAndPatternMetrics(t *testing.T) {
-	out, err := RenderHTML(productHTMLFixture())
+	out, err := Render(productHTMLFixture(), Options{}, "html")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -681,7 +681,7 @@ func TestAnalyzeHTMLUsesReportTopNForTopTables(t *testing.T) {
 		})
 	}
 
-	out, err := RenderHTMLWithOptions(result, Options{TopN: 3})
+	out, err := Render(result, Options{TopN: 3}, "html")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -697,7 +697,7 @@ func TestAnalyzeHTMLSummarySectionHasKeyFindingsArea(t *testing.T) {
 		{Severity: "critical", Message: "long-running transaction found"},
 	}
 
-	out, err := RenderHTML(result)
+	out, err := Render(result, Options{}, "html")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -726,7 +726,7 @@ func TestAnalyzeHTMLFindingsSectionShowsAlertsWithSeverity(t *testing.T) {
 		},
 	}
 
-	out, err := RenderHTML(result)
+	out, err := Render(result, Options{}, "html")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -744,7 +744,7 @@ func TestAnalyzeHTMLFindingsSectionShowsAlertsWithSeverity(t *testing.T) {
 }
 
 func TestAnalyzeHTMLActivitySectionContainsChartsInOrder(t *testing.T) {
-	out, err := RenderHTML(productHTMLFixture())
+	out, err := Render(productHTMLFixture(), Options{}, "html")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -777,7 +777,7 @@ func TestAnalyzeHTMLObjectsSectionContainsTopTablesAndChart(t *testing.T) {
 		},
 	}
 
-	out, err := RenderHTML(result)
+	out, err := Render(result, Options{}, "html")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -802,7 +802,7 @@ func TestAnalyzeHTMLObjectsSectionContainsTopTablesAndChart(t *testing.T) {
 }
 
 func TestAnalyzeHTMLEvidenceSectionGroupAllDiagnosticContent(t *testing.T) {
-	out, err := RenderHTML(productHTMLFixture())
+	out, err := Render(productHTMLFixture(), Options{}, "html")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -832,7 +832,7 @@ func TestAnalyzeHTMLEvidenceSectionGroupAllDiagnosticContent(t *testing.T) {
 }
 
 func TestAnalyzeHTMLEvidenceEmptyFileCoverageHidden(t *testing.T) {
-	out, err := RenderHTML(model.AnalysisResult{})
+	out, err := Render(model.AnalysisResult{}, Options{}, "html")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -855,7 +855,7 @@ func TestAnalyzeHTMLObjectsTopTablesRespectsTopN(t *testing.T) {
 		})
 	}
 
-	out, err := RenderHTMLWithOptions(result, Options{TopN: 3})
+	out, err := Render(result, Options{TopN: 3}, "html")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -875,7 +875,7 @@ func TestAnalyzeHTMLTransactionEvidenceChampionOnly(t *testing.T) {
 		Tables:    map[string]int{"shop.orders": 9000},
 	})
 
-	out, err := RenderHTMLWithOptions(result, Options{TopN: 5})
+	out, err := Render(result, Options{TopN: 5}, "html")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -941,7 +941,7 @@ func TestRenderHTMLIncludesDDLTimelineAndTransactionDiagnostics(t *testing.T) {
 		result.Diagnostics.LongestTransactions[0],
 	}
 
-	out, err := RenderHTML(result)
+	out, err := Render(result, Options{}, "html")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

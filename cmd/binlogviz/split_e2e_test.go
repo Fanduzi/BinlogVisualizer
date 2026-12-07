@@ -31,10 +31,10 @@ func manifestFiles(t *testing.T, dir string) []string {
 	return names
 }
 
-// TestSplitFlashbackPerTableRoundTrip splits one two-table incident into
-// per-table scripts. Each file is verified with guard.ApplySQL and applied
-// on its own; in MANIFEST order they must restore the pre-incident tables —
-// the per-file atomicity contract (ADR 0025).
+// TestSplitFlashbackPerTableRoundTrip splits a two-table incident into
+// per-table scripts. Each file is verified with guard.Verify and applied
+// on its own. The files must restore the pre-incident tables in MANIFEST
+// order (ADR 0025).
 func TestSplitFlashbackPerTableRoundTrip(t *testing.T) {
 	if os.Getenv("BINLOGVIZ_FLASHBACK_E2E") == "" {
 		t.Skip("set BINLOGVIZ_FLASHBACK_E2E=1 to round-trip on a local MySQL server")

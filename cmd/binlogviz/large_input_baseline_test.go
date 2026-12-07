@@ -703,7 +703,7 @@ func measureAnalyze(t *testing.T, path string, wantTxns int, fault string) large
 			sa = &largeInputAnalyzer{inner: analyzer.New(opts), every: largeInputSampleEvery, fault: fault}
 			return sa
 		}
-		if err := runAnalysisStreamingWithDeps([]string{path}, analyzer.DefaultOptions(), report.DefaultOptions(), "json", binlog.NewParser(), nil, factory, nil, ""); err != nil {
+		if err := runAnalysisStreamingWithSnapshotDeps([]string{path}, analyzer.DefaultOptions(), report.Options{}, "json", binlog.NewParser(), nil, factory, nil, "", nil, model.FileCoverage{}, "", "", outputDestination{}, nil, sqlOutput{}); err != nil {
 			t.Fatalf("analyze %s: %v", path, err)
 		}
 	})
@@ -743,7 +743,7 @@ func renderFormats(t *testing.T, result *model.AnalysisResult, txns int, peak *u
 	}
 	for i, format := range formats {
 		scan := newReportScan(txns, format.marker)
-		if err := report.Write(scan, *result, report.DefaultOptions(), format.name); err != nil {
+		if err := report.Write(scan, *result, report.Options{}, format.name); err != nil {
 			t.Fatalf("render %s: %v", format.name, err)
 		}
 		if !scan.ok() {
@@ -814,15 +814,16 @@ func measureFlashback(t *testing.T, path, fault string) flashRun {
 	runtime.ReadMemStats(&before)
 	cpu0 := processCPUSeconds(t)
 	hp := &heapParser{inner: binlog.NewParser(), every: largeInputSampleEvery, fault: fault}
+	planner := flashback.New(flashback.Options{Conflict: flashback.FlashbackConflictRefuse})
+	defer planner.Close()
 	opts := analyzer.DefaultOptions()
-	opts.Flashback = true
-	opts.FlashbackConflict = flashback.FlashbackConflictRefuse
+	opts.EventSink = planner
 	sqlScan := newNeedleScan([]byte("shop"))
 	streamStdout(t, sqlScan, func() {
 		factory := func(opts analyzer.Options, _ *detailstore.DuckDBStore) commandAnalyzer {
 			return analyzer.New(opts)
 		}
-		if err := runAnalysisStreamingWithDeps([]string{path}, opts, report.Options{}, "text", hp, nil, factory, nil, ""); err != nil {
+		if err := runAnalysisStreamingWithSnapshotDeps([]string{path}, opts, report.Options{}, "text", hp, nil, factory, nil, "", nil, model.FileCoverage{}, "", "", outputDestination{}, nil, sqlOutput{flashback: planner}); err != nil {
 			t.Fatalf("flashback %s: %v", path, err)
 		}
 	})
