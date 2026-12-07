@@ -11,8 +11,6 @@ import (
 	"sort"
 	"time"
 
-	"golang.org/x/sys/unix"
-
 	"binlogviz/internal/model"
 )
 
@@ -23,14 +21,6 @@ import (
 // its small file stays inline so the bytes of a small report do not change.
 // A temp file that cannot be created falls back to memory, as apply-delay does.
 var activityInlineLimit = 8192
-
-// SetActivityInlineLimitForTest sets how many (table, minute) points stay
-// on the result. The returned function restores the previous limit.
-func SetActivityInlineLimitForTest(n int) func() {
-	prev := activityInlineLimit
-	activityInlineLimit = n
-	return func() { activityInlineLimit = prev }
-}
 
 // actRec is one table in one minute. 4 + 8*8 bytes on disk, after the minute.
 type actRec struct {
@@ -51,14 +41,6 @@ const diskRecSize = 8 + actRecSize
 // free on both sides. This is not an eviction window: nothing is read back
 // to make room.
 var spillResidentBytes = 320 << 10
-
-// SetSpillResidentBytesForTest sets the buffer budget. The returned
-// function restores the previous budget.
-func SetSpillResidentBytesForTest(n int) func() {
-	prev := spillResidentBytes
-	spillResidentBytes = n
-	return func() { spillResidentBytes = prev }
-}
 
 // spillFileFactor is the test high-water mark divided by points×68.
 // Sequential points peak at 2×76/68 (2.24) while the merged copy is still
@@ -107,25 +89,9 @@ func (e *SpillReadError) Unwrap() error { return e.Err }
 // as a small tmpfs. A false ok means the check itself failed.
 var spillDiskAvail func() (avail uint64, ok bool)
 
-// SetSpillDiskAvailForTest installs the free-space check. The returned
-// function restores the previous one.
-func SetSpillDiskAvailForTest(fn func() (uint64, bool)) func() {
-	prev := spillDiskAvail
-	spillDiskAvail = fn
-	return func() { spillDiskAvail = prev }
-}
-
 // spillObserve, when set, runs after a buffer flush and after a merge.
 // Tests pin the disk and I/O bounds there. Production leaves it nil.
 var spillObserve func(*activityStore)
-
-// SetSpillObserveForTest installs the flush and merge hook. The returned
-// function restores the previous hook.
-func SetSpillObserveForTest(fn func(*activityStore)) func() {
-	prev := spillObserve
-	spillObserve = fn
-	return func() { spillObserve = prev }
-}
 
 func (s *activityStore) observe() {
 	if spillObserve != nil {
@@ -672,11 +638,7 @@ func (s *activityStore) diskFree() (uint64, bool) {
 	if s.path != "" {
 		dir = filepath.Dir(s.path)
 	}
-	var st unix.Statfs_t
-	if err := unix.Statfs(dir, &st); err != nil {
-		return 0, false
-	}
-	return st.Bavail * uint64(st.Bsize), true
+	return statfsAvail(dir)
 }
 
 func (s *activityStore) ensureFile() error {

@@ -181,7 +181,7 @@ func (p *remoteParser) parseRemote(origin string, handler func(RawEvent) error) 
 			raw.Position = uint32(raw.PositionEnd)
 
 			if payload, ok := ev.Event.(*streamedPayload); ok {
-				emitted, err := streamTransactionPayload(payload, path, serverVersion, tableNames, p.flashSchema, p.captureRows, p.captureFlash, p.captureRedo, func(inner RawEvent) error {
+				emitted, err := streamTransactionPayload(payload, path, serverVersion, tableNames, p.flashSchema, p.schemaKeys, p.captureRows, p.captureFlash, p.captureRedo, func(inner RawEvent) error {
 					inner.PositionStart, inner.PositionEnd, inner.Position = raw.PositionStart, raw.PositionEnd, uint32(raw.PositionEnd)
 					inner.BinlogBytes = 0
 					if !emittedAny {
@@ -204,7 +204,7 @@ func (p *remoteParser) parseRemote(origin string, handler func(RawEvent) error) 
 					return nil
 				}
 			}
-			if inners, ok := expandTransactionPayload(ev, path, serverVersion, tableNames, p.flashSchema, p.captureRows, p.captureFlash, p.captureRedo); ok {
+			if inners, ok := expandTransactionPayload(ev, path, serverVersion, tableNames, p.flashSchema, p.schemaKeys, p.captureRows, p.captureFlash, p.captureRedo); ok {
 				assignPayloadWrapperFileSpan(inners, raw.PositionStart, raw.PositionEnd, raw.BinlogBytes)
 				for i := range inners {
 					if inners[i].ServerVersion != "" {
