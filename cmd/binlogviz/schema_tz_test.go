@@ -11,8 +11,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"binlogviz/internal/jsonschema"
 )
 
 func TestJSONOutputMatchesSchema(t *testing.T) {
@@ -40,7 +38,7 @@ func TestJSONOutputMatchesSchema(t *testing.T) {
 			t.Errorf("%s: stdout is not JSON: %v\n%s", run.name, err, stdout)
 			continue
 		}
-		if err := jsonschema.Validate(schema, inst); err != nil {
+		if err := validateSchema(t, schema, inst); err != nil {
 			t.Errorf("%s: output does not match docs/schema/%s.json: %v", run.name, run.name, err)
 		}
 	}
@@ -151,7 +149,7 @@ func runJSONFailureCase(t *testing.T, root string, run jsonFailureRun) {
 		t.Errorf("%s: stdout is not JSON: %v\n%s", run.name, err, stdout)
 		return
 	}
-	if err := jsonschema.Validate(schema, inst); err != nil {
+	if err := validateSchema(t, schema, inst); err != nil {
 		t.Errorf("%s: failure output does not match docs/schema/%s.json: %v\n%s", run.name, run.name, err, stdout)
 	}
 }
@@ -234,7 +232,7 @@ func TestSchemaRejectsDroppedProperty(t *testing.T) {
 		t.Fatal("analyze schema has no summary")
 	}
 	delete(props, "summary")
-	if err := jsonschema.Validate(schema, inst); err == nil {
+	if err := validateSchema(t, schema, inst); err == nil {
 		t.Fatal("dropping summary from the schema must fail validation of the real output")
 	}
 }
@@ -243,7 +241,7 @@ func TestSchemaRejectsUnknownField(t *testing.T) {
 	schema, inst := analyzeSchemaAndOutput(t)
 	doc, _ := inst.(map[string]any)
 	doc["not_a_real_field"] = true
-	if err := jsonschema.Validate(schema, doc); err == nil {
+	if err := validateSchema(t, schema, doc); err == nil {
 		t.Fatal("an output field the schema does not name must fail")
 	}
 }
@@ -259,12 +257,12 @@ func TestDescribeSchemaRejectsMismatchedFailure(t *testing.T) {
 		{"schema_version": 1},
 		{"schema_version": 1, "valid": false},
 	} {
-		if err := jsonschema.Validate(schema, doc); err == nil {
+		if err := validateSchema(t, schema, doc); err == nil {
 			t.Fatalf("%v matched the describe schema", doc)
 		}
 	}
 	real := map[string]any{"schema_version": 1, "valid": false, "error": "x"}
-	if err := jsonschema.Validate(schema, real); err != nil {
+	if err := validateSchema(t, schema, real); err != nil {
 		t.Fatalf("the real failure document must validate: %v", err)
 	}
 }
@@ -669,4 +667,19 @@ func humanOffset(off int) string {
 		off = -off
 	}
 	return fmt.Sprintf("%s%02d:%02d", sign, off/3600, (off%3600)/60)
+}
+
+// validateSchema checks inst against schema with the Draft 2020-12 validator
+// the schema meta test uses.
+func validateSchema(t *testing.T, schema map[string]any, inst any) error {
+	t.Helper()
+	raw, err := json.Marshal(schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sch, err := compileDraft202012(raw)
+	if err != nil {
+		t.Fatalf("compile schema: %v", err)
+	}
+	return sch.Validate(inst)
 }

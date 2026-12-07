@@ -15,7 +15,7 @@ func TestDetectSpikeAlertsUsesRollingBaseline(t *testing.T) {
 		{Minute: minute, TotalRows: 120}, // 10x spike
 	}
 
-	alerts := DetectSpikeAlerts(buckets, Options{
+	alerts := detectSpikeAlertsNoLookup(buckets, Options{
 		DetectSpikes: true,
 		SpikeWindow:  2,
 		SpikeFactor:  5.0,
@@ -39,7 +39,7 @@ func TestDetectSpikeAlertsRequiresMinRows(t *testing.T) {
 	}
 
 	// SpikeMinRows=200 means this spike should NOT trigger
-	alerts := DetectSpikeAlerts(buckets, Options{
+	alerts := detectSpikeAlertsNoLookup(buckets, Options{
 		DetectSpikes: true,
 		SpikeWindow:  2,
 		SpikeFactor:  5.0,
@@ -60,7 +60,7 @@ func TestDetectSpikeAlertsRequiresSpikeFactor(t *testing.T) {
 	}
 
 	// SpikeFactor=10 means this spike should NOT trigger
-	alerts := DetectSpikeAlerts(buckets, Options{
+	alerts := detectSpikeAlertsNoLookup(buckets, Options{
 		DetectSpikes: true,
 		SpikeWindow:  2,
 		SpikeFactor:  10.0,
@@ -81,7 +81,7 @@ func TestDetectSpikeAlertsDisabled(t *testing.T) {
 	}
 
 	// DetectSpikes=false means no detection
-	alerts := DetectSpikeAlerts(buckets, Options{
+	alerts := detectSpikeAlertsNoLookup(buckets, Options{
 		DetectSpikes: false,
 		SpikeWindow:  2,
 		SpikeFactor:  5.0,
@@ -103,7 +103,7 @@ func TestDetectSpikeAlertsUsesMedianBaseline(t *testing.T) {
 		{Minute: minute, TotalRows: 500},
 	}
 
-	alerts := DetectSpikeAlerts(buckets, Options{
+	alerts := detectSpikeAlertsNoLookup(buckets, Options{
 		DetectSpikes: true,
 		SpikeWindow:  2,
 		SpikeFactor:  5.0,
@@ -123,7 +123,7 @@ func TestDetectSpikeAlertsIncludesDetails(t *testing.T) {
 		{Minute: minute, TotalRows: 120},
 	}
 
-	alerts := DetectSpikeAlerts(buckets, Options{
+	alerts := detectSpikeAlertsNoLookup(buckets, Options{
 		DetectSpikes: true,
 		SpikeWindow:  2,
 		SpikeFactor:  5.0,
@@ -156,7 +156,7 @@ func TestDetectSpikeAlertsIncludesDetails(t *testing.T) {
 
 func TestDetectSpikeAlertsSingleMinuteNoBaselineIsNotCritical(t *testing.T) {
 	minute := time.Date(2026, time.March, 15, 14, 10, 0, 0, time.UTC)
-	alerts := DetectSpikeAlerts([]model.MinuteBucket{
+	alerts := detectSpikeAlertsNoLookup([]model.MinuteBucket{
 		{Minute: minute, TotalRows: 5, TxnCount: 4},
 	}, Options{
 		DetectSpikes: true,
@@ -168,7 +168,7 @@ func TestDetectSpikeAlertsSingleMinuteNoBaselineIsNotCritical(t *testing.T) {
 		t.Fatalf("single-minute / no-baseline 5-row sample should not spike, got %#v", alerts)
 	}
 
-	alerts = DetectSpikeAlerts([]model.MinuteBucket{
+	alerts = detectSpikeAlertsNoLookup([]model.MinuteBucket{
 		{Minute: minute, TotalRows: 1000, TxnCount: 4},
 	}, Options{
 		DetectSpikes: true,
@@ -190,7 +190,7 @@ func TestDetectSpikeAlertsHandlesInsufficientHistory(t *testing.T) {
 	}
 
 	// With SpikeWindow=2, we need 2 buckets of history, but only have 1
-	alerts := DetectSpikeAlerts(buckets, Options{
+	alerts := detectSpikeAlertsNoLookup(buckets, Options{
 		DetectSpikes: true,
 		SpikeWindow:  2,
 		SpikeFactor:  5.0,
@@ -217,7 +217,7 @@ func TestDetectSpikeAlertsMultipleSpikes(t *testing.T) {
 		{Minute: base.Add(5 * time.Minute), TotalRows: 300}, // Spike 2
 	}
 
-	alerts := DetectSpikeAlerts(buckets, Options{
+	alerts := detectSpikeAlertsNoLookup(buckets, Options{
 		DetectSpikes: true,
 		SpikeWindow:  2,
 		SpikeFactor:  5.0,
@@ -284,7 +284,7 @@ func TestDetectSpikeAlertsTableLevel(t *testing.T) {
 		},
 	}
 
-	alerts := DetectSpikeAlerts(buckets, Options{
+	alerts := detectSpikeAlertsNoLookup(buckets, Options{
 		DetectSpikes: true,
 		SpikeWindow:  2,
 		SpikeFactor:  5.0,
@@ -345,7 +345,7 @@ func TestDetectSpikeAlertsTableLevelNoOverallSpike(t *testing.T) {
 		},
 	}
 
-	alerts := DetectSpikeAlerts(buckets, Options{
+	alerts := detectSpikeAlertsNoLookup(buckets, Options{
 		DetectSpikes: true,
 		SpikeWindow:  2,
 		SpikeFactor:  5.0,
@@ -393,7 +393,7 @@ func TestDetectSpikeAlertsTableLevelRespectsMinRows(t *testing.T) {
 	}
 
 	// SpikeMinRows=50 means shop.orders spike (20 rows) should NOT trigger
-	alerts := DetectSpikeAlerts(buckets, Options{
+	alerts := detectSpikeAlertsNoLookup(buckets, Options{
 		DetectSpikes: true,
 		SpikeWindow:  2,
 		SpikeFactor:  5.0,
@@ -434,7 +434,7 @@ func TestDetectSpikeAlertsDistinguishesOverallVsTable(t *testing.T) {
 		},
 	}
 
-	alerts := DetectSpikeAlerts(buckets, Options{
+	alerts := detectSpikeAlertsNoLookup(buckets, Options{
 		DetectSpikes: true,
 		SpikeWindow:  2,
 		SpikeFactor:  5.0,
@@ -491,7 +491,7 @@ func TestDetectSpikeAlertsTableLevelOrderIsDeterministic(t *testing.T) {
 		},
 	}
 
-	alerts := DetectSpikeAlerts(buckets, Options{
+	alerts := detectSpikeAlertsNoLookup(buckets, Options{
 		DetectSpikes: true,
 		SpikeWindow:  2,
 		SpikeFactor:  5.0,
@@ -520,7 +520,7 @@ func TestDetectSpikeAlertsTableLevelOrderIsDeterministic(t *testing.T) {
 
 	// Run multiple times to ensure consistency (map iteration order is random in Go)
 	for iter := 0; iter < 10; iter++ {
-		alerts := DetectSpikeAlerts(buckets, Options{
+		alerts := detectSpikeAlertsNoLookup(buckets, Options{
 			DetectSpikes: true,
 			SpikeWindow:  2,
 			SpikeFactor:  5.0,
@@ -540,4 +540,10 @@ func TestDetectSpikeAlertsTableLevelOrderIsDeterministic(t *testing.T) {
 			}
 		}
 	}
+}
+
+// detectSpikeAlertsNoLookup is the detector without a per-table row lookup:
+// the buckets carry their own table rows.
+func detectSpikeAlertsNoLookup(buckets []model.MinuteBucket, opts Options) []model.Alert {
+	return detectSpikeAlerts(buckets, opts, nil)
 }

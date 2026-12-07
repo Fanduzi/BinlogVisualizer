@@ -10,7 +10,7 @@ import (
 // Observe is the first pass (default div_precision_increment and column names).
 // Finish computes which columns need a clash check. NoteClash is the second
 // pass. NoteDiv is the third, and only for a column that mismatched at the
-// default, contains "/", and did not clash. Results match GenImages.
+// default, contains "/", and did not clash.
 type StreamReview struct {
 	meta  []SchemaCol
 	names []string
@@ -235,7 +235,7 @@ func (r *StreamReview) Len() int {
 // Col returns generated column i.
 func (r *StreamReview) Col(i int) SchemaCol { return r.cols[i].col }
 
-// Example is the one-line image GenImages uses in a mismatch or clash.
+// Example is the one-line image used in a mismatch or clash.
 func (r *StreamReview) Example(im LoggedImage) string {
 	if r == nil {
 		return ""
@@ -261,7 +261,8 @@ func (r *StreamReview) SetExactClash(col int, example, lit string) {
 	c.clashMsg = OneLine(example+i18n.T("error.flashbackSchemaSameInputs")+c.col.Name+"="+exampleCell(lit, c.col, true), 220)
 }
 
-// Outcome matches (*GenImages).Outcome for column i.
+// Outcome is column i's result: the example of a contradicting image, or
+// whether a match could not be verified.
 func (r *StreamReview) Outcome(i int) (example string, unknown bool) {
 	c := &r.cols[i]
 	if c.emptyExpr || r.n == 0 {
@@ -276,7 +277,13 @@ func (r *StreamReview) Outcome(i int) (example string, unknown bool) {
 	return "", c.unknown
 }
 
-// DivIncrementFit matches (*GenImages).DivIncrementFit for column i.
+// DivIncrementFit is column i's non-default div_precision_increment sweep: fit
+// lists the increments at which every logged image is a confident match,
+// unchecked the ones where no image contradicted the expression but at least
+// one could not be evaluated (past 30 fractional digits or 65 digits of
+// precision). The binlog does not record the variable, so a column that fits
+// another increment points at the server setting, not at the dump. It is only
+// a hint for the error message: the column is still refused.
 func (r *StreamReview) DivIncrementFit(i int) (fit, unchecked []int) {
 	c := &r.cols[i]
 	if !c.div || c.emptyExpr || r.n == 0 || c.sawClash || !c.divDone || c.inc == nil {
@@ -299,6 +306,44 @@ func (r *StreamReview) DivIncrementFit(i int) (fit, unchecked []int) {
 }
 
 func checkGeneratedImage(col SchemaCol, inc int, im LoggedImage, env map[string]GenVal) imageResult {
-	g := &GenImages{images: []LoggedImage{im}, envs: []map[string]GenVal{env}}
-	return g.checkImage(col, inc, 0)
+	lit, found := columnLit(im, col.Name)
+	if !found {
+		return imageUnknown
+	}
+	if col.base == "decimal" || integerAssign(col.base) {
+		if dec, ok := EvalDecExprInc(col.Expr, env, inc); ok {
+			// decOmit was parsed and must not fall through to a different
+			// arithmetic. decIntOnly is an exact product whose scale is past
+			// 30: a DECIMAL target must not claim it, and an integer target
+			// rounds that product once.
+			if dec.mode == decOmit || (dec.mode == decIntOnly && col.base == "decimal") {
+				return imageUnknown
+			}
+			var match, confident bool
+			if col.base == "decimal" {
+				match, confident = matchDecLiteral(dec, lit, col)
+			} else {
+				match, confident = matchDecAsInt(dec, lit, col)
+			}
+			if !confident {
+				return imageUnknown
+			}
+			if !match {
+				return imageMismatch
+			}
+			return imageMatch
+		}
+	}
+	got, ok := EvalGenExpr(col.Expr, env)
+	if !ok {
+		return imageUnknown
+	}
+	match, confident := matchGenerated(got, lit, col)
+	if !confident {
+		return imageUnknown
+	}
+	if !match {
+		return imageMismatch
+	}
+	return imageMatch
 }

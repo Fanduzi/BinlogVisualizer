@@ -27,16 +27,6 @@ func New(cols []Col) Guard {
 // Header is the SQL printed once after the session SET lines.
 func (g Guard) Header() string { return g.header }
 
-// BlockLock is the header lock (COMMIT, read-only, unlock only when the token
-// matches). It runs once, inside the header, before any undo. A later block
-// uses BlockGate: repeating this lock would COMMIT a prefix of the undo.
-func (g Guard) BlockLock() string {
-	if g.header == "" {
-		return ""
-	}
-	return guardLockSQL
-}
-
 // BlockGate is the per-block read-only gate. It does not COMMIT. A block that
 // is inside this script's transaction and holds the token runs DO 0, so the
 // header's unlock stands. Anything else runs SET SESSION TRANSACTION READ ONLY,
@@ -61,15 +51,6 @@ func (g Guard) RowCond() string {
 		return ""
 	}
 	return guardTokenCond
-}
-
-// seal replaces the token placeholder. Tests of the header SQL call it. Write
-// is the script seal; this does not hash the script.
-func (g Guard) seal(script, token string) string {
-	if g.header == "" || token == "" {
-		return script
-	}
-	return strings.ReplaceAll(script, guardTokenMark, token)
 }
 
 const guardMismatchLead = "binlogviz: schema file does not match the target"

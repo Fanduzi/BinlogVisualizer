@@ -9,67 +9,6 @@ import (
 	"binlogviz/internal/model"
 )
 
-// BuildPatterns groups finalized transactions into repeated workload shapes.
-func BuildPatterns(txns []model.Transaction) []model.PatternStats {
-	if len(txns) == 0 {
-		return []model.PatternStats{}
-	}
-
-	totalRows := 0
-	totalTxns := len(txns)
-	union := make(map[string]*model.PatternStats)
-	for _, txn := range txns {
-		totalRows += txn.TotalRows
-		key, label := patternIdentity(txn)
-		p := union[key]
-		if p == nil {
-			p = &model.PatternStats{
-				PatternKey: key,
-				Label:      label,
-				Tables:     make(map[string]int),
-				Operations: make(map[string]int),
-			}
-			union[key] = p
-		}
-
-		p.TotalRows += txn.TotalRows
-		p.TxnCount++
-		p.EventCount += txn.EventCount
-		for k, v := range txn.Tables {
-			p.Tables[k] += v
-		}
-		for k, v := range txn.Operations {
-			p.Operations[k] += v
-		}
-		if p.SampleQuerySummary == "" && strings.TrimSpace(txn.QuerySummary) != "" {
-			p.SampleQuerySummary = txn.QuerySummary
-		}
-	}
-
-	result := make([]model.PatternStats, 0, len(union))
-	for _, p := range union {
-		if p.TxnCount > 0 {
-			p.AvgRowsPerTxn = float64(p.TotalRows) / float64(p.TxnCount)
-			p.ShareOfTransactions = float64(p.TxnCount) / float64(totalTxns)
-		}
-		if totalRows > 0 {
-			p.ShareOfRows = float64(p.TotalRows) / float64(totalRows)
-		}
-		result = append(result, *p)
-	}
-
-	sort.Slice(result, func(i, j int) bool {
-		if result[i].TotalRows != result[j].TotalRows {
-			return result[i].TotalRows > result[j].TotalRows
-		}
-		if result[i].TxnCount != result[j].TxnCount {
-			return result[i].TxnCount > result[j].TxnCount
-		}
-		return result[i].PatternKey < result[j].PatternKey
-	})
-	return result
-}
-
 func patternIdentity(txn model.Transaction) (string, string) {
 	tables := sortedMapKeys(txn.Tables)
 	ops := sortedMapKeys(txn.Operations)

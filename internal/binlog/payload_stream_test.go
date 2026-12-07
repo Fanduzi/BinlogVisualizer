@@ -25,15 +25,15 @@ func nineByteSize(v uint64) []byte {
 	return f
 }
 
-// safeCheckPayload turns a panic into a test failure instead of a crash.
-func safeCheckPayload(t *testing.T, body []byte) (err error) {
+// safePayloadError turns a panic into a test failure instead of a crash.
+func safePayloadError(t *testing.T, body []byte) (err error) {
 	t.Helper()
 	defer func() {
 		if r := recover(); r != nil {
-			t.Fatalf("checkPayload panicked: %v", r)
+			t.Fatalf("payloadError panicked: %v", r)
 		}
 	}()
-	return checkPayload(body, nil)
+	return payloadError(body, nil)
 }
 
 // allocatedBy reports the bytes f allocates on the heap.
@@ -54,7 +54,7 @@ func TestPayloadBombStopsAtFirstBadInnerEvent(t *testing.T) {
 	for _, declared := range []uint64{expanded, maxPayloadUncompressed, maxPayloadUncompressed - 1} {
 		body := otwPayloadBody(t, nineByteSize(declared), zeros)
 		var err error
-		used := allocatedBy(func() { err = safeCheckPayload(t, body) })
+		used := allocatedBy(func() { err = safePayloadError(t, body) })
 		if _, ok := err.(corruptCause); !ok {
 			t.Fatalf("declared %d: got %v, want a corruptCause", declared, err)
 		}
@@ -68,7 +68,7 @@ func TestPayloadBombStopsAtFirstBadInnerEvent(t *testing.T) {
 func TestPayloadPastDeclaredStopsEarly(t *testing.T) {
 	body := otwPayloadBody(t, nineByteSize(1<<24), make([]byte, 128<<20))
 	var err error
-	used := allocatedBy(func() { err = safeCheckPayload(t, body) })
+	used := allocatedBy(func() { err = safePayloadError(t, body) })
 	if _, ok := err.(corruptCause); !ok {
 		t.Fatalf("got %v, want a corruptCause", err)
 	}
@@ -81,7 +81,7 @@ func TestPayloadPastDeclaredStopsEarly(t *testing.T) {
 // needs 9 bytes; none may reach go-mysql or read past the field.
 func TestPayloadSizeFieldEncoding(t *testing.T) {
 	for _, field := range [][]byte{{0xfb}, {0xff}, {0xfe, 1, 0, 0}, {0xfc, 1}, {0xfd, 1, 0, 0, 0}} {
-		err := safeCheckPayload(t, otwPayloadBody(t, field, []byte("x")))
+		err := safePayloadError(t, otwPayloadBody(t, field, []byte("x")))
 		if err == nil || !strings.Contains(err.Error(), "malformed") {
 			t.Fatalf("field % x: got %v, want malformed", field, err)
 		}
@@ -93,7 +93,7 @@ func TestPayloadSizeFieldEncoding(t *testing.T) {
 
 // The size bound names a human-readable size.
 func TestPayloadBoundMessageIsReadable(t *testing.T) {
-	err := safeCheckPayload(t, otwPayloadBody(t, nineByteSize(maxPayloadUncompressed+1), []byte("x")))
+	err := safePayloadError(t, otwPayloadBody(t, nineByteSize(maxPayloadUncompressed+1), []byte("x")))
 	if err == nil || !strings.Contains(err.Error(), "1.0 GiB") || !strings.Contains(err.Error(), "limit 1.0 GiB") {
 		t.Fatalf("got %v, want sizes in GiB", err)
 	}

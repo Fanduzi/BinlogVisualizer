@@ -243,30 +243,17 @@ func TestDetectLanguageFromEnv(t *testing.T) {
 	}
 }
 
-func TestSetLanguage(t *testing.T) {
+func TestInitSwitchesLanguage(t *testing.T) {
 	ResetForTesting()
-	// Initialize first
 	MustInit("en")
-
-	// Verify English
 	if got := T("cmd.root.short"); got != "Analyze MySQL binlog files" {
 		t.Errorf("Expected English translation, got: %v", got)
 	}
 
-	// Switch to Chinese
-	if !SetLanguage("zh-CN") {
-		t.Error("SetLanguage should return true when initialized")
-	}
-
+	ResetForTesting()
+	MustInit("zh-CN")
 	if got := T("cmd.root.short"); got != "分析 MySQL binlog 文件" {
 		t.Errorf("Expected Chinese translation, got: %v", got)
-	}
-
-	// Switch back to English
-	SetLanguage("en")
-
-	if got := T("cmd.root.short"); got != "Analyze MySQL binlog files" {
-		t.Errorf("Expected English translation, got: %v", got)
 	}
 }
 
@@ -324,13 +311,6 @@ func TestCurrentLanguage(t *testing.T) {
 	}
 }
 
-func TestSetLanguageReturnsFalseWhenNotInitialized(t *testing.T) {
-	ResetForTesting()
-	if SetLanguage("en") {
-		t.Error("SetLanguage should return false when bundle is nil")
-	}
-}
-
 func TestConcurrentAccess(t *testing.T) {
 	ResetForTesting()
 	MustInit("en")
@@ -344,7 +324,7 @@ func TestConcurrentAccess(t *testing.T) {
 		}()
 		go func() {
 			defer wg.Done()
-			SetLanguage("en")
+			CurrentLanguage()
 		}()
 		go func() {
 			defer wg.Done()

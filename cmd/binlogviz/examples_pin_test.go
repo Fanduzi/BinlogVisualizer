@@ -8,8 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"binlogviz/internal/jsonschema"
 )
 
 // docs/examples holds the sample reports the quickstart points operators at.
@@ -62,7 +60,7 @@ func TestExampleOutputsMatchFreshRun(t *testing.T) {
 			if err := json.Unmarshal(checked, &inst); err != nil {
 				t.Fatal(err)
 			}
-			if err := jsonschema.Validate(readPublishedSchema(t, root, "analyze"), inst); err != nil {
+			if err := validateSchema(t, readPublishedSchema(t, root, "analyze"), inst); err != nil {
 				t.Errorf("docs/examples/%s fails docs/schema/analyze.json: %v", tc.file, err)
 			}
 		}

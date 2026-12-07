@@ -1,12 +1,11 @@
-// Package jsonschema builds a JSON Schema document from the Go value encoding/json
-// would marshal, and checks a document against that schema.
+// Package jsonschema builds Draft 2020-12 JSON Schema documents for Go values
+// marshaled by encoding/json.
 package jsonschema
 
 import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"math"
 	"reflect"
 	"sort"
 	"strings"
@@ -186,15 +185,6 @@ func Marshal(doc map[string]any, id string) ([]byte, error) {
 	return pretty.Bytes(), nil
 }
 
-// Validate reports the first place inst disagrees with schema.
-// A property missing from a closed object, or a key the schema does not
-// name, is an error. A oneOf matches exactly one branch and does not also
-// apply sibling keywords on that object. Keywords this package does not
-// emit are ignored.
-func Validate(schema map[string]any, inst any) error {
-	return validateAt(schema, inst, "$")
-}
-
 func schemaOf(t reflect.Type, stack map[reflect.Type]bool) (map[string]any, error) {
 	if t.Kind() == reflect.Pointer {
 		inner, err := schemaOf(t.Elem(), stack)
@@ -270,9 +260,6 @@ func schemaOf(t reflect.Type, stack map[reflect.Type]bool) (map[string]any, erro
 	}
 }
 
-// jsonTime exists only so schemaOf can name time.Time without importing time
-// into a comparison that breaks if the std type moves. The string check above
-// is the real test; this alias is unused. Kept out: see timeType below.
 func fieldSchema(f fieldInfo, stack map[reflect.Type]bool) (map[string]any, error) {
 	t := f.typ
 	nullable := false
@@ -429,154 +416,6 @@ func jsonField(f reflect.StructField) (name string, omit bool, skip bool, embed 
 	return name, omit, false, false
 }
 
-func validateAt(schema map[string]any, inst any, path string) error {
-	if len(schema) == 0 {
-		return nil
-	}
-	if branches, ok := schema["oneOf"]; ok {
-		return validateOneOf(branches, inst, path)
-	}
-	if c, ok := schema["const"]; ok && !sameJSON(c, inst) {
-		return fmt.Errorf("%s: const %v, got %v", path, c, inst)
-	}
-	if err := checkType(schema["type"], inst, path); err != nil {
-		return err
-	}
-	switch inst := inst.(type) {
-	case map[string]any:
-		props, _ := schema["properties"].(map[string]any)
-		for _, name := range stringList(schema["required"]) {
-			if _, ok := inst[name]; !ok {
-				return fmt.Errorf("%s: missing required property %q", path, name)
-			}
-		}
-		add := schema["additionalProperties"]
-		closed := add == nil || add == false
-		for name, value := range inst {
-			sub, ok := props[name].(map[string]any)
-			if ok {
-				if err := validateAt(sub, value, path+"."+name); err != nil {
-					return err
-				}
-				continue
-			}
-			if closed {
-				return fmt.Errorf("%s: property %q is not in the schema", path, name)
-			}
-			if sub, ok := add.(map[string]any); ok {
-				if err := validateAt(sub, value, path+"."+name); err != nil {
-					return err
-				}
-			}
-		}
-	case []any:
-		item, _ := schema["items"].(map[string]any)
-		if item == nil {
-			return nil
-		}
-		for i, value := range inst {
-			if err := validateAt(item, value, fmt.Sprintf("%s[%d]", path, i)); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
-func validateOneOf(branches any, inst any, path string) error {
-	list, ok := branches.([]any)
-	if !ok {
-		return fmt.Errorf("%s: oneOf is not an array", path)
-	}
-	matched := 0
-	var first error
-	for _, branch := range list {
-		sub, ok := branch.(map[string]any)
-		if !ok {
-			return fmt.Errorf("%s: oneOf branch is not an object", path)
-		}
-		err := validateAt(sub, inst, path)
-		if err == nil {
-			matched++
-			continue
-		}
-		if first == nil {
-			first = err
-		}
-	}
-	switch matched {
-	case 1:
-		return nil
-	case 0:
-		if first != nil {
-			return fmt.Errorf("%s: oneOf matched none: %v", path, first)
-		}
-		return fmt.Errorf("%s: oneOf matched none", path)
-	default:
-		return fmt.Errorf("%s: oneOf matched %d schemas", path, matched)
-	}
-}
-
-func checkType(spec any, inst any, path string) error {
-	names := typeNames(spec)
-	if len(names) == 0 {
-		return nil
-	}
-	for _, name := range names {
-		if typeOK(name, inst) {
-			return nil
-		}
-	}
-	return fmt.Errorf("%s: type %s, schema allows %s", path, jsonKind(inst), strings.Join(names, "|"))
-}
-
-func typeOK(name string, inst any) bool {
-	switch name {
-	case "object":
-		_, ok := inst.(map[string]any)
-		return ok
-	case "array":
-		_, ok := inst.([]any)
-		return ok
-	case "string":
-		_, ok := inst.(string)
-		return ok
-	case "boolean":
-		_, ok := inst.(bool)
-		return ok
-	case "integer":
-		n, ok := numberValue(inst)
-		return ok && !math.IsInf(n, 0) && n == math.Trunc(n)
-	case "number":
-		_, ok := numberValue(inst)
-		return ok
-	case "null":
-		return inst == nil
-	default:
-		return false
-	}
-}
-
-func numberValue(inst any) (float64, bool) {
-	switch n := inst.(type) {
-	case float64:
-		return n, true
-	case float32:
-		return float64(n), true
-	case int:
-		return float64(n), true
-	case int64:
-		return float64(n), true
-	case int32:
-		return float64(n), true
-	case json.Number:
-		f, err := n.Float64()
-		return f, err == nil
-	default:
-		return 0, false
-	}
-}
-
 func typeNames(spec any) []string {
 	switch spec := spec.(type) {
 	case nil:
@@ -636,11 +475,4 @@ func sameJSON(a, b any) bool {
 	ab, errA := json.Marshal(a)
 	bb, errB := json.Marshal(b)
 	return errA == nil && errB == nil && bytes.Equal(ab, bb)
-}
-
-func jsonKind(v any) string {
-	if v == nil {
-		return "null"
-	}
-	return reflect.TypeOf(v).Kind().String()
 }

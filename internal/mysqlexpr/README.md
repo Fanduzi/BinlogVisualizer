@@ -20,7 +20,7 @@ Generated-column checker, the CREATE/ALTER column parser, and the row-predicate 
 | `userlist.go` | `ParseDropUser` reads a DROP USER account list and `ParseRenameUser` a RENAME USER `old TO new` pair list, accounts keeping their quoted spelling. Analyzer and flashback both call them. |
 | `renametable.go` | `ParseRenameTable` reads a RENAME TABLE `old TO new` pair list through the same identifier reader. Analyzer calls it; a quoted numeric-looking name is still a name. |
 | `where.go` | The `--where` row predicate (ADR 0024): `CompileWhere` parses one expression over the scalar grammar into a `WhereExpr`, and `(*WhereExpr).Match` evaluates it against a caller-supplied column lookup. Comparisons, `IS [NOT]`, `[NOT] IN`, boolean `AND`/`OR`/`XOR`/`NOT`, arithmetic, and the generated-column function set are supported; anything else (BETWEEN, LIKE, qualified names, other functions) fails compilation so the CLI can reject it before reading input. Evaluation is three-valued like MySQL; only a provably-true result matches — an unverifiable comparison (byte-vs-folded text order, non-numeric text coerced to a number) never does. `Columns` reports the bare names the predicate reads. |
-| `review_stream_contract_test.go` | Checks streaming generated-column review lifecycle, dependency clashes, division-increment alternatives, and batch parity. |
+| `review_stream_contract_test.go` | Checks streaming generated-column review lifecycle, dependency clashes, and division-increment alternatives. |
 | `fuzz_where_test.go` | Fuzzes `CompileWhere` on grammar and near-miss seeds; a successful compile is also evaluated through `Refs`, `MissingRef` and `Match` on a fixed env — errors are correct, only a panic is a bug (`go test -fuzz=FuzzCompileWhere -fuzztime=20s`). |
 
 ## Interfaces
@@ -30,7 +30,7 @@ Generated-column checker, the CREATE/ALTER column parser, and the row-predicate 
 | `EvalGenExpr`, `EvalDecExprInc` | One tree, two domains (ADR 0007). Callers do not touch the cached tree. |
 | `SchemaCol` | One column type. `Name`, `Generated`, and `Expr` are exported. The other fields stay next to the parser. |
 | `ParseSchemaColumns`, `CloneSchemaCols`, `ApplyTableCharset`, `AlterSlice`, `AlterNoColumnChange`, `GeneratedNameSet`, `ValidateSchemaRow`, `CheckSchemaCol`, `FillFlashCol`, `DumpSegments`, `DumpDatabase`, `SchemaColNames` | Column lists and schema-file text; `CheckSchemaCol`/`FillFlashCol` are the MINIMAL-metadata check-then-merge pair redo uses (ADR 0022). |
-| `PrepareGenImages`, `(*GenImages).Outcome`, `(*GenImages).DivIncrementFit`, `DivIncrementMismatch`, `DivIncrementHint`, `GeneratedMismatch`, `SQLTableName`, `UnverifiedGeneratedComment`, `UnverifiedGeneratedWarning` | Generated-column review. The caller passes logged images. |
+| `NewStreamReview`, `(*StreamReview).Observe`/`Finish`/`NoteClash`/`NoteDiv`/`MarkDivDone`/`Outcome`/`DivIncrementFit`, `DivIncrementMismatch`, `DivIncrementHint`, `GeneratedMismatch`, `SQLTableName`, `UnverifiedGeneratedComment`, `UnverifiedGeneratedWarning` | Generated-column review. The caller streams logged images through the review and keeps the dependency records itself. |
 | `NewScan`, `Scan` | The walker reads `Skip`, `Word`, `WordIs`, `Ident`, `Rest`, `UnreadWord`, `Qualified`, `ParenBody`, `PeekWord`, `PeekByte`, and the text and index `S` and `I`. |
 | `CompileWhere`, `WhereExpr` | The `--where` predicate (ADR 0024): compiled once at flag time, `Match` answers provably-true per row image, `Columns` lists the names it reads. |
 

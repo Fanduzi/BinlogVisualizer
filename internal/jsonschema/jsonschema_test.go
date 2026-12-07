@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"testing"
+
+	santhosh "github.com/santhosh-tekuri/jsonschema/v6"
 )
 
 type sample struct {
@@ -32,7 +34,7 @@ func TestSchemaMatchesEncodingAndRejectsDrift(t *testing.T) {
 		t.Fatal(err)
 	}
 	inst["schema_version"] = 1
-	if err := Validate(doc, inst); err != nil {
+	if err := validateDoc(t, doc, inst); err != nil {
 		t.Fatal(err)
 	}
 
@@ -40,12 +42,12 @@ func TestSchemaMatchesEncodingAndRejectsDrift(t *testing.T) {
 	props := cloneMap(dropped["properties"].(map[string]any))
 	delete(props, "name")
 	dropped["properties"] = props
-	if err := Validate(dropped, inst); err == nil {
+	if err := validateDoc(t, dropped, inst); err == nil {
 		t.Fatal("dropping a property the object emits must fail")
 	}
 
 	inst["other"] = true
-	if err := Validate(doc, inst); err == nil {
+	if err := validateDoc(t, doc, inst); err == nil {
 		t.Fatal("a field the schema does not name must fail")
 	}
 }
@@ -97,7 +99,7 @@ func TestUnionKeepsOnlySharedRequiredKeys(t *testing.T) {
 	if err := json.Unmarshal(raw, &inst); err != nil {
 		t.Fatal(err)
 	}
-	if err := Validate(doc, inst); err != nil {
+	if err := validateDoc(t, doc, inst); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -120,19 +122,19 @@ func TestOneOfKeepsEachBranchRequired(t *testing.T) {
 	}
 	success := map[string]any{"schema_version": float64(1), "name": "a"}
 	failure := map[string]any{"schema_version": float64(1), "valid": false, "error": "no"}
-	if err := Validate(schema, success); err != nil {
+	if err := validateDoc(t, schema, success); err != nil {
 		t.Fatal(err)
 	}
-	if err := Validate(schema, failure); err != nil {
+	if err := validateDoc(t, schema, failure); err != nil {
 		t.Fatal(err)
 	}
-	if err := Validate(schema, map[string]any{"schema_version": float64(1)}); err == nil {
+	if err := validateDoc(t, schema, map[string]any{"schema_version": float64(1)}); err == nil {
 		t.Fatal("a document missing each branch's required keys must fail")
 	}
-	if err := Validate(schema, map[string]any{"schema_version": float64(1), "name": "a", "error": "no"}); err == nil {
+	if err := validateDoc(t, schema, map[string]any{"schema_version": float64(1), "name": "a", "error": "no"}); err == nil {
 		t.Fatal("a mix of the two shapes must fail")
 	}
-	if err := Validate(schema, map[string]any{"schema_version": float64(1), "valid": false}); err == nil {
+	if err := validateDoc(t, schema, map[string]any{"schema_version": float64(1), "valid": false}); err == nil {
 		t.Fatal("a failure document missing error must fail")
 	}
 }
@@ -143,4 +145,28 @@ func cloneMap(in map[string]any) map[string]any {
 		out[k] = v
 	}
 	return out
+}
+
+// validateDoc compiles schema and validates inst with the Draft 2020-12
+// library, so tests check what a conforming validator checks.
+func validateDoc(t *testing.T, schema map[string]any, inst any) error {
+	t.Helper()
+	raw, err := json.Marshal(schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := santhosh.UnmarshalJSON(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := santhosh.NewCompiler()
+	const loc = "https://binlogviz.test/schema.json"
+	if err := c.AddResource(loc, doc); err != nil {
+		t.Fatal(err)
+	}
+	sch, err := c.Compile(loc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sch.Validate(inst)
 }

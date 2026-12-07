@@ -1,12 +1,15 @@
 package jsonschema_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"math"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	santhosh "github.com/santhosh-tekuri/jsonschema/v6"
 
 	"binlogviz/internal/jsonschema"
 )
@@ -99,7 +102,7 @@ func TestOfMatchesEncodingJSONForRichObject(t *testing.T) {
 	if err := json.Unmarshal(raw, &instance); err != nil {
 		t.Fatal(err)
 	}
-	if err := jsonschema.Validate(doc, instance); err != nil {
+	if err := validate(t, doc, instance); err != nil {
 		t.Fatalf("schema rejected encoding/json object %s: %v", raw, err)
 	}
 	if instance["name"] != float64(42) || instance["embedded"] != "kept" {
@@ -129,7 +132,7 @@ func TestOfMatchesEncodingJSONForRichObject(t *testing.T) {
 	if err := json.Unmarshal(raw, &instance); err != nil {
 		t.Fatal(err)
 	}
-	if err := jsonschema.Validate(doc, instance); err != nil {
+	if err := validate(t, doc, instance); err != nil {
 		t.Fatalf("schema rejected non-nil optional pointer: %v", err)
 	}
 }
@@ -155,10 +158,10 @@ func TestRichObjectNestedTypeErrorsIdentifyPath(t *testing.T) {
 		name, path string
 		mutate     func(map[string]any)
 	}{
-		{"array element", "$.entries[0].count", func(m map[string]any) {
+		{"array element", "/entries/0/count", func(m map[string]any) {
 			m["entries"].([]any)[0].(map[string]any)["count"] = "not a number"
 		}},
-		{"typed map value", "$.index.west.count", func(m map[string]any) {
+		{"typed map value", "/index/west/count", func(m map[string]any) {
 			m["index"].(map[string]any)["west"].(map[string]any)["count"] = false
 		}},
 	}
@@ -169,7 +172,7 @@ func TestRichObjectNestedTypeErrorsIdentifyPath(t *testing.T) {
 				t.Fatal(err)
 			}
 			tt.mutate(instance)
-			err := jsonschema.Validate(doc, instance)
+			err := validate(t, doc, instance)
 			if err == nil || !strings.Contains(err.Error(), tt.path) {
 				t.Fatalf("Validate error = %v, want path %s", err, tt.path)
 			}
@@ -205,11 +208,11 @@ func TestUnionRejectsConflictsAndKeepsSharedContract(t *testing.T) {
 	if doc["additionalProperties"] != false || !reflect.DeepEqual(doc["required"], []string{"shared"}) {
 		t.Fatalf("union must stay closed with shared required key: %#v", doc)
 	}
-	if err := jsonschema.Validate(doc, map[string]any{"shared": "x", "a": 3}); err != nil {
+	if err := validate(t, doc, map[string]any{"shared": "x", "a": 3}); err != nil {
 		t.Fatalf("valid union member: %v", err)
 	}
-	err = jsonschema.Validate(doc, map[string]any{"shared": "x", "unexpected": true})
-	if err == nil || !strings.Contains(err.Error(), `property "unexpected" is not in the schema`) {
+	err = validate(t, doc, map[string]any{"shared": "x", "unexpected": true})
+	if err == nil || !strings.Contains(err.Error(), "additional properties 'unexpected' not allowed") {
 		t.Fatalf("closed union error = %v", err)
 	}
 }
@@ -235,7 +238,7 @@ func TestAddVersionRejectsInvalidInputsAndDeduplicatesRequired(t *testing.T) {
 	if got := doc["required"]; !reflect.DeepEqual(got, []string{"name", "schema_version"}) {
 		t.Fatalf("required after repeated version = %#v", got)
 	}
-	if err := jsonschema.Validate(doc, map[string]any{"name": "x", "schema_version": 2}); err != nil {
+	if err := validate(t, doc, map[string]any{"name": "x", "schema_version": 2}); err != nil {
 		t.Fatalf("versioned instance: %v", err)
 	}
 }
@@ -286,7 +289,7 @@ func TestVersionedSchemasRoundTripAndValidate(t *testing.T) {
 			if err := json.Unmarshal([]byte(`{"schema_version":2,"shared":"ok","name":"alice"}`), &instance); err != nil {
 				t.Fatal(err)
 			}
-			if err := jsonschema.Validate(roundTrip, instance); err != nil {
+			if err := validate(t, roundTrip, instance); err != nil {
 				t.Fatalf("valid instance rejected: %v", err)
 			}
 		})
@@ -301,15 +304,13 @@ func TestOneOfRequiresExactlyOneObjectBranch(t *testing.T) {
 		branches   any
 		instance   any
 	}{
-		{"not an array", "$: oneOf is not an array", "bad", "x"},
-		{"non-object branch", "$: oneOf branch is not an object", []any{42}, "x"},
-		{"no match", "$: oneOf matched none", []any{stringBranch, integerBranch}, true},
-		{"multiple matches", "$: oneOf matched 2 schemas", []any{stringBranch, stringBranch}, "x"},
+		{"no match", "'oneOf' failed, none matched", []any{stringBranch, integerBranch}, true},
+		{"multiple matches", "subschemas 0, 1 matched", []any{stringBranch, stringBranch}, "x"},
 		{"one match", "", []any{stringBranch, integerBranch}, "x"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := jsonschema.Validate(map[string]any{"oneOf": tt.branches}, tt.instance)
+			err := validate(t, map[string]any{"oneOf": tt.branches}, tt.instance)
 			if tt.want == "" {
 				if err != nil {
 					t.Fatalf("exactly one branch should match: %v", err)
@@ -338,19 +339,19 @@ func TestValidateNestedFailuresCarryLocation(t *testing.T) {
 		body map[string]any
 		want string
 	}{
-		{"const", map[string]any{"status": "bad", "items": []any{1}, "counts": map[string]any{"x": 2}}, "$.config.status: const ok, got bad"},
-		{"missing", map[string]any{"items": []any{1}, "counts": map[string]any{"x": 2}}, `$.config: missing required property "status"`},
-		{"unexpected", map[string]any{"status": "ok", "items": []any{1}, "counts": map[string]any{"x": 2}, "extra": true}, `$.config: property "extra" is not in the schema`},
-		{"array item", map[string]any{"status": "ok", "items": []any{1, "bad"}, "counts": map[string]any{"x": 2}}, "$.config.items[1]"},
-		{"map value", map[string]any{"status": "ok", "items": []any{1}, "counts": map[string]any{"east": "bad"}}, "$.config.counts.east"},
+		{"const", map[string]any{"status": "bad", "items": []any{1}, "counts": map[string]any{"x": 2}}, "/config/status"},
+		{"missing", map[string]any{"items": []any{1}, "counts": map[string]any{"x": 2}}, "missing property 'status'"},
+		{"unexpected", map[string]any{"status": "ok", "items": []any{1}, "counts": map[string]any{"x": 2}, "extra": true}, "additional properties 'extra' not allowed"},
+		{"array item", map[string]any{"status": "ok", "items": []any{1, "bad"}, "counts": map[string]any{"x": 2}}, "/config/items/1"},
+		{"map value", map[string]any{"status": "ok", "items": []any{1}, "counts": map[string]any{"east": "bad"}}, "/config/counts/east"},
 	}
 	valid := map[string]any{"config": map[string]any{"status": "ok", "items": []any{1}, "counts": map[string]any{"x": 2}}}
-	if err := jsonschema.Validate(doc, valid); err != nil {
+	if err := validate(t, doc, valid); err != nil {
 		t.Fatalf("valid nested object: %v", err)
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := jsonschema.Validate(doc, map[string]any{"config": tt.body})
+			err := validate(t, doc, map[string]any{"config": tt.body})
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("Validate error = %v, want %q", err, tt.want)
 			}
@@ -372,7 +373,7 @@ func TestIntegerSchemaAcceptsIntegralNumbersOnly(t *testing.T) {
 		{"json number", json.Number("8")},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			if err := jsonschema.Validate(doc, tt.in); err != nil {
+			if err := validate(t, doc, tt.in); err != nil {
 				t.Fatalf("integral %T(%v) rejected: %v", tt.in, tt.in, err)
 			}
 		})
@@ -388,10 +389,32 @@ func TestIntegerSchemaAcceptsIntegralNumbersOnly(t *testing.T) {
 		{"invalid json number", json.Number("not-a-number")},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			err := jsonschema.Validate(doc, tt.in)
-			if err == nil || !strings.Contains(err.Error(), "$: type") {
-				t.Fatalf("non-integer %T(%v) error = %v", tt.in, tt.in, err)
+			if err := validate(t, doc, tt.in); err == nil {
+				t.Fatalf("non-integer %T(%v) accepted", tt.in, tt.in)
 			}
 		})
 	}
+}
+
+// validate compiles schema and validates inst with the Draft 2020-12 library.
+func validate(t *testing.T, schema map[string]any, inst any) error {
+	t.Helper()
+	raw, err := json.Marshal(schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := santhosh.UnmarshalJSON(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := santhosh.NewCompiler()
+	const loc = "https://binlogviz.test/schema.json"
+	if err := c.AddResource(loc, doc); err != nil {
+		t.Fatal(err)
+	}
+	sch, err := c.Compile(loc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sch.Validate(inst)
 }

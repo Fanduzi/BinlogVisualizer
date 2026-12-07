@@ -13,9 +13,9 @@ a shape's required keys.
 
 | File | Responsibility |
 |------|----------------|
-| `jsonschema.go` | `Of` (reflection walk mirroring `encoding/json`: `json` tags, `omitempty` drops `required`, anonymous struct embeds flatten, `json:"-"` skips), the `jsonschema:"const:<json>"` tag that pins one field's schema to a value, `Union`/`OneOf` composition, `AddVersion`/`Versioned`/`UnionVersioned`/`OneOfVersioned` version-key wiring, `Marshal` (the published file: `$schema` draft, `$id` `binlogviz:schema/<id>`, `title`), and `Validate` (the first place an instance disagrees). |
-| `jsonschema_test.go` | Verifies the generated schema matches `encoding/json`'s output and rejects field drift, empty `required` is omitted, `Union` keeps only shared required keys, and `OneOf` keeps each branch's own. |
-| `jsonschema_contract_test.go` | Checks rich encoded objects, rejection paths, composition and version documents, and nested validation errors. |
+| `jsonschema.go` | `Of` (reflection walk mirroring `encoding/json`: `json` tags, `omitempty` drops `required`, anonymous struct embeds flatten, `json:"-"` skips), the `jsonschema:"const:<json>"` tag that pins one field's schema to a value, `Union`/`OneOf` composition, `AddVersion`/`Versioned`/`UnionVersioned`/`OneOfVersioned` version-key wiring, and `Marshal` (the published file: `$schema` draft, `$id` `binlogviz:schema/<id>`, `title`). |
+| `jsonschema_test.go` | Verifies the generated schema matches `encoding/json`'s output and rejects field drift, empty `required` is omitted, `Union` keeps only shared required keys, and `OneOf` keeps each branch's own. Instances are validated with `github.com/santhosh-tekuri/jsonschema/v6`. |
+| `jsonschema_contract_test.go` | Checks rich encoded objects, rejection paths, composition and version documents, and nested validation errors through the Draft 2020-12 library. |
 
 ## Interfaces
 
@@ -26,7 +26,6 @@ a shape's required keys.
 | `AddVersion(doc, key, version) error` | Records `key` as a required integer `const` — the version field already on the struct, or the key `jsonout.Marshal` injects. |
 | `Versioned(v, id, key, version)` / `UnionVersioned(id, key, version, parts...)` / `OneOfVersioned(id, key, version, parts...)` | Schema plus the required integer version key, rendered as the published file. `OneOf` keeps each branch's own `required` for shapes that share none. |
 | `Marshal(doc, id) ([]byte, error)` | The published document: draft 2020-12 `$schema`, `$id`, `title`, closed `additionalProperties`, `required` omitted when empty. |
-| `Validate(schema, inst) error` | The first place `inst` disagrees: type, `const`, a missing required property, a property the closed object does not name, or array items. A `oneOf` matches exactly one branch. Keywords this package does not emit are ignored. |
 
 ## Dependencies
 

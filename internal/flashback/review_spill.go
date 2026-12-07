@@ -24,8 +24,8 @@ type clashRec struct {
 	lit    string
 }
 
-// clashHit is the contradiction GenImages reports for one column:
-// firstSeq is the earliest image of that key, lit is the later value.
+// clashHit is the contradiction the review reports for one column: firstSeq
+// is the earliest image of that key, lit is the later value.
 type clashHit struct {
 	firstSeq uint64
 	clashSeq uint64
@@ -88,7 +88,7 @@ func (s *clashSpill) close() {
 	s.files = nil
 }
 
-// hits returns, for each bucket and column, the clash GenImages would report.
+// hits returns, for each bucket and column, the clash the review reports.
 func (s *clashSpill) hits() (map[uint32]map[uint32]clashHit, error) {
 	if err := s.flush(); err != nil {
 		return nil, err

@@ -165,27 +165,22 @@ func TestNilMapTransactionIsConsumerSafe(t *testing.T) {
 		{TxnKey: "with-txn", StartTime: base, Tables: map[string]int{"a": 1}, Operations: map[string]int{"INSERT": 1}},
 	}
 
-	// These consumers must not panic on nil maps
-	t.Run("BuildPatterns", func(t *testing.T) {
-		patterns := BuildPatterns(txns)
-		if len(patterns) == 0 {
-			t.Fatal("expected at least one pattern")
-		}
-	})
-
-	t.Run("SelectWidestTransactions", func(t *testing.T) {
-		wide := SelectWidestTransactions(txns, 5)
-		if len(wide) == 0 {
-			t.Fatal("expected at least one widest transaction")
-		}
-	})
-
-	t.Run("SelectDiagnosticTransactions", func(t *testing.T) {
-		byRows, byDur := SelectDiagnosticTransactions(txns, 5)
-		if len(byRows) == 0 || len(byDur) == 0 {
-			t.Fatal("expected diagnostic transactions")
-		}
-	})
+	// The report aggregator's pattern and diagnostic builders must not panic
+	// on nil maps.
+	agg := NewReportAggregator(DefaultOptions())
+	for _, txn := range txns {
+		consumeCompleteTransaction(agg, txn)
+	}
+	snapshot := agg.Snapshot()
+	if len(snapshot.Patterns) == 0 {
+		t.Fatal("expected at least one pattern")
+	}
+	if len(snapshot.Diagnostics.WidestTransactions) == 0 {
+		t.Fatal("expected at least one widest transaction")
+	}
+	if len(snapshot.Diagnostics.LargestTransactions) == 0 || len(snapshot.Diagnostics.LongestTransactions) == 0 {
+		t.Fatal("expected diagnostic transactions")
+	}
 }
 
 func analyzerPersistenceFixture(base time.Time) []model.NormalizedEvent {

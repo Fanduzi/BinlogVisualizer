@@ -13,7 +13,7 @@ func TestDiscoverCleanupFindsArtifactOrphansByDefault(t *testing.T) {
 	createTestArtifacts(t, outputDir, manifest.SnapshotDir, manifest.Steps)
 	createCleanOrphans(t, outputDir, manifest.SnapshotDir)
 
-	result, err := DiscoverCleanCandidates(outputDir, manifest, false)
+	result, err := discoverClean(outputDir, manifest, false)
 	if err != nil {
 		t.Fatalf("discover cleanup: %v", err)
 	}
@@ -44,7 +44,7 @@ func TestDiscoverCleanupIncludesSnapshotsWhenRequested(t *testing.T) {
 	createTestArtifacts(t, outputDir, manifest.SnapshotDir, manifest.Steps)
 	createCleanOrphans(t, outputDir, manifest.SnapshotDir)
 
-	result, err := DiscoverCleanCandidates(outputDir, manifest, true)
+	result, err := discoverClean(outputDir, manifest, true)
 	if err != nil {
 		t.Fatalf("discover cleanup: %v", err)
 	}
@@ -66,7 +66,7 @@ func TestDiscoverCleanupIgnoresMissingSnapshotDirectory(t *testing.T) {
 	createCleanArtifactOrphans(t, outputDir)
 	ledgerStale(t, outputDir, LedgerArtifact, "compare/stale-report.json")
 
-	result, err := DiscoverCleanCandidates(outputDir, manifest, true)
+	result, err := discoverClean(outputDir, manifest, true)
 	if err != nil {
 		t.Fatalf("discover cleanup: %v", err)
 	}
@@ -81,7 +81,7 @@ func TestApplyCleanupDeletesArtifactOrphans(t *testing.T) {
 	createTestArtifacts(t, outputDir, manifest.SnapshotDir, manifest.Steps)
 	createCleanOrphans(t, outputDir, manifest.SnapshotDir)
 
-	result, err := DiscoverCleanCandidates(outputDir, manifest, false)
+	result, err := discoverClean(outputDir, manifest, false)
 	if err != nil {
 		t.Fatalf("discover cleanup: %v", err)
 	}
@@ -127,7 +127,7 @@ func TestApplyCleanupDeletesSnapshotOrphansWhenIncluded(t *testing.T) {
 	createTestArtifacts(t, outputDir, manifest.SnapshotDir, manifest.Steps)
 	createCleanOrphans(t, outputDir, manifest.SnapshotDir)
 
-	result, err := DiscoverCleanCandidates(outputDir, manifest, true)
+	result, err := discoverClean(outputDir, manifest, true)
 	if err != nil {
 		t.Fatalf("discover cleanup: %v", err)
 	}
@@ -153,7 +153,7 @@ func TestApplyCleanupRecordsSkippedDeletionFailures(t *testing.T) {
 	createTestArtifacts(t, outputDir, manifest.SnapshotDir, manifest.Steps)
 	createCleanOrphans(t, outputDir, manifest.SnapshotDir)
 
-	result, err := DiscoverCleanCandidates(outputDir, manifest, false)
+	result, err := discoverClean(outputDir, manifest, false)
 	if err != nil {
 		t.Fatalf("discover cleanup: %v", err)
 	}
@@ -277,4 +277,9 @@ func createCleanArtifactOrphans(t *testing.T, outputDir string) {
 			t.Fatalf("write %s: %v", path, err)
 		}
 	}
+}
+
+// discoverClean is DiscoverCleanCandidatesWithOptions without --force.
+func discoverClean(outputDir string, manifest Manifest, includeSnapshots bool) (CleanResult, error) {
+	return DiscoverCleanCandidatesWithOptions(outputDir, manifest, CleanOptions{IncludeSnapshots: includeSnapshots})
 }

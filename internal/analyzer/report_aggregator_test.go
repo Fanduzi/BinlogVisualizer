@@ -59,9 +59,6 @@ func TestReportAggregatorMatchesExistingTransactionDerivedOutputs(t *testing.T) 
 	}
 	snapshot := agg.Snapshot()
 
-	expectedPatterns := BuildPatterns(txns)
-	expectedLargest, expectedLongest := SelectDiagnosticTransactions(txns, 5)
-
 	if snapshot.Summary.TotalTransactions != len(txns) {
 		t.Fatalf("total transactions = %d, want %d", snapshot.Summary.TotalTransactions, len(txns))
 	}
@@ -71,17 +68,17 @@ func TestReportAggregatorMatchesExistingTransactionDerivedOutputs(t *testing.T) 
 	if snapshot.Warnings != 1 {
 		t.Fatalf("warnings = %d, want 1", snapshot.Warnings)
 	}
-	if len(snapshot.Patterns) != len(expectedPatterns) {
-		t.Fatalf("patterns = %d, want %d", len(snapshot.Patterns), len(expectedPatterns))
+	if len(snapshot.Patterns) != 2 {
+		t.Fatalf("patterns = %d, want 2", len(snapshot.Patterns))
 	}
-	if snapshot.Patterns[0].PatternKey != expectedPatterns[0].PatternKey {
-		t.Fatalf("top pattern = %q, want %q", snapshot.Patterns[0].PatternKey, expectedPatterns[0].PatternKey)
+	if want := "tables=shop.items+shop.orders|ops=UPDATE|shape=large"; snapshot.Patterns[0].PatternKey != want {
+		t.Fatalf("top pattern = %q, want %q", snapshot.Patterns[0].PatternKey, want)
 	}
-	if snapshot.Diagnostics.LargestTransactions[0].TxnKey != expectedLargest[0].TxnKey {
-		t.Fatalf("largest txn = %q, want %q", snapshot.Diagnostics.LargestTransactions[0].TxnKey, expectedLargest[0].TxnKey)
+	if snapshot.Diagnostics.LargestTransactions[0].TxnKey != "txn-2" {
+		t.Fatalf("largest txn = %q, want txn-2", snapshot.Diagnostics.LargestTransactions[0].TxnKey)
 	}
-	if snapshot.Diagnostics.LongestTransactions[0].TxnKey != expectedLongest[0].TxnKey {
-		t.Fatalf("longest txn = %q, want %q", snapshot.Diagnostics.LongestTransactions[0].TxnKey, expectedLongest[0].TxnKey)
+	if snapshot.Diagnostics.LongestTransactions[0].TxnKey != "txn-2" {
+		t.Fatalf("longest txn = %q, want txn-2", snapshot.Diagnostics.LongestTransactions[0].TxnKey)
 	}
 	if len(snapshot.Timeseries.TxnSizeSeriesSummary.Buckets) == 0 {
 		t.Fatal("expected transaction size histogram buckets")
@@ -111,8 +108,8 @@ func TestReportAggregatorDoesNotRetainAllTransactions(t *testing.T) {
 		t.Fatalf("largest transactions retained %d, want <= 5", len(snapshot.Diagnostics.LargestTransactions))
 	}
 	for _, reps := range agg.patternRepTxns {
-		if reps.len() > maxRepresentativeTxns {
-			t.Fatalf("pattern reps retained %d, want <= %d", reps.len(), maxRepresentativeTxns)
+		if kept := len(reps.sorted()); kept > maxRepresentativeTxns {
+			t.Fatalf("pattern reps retained %d, want <= %d", kept, maxRepresentativeTxns)
 		}
 	}
 }
@@ -321,30 +318,35 @@ func TestReportAggregatorPatternParity(t *testing.T) {
 	}
 	snapshot := agg.Snapshot()
 
-	expected := BuildPatterns(txns)
-
-	if len(snapshot.Patterns) != len(expected) {
-		t.Fatalf("pattern count = %d, want %d", len(snapshot.Patterns), len(expected))
+	want := []struct {
+		key   string
+		rows  int
+		txns  int
+		share float64
+	}{
+		{"tables=shop.items|ops=UPDATE|shape=large", 100, 1, 100.0 / 260},
+		{"tables=shop.orders|ops=INSERT|shape=large", 80, 2, 80.0 / 260},
+		{"tables=shop.orders|ops=UPDATE|shape=large", 80, 1, 80.0 / 260},
 	}
-	for i, got := range snapshot.Patterns {
-		want := expected[i]
-		if got.PatternKey != want.PatternKey {
-			t.Errorf("pattern[%d] key = %q, want %q", i, got.PatternKey, want.PatternKey)
+	if len(snapshot.Patterns) != len(want) {
+		t.Fatalf("pattern count = %d, want %d", len(snapshot.Patterns), len(want))
+	}
+	for i, w := range want {
+		got := snapshot.Patterns[i]
+		if got.PatternKey != w.key {
+			t.Errorf("pattern[%d] key = %q, want %q", i, got.PatternKey, w.key)
 		}
-		if got.TotalRows != want.TotalRows {
-			t.Errorf("pattern[%d] TotalRows = %d, want %d", i, got.TotalRows, want.TotalRows)
+		if got.TotalRows != w.rows || got.TxnCount != w.txns {
+			t.Errorf("pattern[%d] rows/count = %d/%d, want %d/%d", i, got.TotalRows, got.TxnCount, w.rows, w.txns)
 		}
-		if got.TxnCount != want.TxnCount {
-			t.Errorf("pattern[%d] TxnCount = %d, want %d", i, got.TxnCount, want.TxnCount)
+		if got.AvgRowsPerTxn != float64(w.rows)/float64(w.txns) {
+			t.Errorf("pattern[%d] AvgRowsPerTxn = %f, want %f", i, got.AvgRowsPerTxn, float64(w.rows)/float64(w.txns))
 		}
-		if got.AvgRowsPerTxn != want.AvgRowsPerTxn {
-			t.Errorf("pattern[%d] AvgRowsPerTxn = %f, want %f", i, got.AvgRowsPerTxn, want.AvgRowsPerTxn)
+		if got.ShareOfRows != w.share {
+			t.Errorf("pattern[%d] ShareOfRows = %f, want %f", i, got.ShareOfRows, w.share)
 		}
-		if got.ShareOfRows != want.ShareOfRows {
-			t.Errorf("pattern[%d] ShareOfRows = %f, want %f", i, got.ShareOfRows, want.ShareOfRows)
-		}
-		if got.ShareOfTransactions != want.ShareOfTransactions {
-			t.Errorf("pattern[%d] ShareOfTransactions = %f, want %f", i, got.ShareOfTransactions, want.ShareOfTransactions)
+		if want := float64(w.txns) / 4; got.ShareOfTransactions != want {
+			t.Errorf("pattern[%d] ShareOfTransactions = %f, want %f", i, got.ShareOfTransactions, want)
 		}
 	}
 }
@@ -380,23 +382,16 @@ func TestReportAggregatorTopSelectorParity(t *testing.T) {
 	}
 	snapshot := agg.Snapshot()
 
-	expectedLargest, expectedLongest := SelectDiagnosticTransactions(txns, 5)
-	expectedWidest := SelectWidestTransactions(txns, 5)
-
-	assertTxnKeys := func(t *testing.T, name string, got, want []model.Transaction) {
+	assertTxnKeys := func(t *testing.T, name string, got []model.Transaction, want ...string) {
 		t.Helper()
-		if len(got) != len(want) {
-			t.Fatalf("%s count = %d, want %d", name, len(got), len(want))
-		}
-		for i := range got {
-			if got[i].TxnKey != want[i].TxnKey {
-				t.Errorf("%s[%d] = %q, want %q", name, i, got[i].TxnKey, want[i].TxnKey)
-			}
+		keys := txnKeys(got)
+		if !reflect.DeepEqual(keys, want) {
+			t.Errorf("%s = %v, want %v", name, keys, want)
 		}
 	}
-	assertTxnKeys(t, "largest", snapshot.Diagnostics.LargestTransactions, expectedLargest)
-	assertTxnKeys(t, "longest", snapshot.Diagnostics.LongestTransactions, expectedLongest)
-	assertTxnKeys(t, "widest", snapshot.Diagnostics.WidestTransactions, expectedWidest)
+	assertTxnKeys(t, "largest", snapshot.Diagnostics.LargestTransactions, "txn-c", "txn-a", "txn-b", "txn-d")
+	assertTxnKeys(t, "longest", snapshot.Diagnostics.LongestTransactions, "txn-b", "txn-c", "txn-a", "txn-d")
+	assertTxnKeys(t, "widest", snapshot.Diagnostics.WidestTransactions, "txn-b", "txn-c", "txn-a", "txn-d")
 }
 
 func TestReportAggregatorWarningsCount(t *testing.T) {

@@ -164,12 +164,6 @@ func (m *matchedGTIDSet) repeatWithoutForm() bool {
 	return false
 }
 
-// observe records the GTID of an unmatched transaction (or one whose
-// evidence is not kept) read from the input; see read.
-func (m *matchedGTIDSet) observe(identity string) error {
-	return m.read(identity, false)
-}
-
 // read records the GTID of a transaction read from the input, matched or
 // not, so a MariaDB domain knows whether a sequence number repeats; with keep
 // it also adds the identity as a matched transaction, in the same step, so a

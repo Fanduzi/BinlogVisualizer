@@ -32,11 +32,6 @@ func NewDDLAggregator() *DDLAggregator {
 	return &DDLAggregator{}
 }
 
-// ParseDDLStatement normalizes a supported DDL statement and extracts object metadata.
-func ParseDDLStatement(sql string) (DDLStatement, bool) {
-	return parseDDLStatement(sql, mysqlexpr.Dialect{})
-}
-
 func parseDDLStatement(sql string, d mysqlexpr.Dialect) (DDLStatement, bool) {
 	trimmed := strings.TrimSpace(sql)
 	if trimmed == "" || !hasSupportedDDLPrefix(trimmed) {

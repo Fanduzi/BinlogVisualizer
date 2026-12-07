@@ -8,11 +8,6 @@ import (
 	"binlogviz/internal/model"
 )
 
-// HotIntervalEvidence formats bucket and DDL context for one hot minute.
-func HotIntervalEvidence(bucket model.MinuteBucket, ddlEvents []model.DDLEvent) []string {
-	return hotIntervalEvidenceWithDDLs(bucket, matchingDDLEventsForMinute(bucket.Minute, ddlEvents))
-}
-
 func hotIntervalEvidenceWithDDLs(bucket model.MinuteBucket, ddlEvents []model.DDLEvent) []string {
 	evidence := []string{
 		fmt.Sprintf("rows=%d", bucket.TotalRows),
@@ -24,20 +19,6 @@ func hotIntervalEvidenceWithDDLs(bucket model.MinuteBucket, ddlEvents []model.DD
 		evidence = append(evidence, fmt.Sprintf("ddl=%s %s.%s @ %s", ddl.Operation, ddl.Schema, ddl.Table, ddl.BinlogPath))
 	}
 	return evidence
-}
-
-func matchingDDLEventsForMinute(minute time.Time, ddlEvents []model.DDLEvent) []model.DDLEvent {
-	if len(ddlEvents) == 0 {
-		return nil
-	}
-	minute = truncateToMinute(minute)
-	var out []model.DDLEvent
-	for _, ddl := range ddlEvents {
-		if truncateToMinute(ddl.Timestamp).Equal(minute) {
-			out = append(out, ddl)
-		}
-	}
-	return out
 }
 
 // BuildFindingsFromAlerts converts persisted alerts into richer finding payloads.
@@ -122,34 +103,6 @@ func indexDDLEventsByMinute(ddlEvents []model.DDLEvent) map[time.Time][]model.DD
 	return out
 }
 
-// SelectDiagnosticTransactions returns the top N transactions ranked by rows and duration.
-func SelectDiagnosticTransactions(txns []model.Transaction, limit int) ([]model.Transaction, []model.Transaction) {
-	if limit <= 0 || len(txns) == 0 {
-		return nil, nil
-	}
-
-	byRows := topTransactions(txns, limit, func(left, right model.Transaction) bool {
-		if left.TotalRows != right.TotalRows {
-			return left.TotalRows > right.TotalRows
-		}
-		if left.BinlogBytes != right.BinlogBytes {
-			return left.BinlogBytes > right.BinlogBytes
-		}
-		return left.TxnKey < right.TxnKey
-	})
-
-	byDuration := topTransactions(txns, limit, func(left, right model.Transaction) bool {
-		if left.Duration != right.Duration {
-			return left.Duration > right.Duration
-		}
-		if left.TotalRows != right.TotalRows {
-			return left.TotalRows > right.TotalRows
-		}
-		return left.TxnKey < right.TxnKey
-	})
-	return byRows, byDuration
-}
-
 // SelectHotIntervals returns the top N minute buckets by total row volume.
 func SelectHotIntervals(minutes []model.MinuteBucket, limit int) []model.MinuteBucket {
 	if limit <= 0 || len(minutes) == 0 {
@@ -164,25 +117,6 @@ func SelectHotIntervals(minutes []model.MinuteBucket, limit int) []model.MinuteB
 			return left.EventCount > right.EventCount
 		}
 		return left.Minute.Before(right.Minute)
-	})
-}
-
-// SelectWidestTransactions returns the top N transactions ranked by number of distinct tables touched.
-func SelectWidestTransactions(txns []model.Transaction, limit int) []model.Transaction {
-	if limit <= 0 || len(txns) == 0 {
-		return nil
-	}
-
-	return topTransactions(txns, limit, func(left, right model.Transaction) bool {
-		wi := len(left.Tables)
-		wj := len(right.Tables)
-		if wi != wj {
-			return wi > wj
-		}
-		if left.TotalRows != right.TotalRows {
-			return left.TotalRows > right.TotalRows
-		}
-		return left.TxnKey < right.TxnKey
 	})
 }
 
