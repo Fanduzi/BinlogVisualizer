@@ -4,8 +4,10 @@ package trend
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	comparepkg "binlogviz/internal/compare"
+	"binlogviz/internal/displaytz"
 	"binlogviz/internal/i18n"
 )
 
@@ -14,6 +16,11 @@ func signedTrendDelta(n int) string {
 }
 
 func RenderText(result Result) (string, error) {
+	return RenderTextIn(result, nil)
+}
+
+// RenderTextIn is RenderText with a display zone for rendered timestamps.
+func RenderTextIn(result Result, loc *time.Location) (string, error) {
 	var b strings.Builder
 
 	fmt.Fprintf(&b, "%s", i18n.T("report.text.trend.summary"))
@@ -72,7 +79,7 @@ func RenderText(result Result) (string, error) {
 	fmt.Fprintf(&b, "%s", i18n.T("report.text.trend.orderedPoints"))
 	for _, point := range result.Points {
 		fmt.Fprintf(&b, "- %s | %s | rows=%d txns=%d events=%d alerts=%d",
-			point.Window.StartTime,
+			displaytz.Stored(point.Window.StartTime, loc),
 			formatSnapshotDisplay(point.Snapshot),
 			point.Summary.TotalRows,
 			point.Summary.TotalTransactions,

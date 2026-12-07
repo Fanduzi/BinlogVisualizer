@@ -163,6 +163,9 @@ func TestBuildComparePatternDrilldownsUsesCompareScopedWording(t *testing.T) {
 	if got[0].WhySelected == "" {
 		t.Fatal("why_selected must not be empty")
 	}
+	if points := got[0].KeyPoints; len(points) != 2 || points[0].Summary != "rows 200→2200 (+2000)" || points[1].Summary != "txns 20→200 (+180)" {
+		t.Fatalf("expected distinct row and transaction context, got %+v", points)
+	}
 	for _, kp := range got[0].KeyPoints {
 		if kp.Label == "" || kp.Summary == "" {
 			t.Errorf("key_point has empty label or summary: %+v", kp)

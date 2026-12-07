@@ -22,6 +22,21 @@ func TestRootCommandRegistersTrendCommand(t *testing.T) {
 	}
 }
 
+func TestTrendTextUsesRequestedTimezoneForOrderedPoints(t *testing.T) {
+	dir := t.TempDir()
+	writeSnapshotFixture(t, dir, "first", trendSnapshotFixtureJSON(trendSnapshotFixture{Name: "first", StartTime: "2026-03-20T10:00:00Z"}))
+	writeSnapshotFixture(t, dir, "last", trendSnapshotFixtureJSON(trendSnapshotFixture{Name: "last", StartTime: "2026-03-21T11:00:00Z"}))
+	code, out, stderr := runRoot(t, "trend", "first", "last", "--snapshot-dir", dir, "--tz", "Asia/Kolkata")
+	if code != 0 {
+		t.Fatalf("trend --tz exit %d: %s", code, stderr)
+	}
+	for _, want := range []string{"2026-03-20T15:30:00+05:30 | first", "2026-03-21T16:30:00+05:30 | last"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing ordered point %q in %s", want, out)
+		}
+	}
+}
+
 func TestTrendCommandRequiresAtLeastTwoSnapshots(t *testing.T) {
 	dir := t.TempDir()
 	writeSnapshotFixture(t, dir, "only_one", trendSnapshotFixtureJSON(trendSnapshotFixture{

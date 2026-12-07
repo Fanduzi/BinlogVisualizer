@@ -223,6 +223,17 @@ func TestBuildTrendEvidenceRefs_RisingPatternHasRef(t *testing.T) {
 	}
 }
 
+func TestTopTableIncreaseChoosesLargestGrowthAfterDecline(t *testing.T) {
+	finding := topTableIncreaseFinding([]TableTrend{
+		{Schema: "shop", Table: "shrinking", DeltaRows: -1000},
+		{Schema: "shop", Table: "growing", FirstRows: 100, LastRows: 400, DeltaRows: 300},
+		{Schema: "shop", Table: "slow_growth", DeltaRows: 200},
+	})
+	if finding == nil || finding.Evidence["table"] != "shop.growing" || finding.Evidence["delta_rows"] != 300 {
+		t.Fatalf("expected the largest positive table movement, got %+v", finding)
+	}
+}
+
 func TestBuildTrendEvidenceRefs_TableTrendHasRef(t *testing.T) {
 	result := buildTestResult(3, []testPatternPoint{
 		{"p1", "payments.update", 1000, 0.3, 1500, 0.5},

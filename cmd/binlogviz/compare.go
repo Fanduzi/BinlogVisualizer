@@ -78,7 +78,7 @@ func newCompareCommand() *cobra.Command {
 func renderCompare(result comparepkg.CompareResult, format string, loc *time.Location) (string, error) {
 	switch format {
 	case "text":
-		return comparepkg.RenderText(result)
+		return comparepkg.RenderTextIn(result, loc)
 	case "json":
 		return comparepkg.RenderJSON(result)
 	case "html":

@@ -261,7 +261,6 @@ const trendHTMLTemplateHead = `<!DOCTYPE html>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>{{t "report.html.trend.title"}}</title>
-<script>{{.EChartsJS}}</script>
 <style>
 `
 
@@ -845,6 +844,7 @@ const trendHTMLTemplateTail = `
   </svg>
 </button>
 
+<script>{{.EChartsJS}}</script>
 <script>
   const labels = {{.LabelsJSON}};
   const rows = {{.RowsJSON}};
@@ -1157,7 +1157,7 @@ const trendHTMLTemplateTail = `
             : (value) => (Number(value) * 100).toFixed(1) + '%'
         },
         dataZoom: [{ type: 'inside', zoomOnMouseWheel: true, moveOnMouseMove: true }],
-        legend: { type: 'scroll', bottom: 0, textStyle: { color: '#e5eefc' } },
+        legend: { type: 'scroll', bottom: 0, textStyle: { color: text } },
         grid: { left: 50, right: 24, top: 24, bottom: 72 },
         xAxis: { type: 'category', data: labels, axisLabel: { color: muted } },
         yAxis: {
@@ -1217,15 +1217,12 @@ const trendHTMLTemplateTail = `
 
   function setTheme(name) {
     document.documentElement.setAttribute('data-theme', name);
-    localStorage.setItem('bvtheme', name);
+    try { localStorage.setItem('bvtheme', name); } catch (e) {}
     document.querySelectorAll('.theme-btn').forEach(function(b) {
       b.classList.toggle('active', b.getAttribute('data-t') === name);
     });
     renderTrendCharts();
     if (patternChart) {
-      var activeViewBtn = document.querySelector('[data-pattern-view][aria-pressed="true"]');
-      var view = activeViewBtn ? activeViewBtn.dataset.patternView : 'share';
-      const metricKey = view === 'rows' ? 'rows' : 'share_of_rows';
       const muted = cssVar('--muted') || '#94a3b8';
       const border = cssVar('--border') || '#1d2844';
       const text = cssVar('--text') || '#e5eefc';
@@ -1241,8 +1238,9 @@ const trendHTMLTemplateTail = `
     btn.addEventListener('click', function() { setTheme(btn.getAttribute('data-t')); });
   });
 
-  var savedTheme = localStorage.getItem('bvtheme') || 'nebula';
-  setTheme(savedTheme);
+  var savedTheme;
+  try { savedTheme = localStorage.getItem('bvtheme'); } catch (e) {}
+  setTheme(savedTheme || 'nebula');
 
   // Back to Top button listener
   var backToTopBtn = document.getElementById('btn-back-to-top');

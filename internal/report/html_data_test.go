@@ -137,6 +137,22 @@ func TestBuildHTMLFileSegments_ThroughputSeriesAligned(t *testing.T) {
 	}
 }
 
+func TestFmtIntHTMLGroupsNegativeNumbers(t *testing.T) {
+	for input, want := range map[int]string{-12: "-12", -999: "-999", -1000: "-1,000", -123456: "-123,456", 123456: "123,456"} {
+		if got := fmtIntHTML(input); got != want {
+			t.Errorf("fmtIntHTML(%d) = %q, want %q", input, got, want)
+		}
+	}
+}
+
+func TestBuildHTMLThreadsFormatsBytesLikeTables(t *testing.T) {
+	var d htmlReportData
+	buildHTMLThreads(&d, model.AnalysisResult{Threads: []model.ThreadStats{{BinlogBytes: 1024}}}, DefaultOptions())
+	if got := d.Threads[0].Bytes; got != "1.0 KB" {
+		t.Fatalf("thread bytes = %q, want 1.0 KB", got)
+	}
+}
+
 // The Top Threads table renders a column only when at least one listed thread
 // carries a value for it; the flags must track presence, not row count.
 func TestBuildHTMLThreads_ColumnFlagsFollowData(t *testing.T) {

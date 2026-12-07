@@ -246,8 +246,8 @@ func TestRenderHTMLTopTablesExposeInlineActivityPanel(t *testing.T) {
 	for _, token := range []string{
 		`data-table-key="shop.orders"`,
 		`table-detail-panel`,
-		`chart-table-activity-shop-orders`,
-		`chart-table-ops-shop-orders`,
+		`chart-table-activity-73686f702e6f7264657273`,
+		`chart-table-ops-73686f702e6f7264657273`,
 		`window.tableActivitySeries =`,
 	} {
 		if !strings.Contains(out, token) {

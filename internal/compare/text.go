@@ -16,6 +16,11 @@ func signedDelta(n int) string {
 }
 
 func RenderText(result CompareResult) (string, error) {
+	return RenderTextIn(result, nil)
+}
+
+// RenderTextIn is RenderText with a display zone for rendered timestamps.
+func RenderTextIn(result CompareResult, loc *time.Location) (string, error) {
 	var b strings.Builder
 
 	fmt.Fprintf(&b, "%s", i18n.T("report.text.compare.summary"))
@@ -31,10 +36,10 @@ func RenderText(result CompareResult) (string, error) {
 	}
 	fmt.Fprint(&b, i18n.Tf("report.text.compare.currentLabel", map[string]any{"Value": result.CurrentLabel}))
 	fmt.Fprint(&b, i18n.Tf("report.text.compare.baselineLabel", map[string]any{"Value": result.BaselineLabel}))
-	if window := formatSnapshotWindow(result.CurrentSnapshot); window != "" {
+	if window := formatSnapshotWindowIn(result.CurrentSnapshot, loc); window != "" {
 		fmt.Fprint(&b, i18n.Tf("report.text.compare.currentWindow", map[string]any{"Value": window}))
 	}
-	if window := formatSnapshotWindow(result.BaselineSnapshot); window != "" {
+	if window := formatSnapshotWindowIn(result.BaselineSnapshot, loc); window != "" {
 		fmt.Fprint(&b, i18n.Tf("report.text.compare.baselineWindow", map[string]any{"Value": window}))
 	}
 	if inputMode := formatSnapshotInputMode(result.CurrentSnapshot); inputMode != "" {
@@ -205,10 +210,6 @@ func formatTxnSide(table, op string, rows int) string {
 	return strings.Join(parts, " ")
 }
 
-func formatSnapshotWindow(snapshot *InputSnapshot) string {
-	return formatSnapshotWindowIn(snapshot, nil)
-}
-
 func formatSnapshotWindowIn(snapshot *InputSnapshot, loc *time.Location) string {
 	if snapshot == nil {
 		return ""
@@ -263,6 +264,9 @@ func formatSnapshotFilters(snapshot *InputSnapshot) string {
 
 func formatScopeFilters(filters InputSnapshotFilters) string {
 	parts := make([]string, 0, 4)
+	if len(filters.DML) > 0 {
+		parts = append(parts, "dml="+strings.Join(filters.DML, ","))
+	}
 	if len(filters.IncludeSchemas) > 0 {
 		parts = append(parts, "include_schema="+strings.Join(filters.IncludeSchemas, ","))
 	}
@@ -334,6 +338,9 @@ func FormatComparabilityEvidence(evidence ComparabilityEvidence) string {
 
 func formatSelection(selection InputSelection) string {
 	parts := make([]string, 0, 8)
+	if len(selection.ThreadIDs) > 0 {
+		parts = append(parts, fmt.Sprintf("thread_ids=%v", selection.ThreadIDs))
+	}
 	if selection.RequestedStartPosition != nil {
 		parts = append(parts, fmt.Sprintf("requested_start_position=%d", *selection.RequestedStartPosition))
 	}

@@ -58,6 +58,29 @@ func TestRenderHTMLIncludesCompareSections(t *testing.T) {
 	}
 }
 
+func TestRenderHTMLPlotsGoDurationSeconds(t *testing.T) {
+	out, err := RenderHTML(CompareResult{DiagnosticsDelta: DiagnosticsDelta{
+		TxnDiagnostics: TxnDiagnosticDelta{LongestTxnDelta: TxnDurationCompare{
+			BaselineDuration: "250µs", CurrentDuration: "1.5ms",
+		}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`"baseline_seconds":0.00025`,
+		`"current_seconds":0.0015`,
+		`window.compareTxnDiagnostics.longest_txn.baseline_seconds`,
+		`window.compareTxnDiagnostics.longest_txn.current_seconds`,
+		`>250µs</td>`,
+		`>1.5ms</td>`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing duration chart data or displayed duration %q", want)
+		}
+	}
+}
+
 func TestRenderHTMLShowsInputAndCountedBytesForBothSides(t *testing.T) {
 	current := InputReport{
 		Diagnostics: InputDiagnostics{

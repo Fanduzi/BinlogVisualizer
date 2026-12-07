@@ -45,6 +45,19 @@ func TestRenderHTMLShowsNeutralDDLStateInsteadOfHealthyState(t *testing.T) {
 	}
 }
 
+func TestRenderHTMLShowsDiagnosticFindingsWithoutAlerts(t *testing.T) {
+	const message = "A diagnostic finding without a corresponding alert"
+	out, err := RenderHTML(model.AnalysisResult{Diagnostics: model.Diagnostics{
+		Findings: []model.Finding{{Severity: "warning", Message: message}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(out, message) != 2 || !strings.Contains(out, `class="alert-badge badge-WARN">WARN`) {
+		t.Fatal("expected the warning in both the executive summary and the full findings section")
+	}
+}
+
 func TestRenderHTMLKeepsHealthyStateWithoutDDL(t *testing.T) {
 	out, err := RenderHTML(model.AnalysisResult{})
 	if err != nil {

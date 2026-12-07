@@ -38,7 +38,11 @@ func buildHTMLData(result model.AnalysisResult, opts Options, echartsJS string, 
 	tables, omittedTables := limitTablesForDisplay(result.Tables, opts.TopTables)
 	buildHTMLTables(&d, result, opts, tables, omittedTables)
 	buildHTMLThreads(&d, result, opts)
-	buildHTMLAlerts(&d, result.Alerts)
+	if len(result.Alerts) > 0 {
+		buildHTMLAlerts(&d, result.Alerts)
+	} else {
+		buildHTMLFindings(&d, result.Diagnostics.Findings)
+	}
 	buildHTMLDDLEvents(&d, result, opts)
 	buildHTMLHotRows(&d, result, opts)
 	buildHTMLScopeNotes(&d, result, opts)
@@ -141,7 +145,7 @@ func buildHTMLThreads(d *htmlReportData, result model.AnalysisResult, opts Optio
 			Schema: formatThreadSchemas(thread),
 			Rows:   thread.TotalRows,
 			Events: thread.EventCount,
-			Bytes:  formatByteSize(thread.BinlogBytes),
+			Bytes:  formatFileSize(thread.BinlogBytes),
 			Txns:   thread.TxnCount,
 			Share:  fmt.Sprintf("%.1f%%", thread.Share*100),
 		}
@@ -198,6 +202,14 @@ func buildHTMLAlerts(d *htmlReportData, alerts []model.Alert) {
 		topLimit = maxTopAlerts
 	}
 	d.TopAlerts = d.Alerts[:topLimit]
+}
+
+func buildHTMLFindings(d *htmlReportData, findings []model.Finding) {
+	alerts := make([]model.Alert, 0, len(findings))
+	for _, finding := range findings {
+		alerts = append(alerts, model.Alert{Severity: finding.Severity, Message: finding.Message})
+	}
+	buildHTMLAlerts(d, alerts)
 }
 
 func buildHTMLDDLEvents(d *htmlReportData, result model.AnalysisResult, opts Options) {
@@ -479,8 +491,9 @@ func buildHTMLTableActivitySeries(points []model.TableActivityPoint, opts Option
 		UpdateRows: make([]int, 0, len(points)),
 		DeleteRows: make([]int, 0, len(points)),
 	}
+	layout := opts.chartActivityLayout(points)
 	for _, point := range points {
-		series.Labels = append(series.Labels, opts.formatTimeWithLayout(point.Minute, opts.chartActivityLayout(points)))
+		series.Labels = append(series.Labels, opts.formatTimeWithLayout(point.Minute, layout))
 		series.Rows = append(series.Rows, point.Rows)
 		series.InsertRows = append(series.InsertRows, point.InsertRows)
 		series.UpdateRows = append(series.UpdateRows, point.UpdateRows)

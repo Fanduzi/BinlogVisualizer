@@ -339,8 +339,7 @@ func evidenceReasonLabel(reason view.Reason) string {
 }
 
 func sanitizeDOMID(raw string) string {
-	replacer := strings.NewReplacer(".", "-", "_", "-", "/", "-", " ", "-")
-	return replacer.Replace(strings.ToLower(raw))
+	return fmt.Sprintf("%x", raw)
 }
 
 func formatFileSize(bytes int64) string {
@@ -438,10 +437,14 @@ func RenderHTMLToStdout(result model.AnalysisResult, opts Options) error {
 // fmtInt formats an integer with thousands separators.
 func fmtIntHTML(n int) string {
 	s := fmt.Sprintf("%d", n)
-	if n < 1000 {
+	if n > -1000 && n < 1000 {
 		return s
 	}
 	var result strings.Builder
+	if n < 0 {
+		result.WriteByte('-')
+		s = s[1:]
+	}
 	for i, ch := range s {
 		if i > 0 && (len(s)-i)%3 == 0 {
 			result.WriteByte(',')
