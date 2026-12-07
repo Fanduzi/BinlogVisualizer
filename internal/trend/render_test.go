@@ -27,7 +27,7 @@ func TestRenderTextIncludesSectionsAndBaseline(t *testing.T) {
 		t.Fatalf("build result: %v", err)
 	}
 
-	text, err := RenderText(result)
+	text, err := RenderTextIn(result, nil)
 	if err != nil {
 		t.Fatalf("render text: %v", err)
 	}
@@ -41,7 +41,7 @@ func TestRenderTextIncludesSectionsAndBaseline(t *testing.T) {
 func TestRenderTextIncludesPatternTrends(t *testing.T) {
 	result := mustBuildPatternTrendResult(t)
 
-	text, err := RenderText(result)
+	text, err := RenderTextIn(result, nil)
 	if err != nil {
 		t.Fatalf("render text: %v", err)
 	}
@@ -76,7 +76,7 @@ func TestRenderTextShowsNoneForLegacyPatternTrends(t *testing.T) {
 		t.Fatalf("build result: %v", err)
 	}
 
-	text, err := RenderText(result)
+	text, err := RenderTextIn(result, nil)
 	if err != nil {
 		t.Fatalf("render text: %v", err)
 	}
@@ -703,7 +703,7 @@ func TestRenderTextNoDrilldownWhenTrendDrilldownsEmpty(t *testing.T) {
 	result := minimalTrendResult()
 	result.PatternDrilldowns = []PatternDrilldown{}
 
-	out, err := RenderText(result)
+	out, err := RenderTextIn(result, nil)
 	if err != nil {
 		t.Fatalf("render text: %v", err)
 	}
@@ -739,7 +739,7 @@ func TestRenderTextTrendDrilldownBeneathSelectedPattern(t *testing.T) {
 		KeyPoints:   []TrendKeyPoint{{Label: "direction", Summary: "rising across series: share 0.10 -> 0.55"}},
 	}}
 
-	out, err := RenderText(result)
+	out, err := RenderTextIn(result, nil)
 	if err != nil {
 		t.Fatalf("render text: %v", err)
 	}

@@ -17,7 +17,7 @@ func TestRenderTextIncludesSummaryAndTopTables(t *testing.T) {
 		t.Fatalf("load baseline report: %v", err)
 	}
 
-	output, err := RenderText(BuildCompareResult(current, baseline))
+	output, err := RenderTextIn(BuildCompareResult(current, baseline), nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -79,7 +79,7 @@ func TestRenderTextIncludesInputAndCountedBytes(t *testing.T) {
 		}},
 	)
 
-	out, err := RenderText(result)
+	out, err := RenderTextIn(result, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -94,7 +94,7 @@ func TestRenderTextIncludesInputAndCountedBytes(t *testing.T) {
 }
 
 func TestRenderTextIncludesSnapshotIdentityWhenPresent(t *testing.T) {
-	output, err := RenderText(CompareResult{
+	output, err := RenderTextIn(CompareResult{
 		Summary:       SummaryDelta{},
 		CurrentLabel:  "Current Snapshot (current-snap)",
 		BaselineLabel: "Baseline Snapshot (baseline-snap)",
@@ -125,7 +125,7 @@ func TestRenderTextIncludesSnapshotIdentityWhenPresent(t *testing.T) {
 				EndTime:   "2026-03-13T10:30:00Z",
 			},
 		},
-	})
+	}, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -158,7 +158,7 @@ func TestRenderTextIncludesPatternChangesSection(t *testing.T) {
 		t.Fatalf("load baseline report: %v", err)
 	}
 
-	output, err := RenderText(BuildCompareResult(current, baseline))
+	output, err := RenderTextIn(BuildCompareResult(current, baseline), nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -180,14 +180,14 @@ func TestRenderTextIncludesPatternChangesSection(t *testing.T) {
 }
 
 func TestRenderTextRendersPatternEmptyState(t *testing.T) {
-	output, err := RenderText(CompareResult{
+	output, err := RenderTextIn(CompareResult{
 		CurrentLabel:   "current",
 		BaselineLabel:  "baseline",
 		PatternChanges: []PatternChange{},
 		TableChanges:   []TableChange{},
 		OperationMix:   []OperationDelta{},
 		AlertChanges:   AlertDelta{},
-	})
+	}, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -197,7 +197,7 @@ func TestRenderTextRendersPatternEmptyState(t *testing.T) {
 }
 
 func TestRenderTextNoDrilldownWhenEmpty(t *testing.T) {
-	output, err := RenderText(CompareResult{
+	output, err := RenderTextIn(CompareResult{
 		CurrentLabel:      "current",
 		BaselineLabel:     "baseline",
 		PatternChanges:    []PatternChange{},
@@ -205,7 +205,7 @@ func TestRenderTextNoDrilldownWhenEmpty(t *testing.T) {
 		TableChanges:      []TableChange{},
 		OperationMix:      []OperationDelta{},
 		AlertChanges:      AlertDelta{},
-	})
+	}, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -215,7 +215,7 @@ func TestRenderTextNoDrilldownWhenEmpty(t *testing.T) {
 }
 
 func TestRenderTextDrilldownBeneathSelectedPattern(t *testing.T) {
-	output, err := RenderText(CompareResult{
+	output, err := RenderTextIn(CompareResult{
 		CurrentLabel:  "current",
 		BaselineLabel: "baseline",
 		Summary:       SummaryDelta{TotalRowsDelta: 1000},
@@ -243,7 +243,7 @@ func TestRenderTextDrilldownBeneathSelectedPattern(t *testing.T) {
 		TableChanges: []TableChange{},
 		OperationMix: []OperationDelta{},
 		AlertChanges: AlertDelta{},
-	})
+	}, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -268,7 +268,7 @@ func TestRenderTextDrilldownBeneathSelectedPattern(t *testing.T) {
 }
 
 func TestRenderTextDrilldownUsesCompareScopedWording(t *testing.T) {
-	output, err := RenderText(CompareResult{
+	output, err := RenderTextIn(CompareResult{
 		CurrentLabel:  "current",
 		BaselineLabel: "baseline",
 		Summary:       SummaryDelta{TotalRowsDelta: 1000},
@@ -288,7 +288,7 @@ func TestRenderTextDrilldownUsesCompareScopedWording(t *testing.T) {
 		TableChanges: []TableChange{},
 		OperationMix: []OperationDelta{},
 		AlertChanges: AlertDelta{},
-	})
+	}, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

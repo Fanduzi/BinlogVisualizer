@@ -15,11 +15,7 @@ func signedDelta(n int) string {
 	return fmt.Sprintf("%+d", n)
 }
 
-func RenderText(result CompareResult) (string, error) {
-	return RenderTextIn(result, nil)
-}
-
-// RenderTextIn is RenderText with a display zone for rendered timestamps.
+// RenderTextIn renders a text comparison using loc for timestamps.
 func RenderTextIn(result CompareResult, loc *time.Location) (string, error) {
 	var b strings.Builder
 

@@ -144,7 +144,7 @@ func TestBuildCompareResultSameContentLargeTxnIsNotNew(t *testing.T) {
 }
 
 func TestRenderTextIncludesLargestTxnAndMarksNew(t *testing.T) {
-	output, err := RenderText(CompareResult{
+	output, err := RenderTextIn(CompareResult{
 		CurrentLabel:  "tonight",
 		BaselineLabel: "last_week",
 		DiagnosticsDelta: DiagnosticsDelta{
@@ -161,7 +161,7 @@ func TestRenderTextIncludesLargestTxnAndMarksNew(t *testing.T) {
 				},
 			},
 		},
-	})
+	}, nil)
 	if err != nil {
 		t.Fatalf("render text: %v", err)
 	}

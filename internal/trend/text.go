@@ -15,11 +15,7 @@ func signedTrendDelta(n int) string {
 	return fmt.Sprintf("%+d", n)
 }
 
-func RenderText(result Result) (string, error) {
-	return RenderTextIn(result, nil)
-}
-
-// RenderTextIn is RenderText with a display zone for rendered timestamps.
+// RenderTextIn renders a text trend report using loc for timestamps.
 func RenderTextIn(result Result, loc *time.Location) (string, error) {
 	var b strings.Builder
 

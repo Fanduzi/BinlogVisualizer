@@ -63,7 +63,7 @@ func TestBuildCompareResultOmitsPercentForNewWriteShape(t *testing.T) {
 }
 
 func TestRenderTextShowsNewForZeroBaselineGrowth(t *testing.T) {
-	output, err := RenderText(CompareResult{
+	output, err := RenderTextIn(CompareResult{
 		CurrentLabel:  "tonight",
 		BaselineLabel: "last_week",
 		TableChanges: []TableChange{{
@@ -72,7 +72,7 @@ func TestRenderTextShowsNewForZeroBaselineGrowth(t *testing.T) {
 		PatternChanges: []PatternChange{{
 			Label: "dogfood_big.t / UPDATE / large batch", BaselineRows: 0, CurrentRows: 282348, DeltaRows: 282348, CurrentTxnCount: 605,
 		}},
-	})
+	}, nil)
 	if err != nil {
 		t.Fatalf("render text: %v", err)
 	}
