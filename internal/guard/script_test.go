@@ -23,6 +23,19 @@ func renderScript(t *testing.T, g Guard, pieces ...Piece) string {
 	return b.String()
 }
 
+func applyScript(t *testing.T, script string) string {
+	t.Helper()
+	reader := strings.NewReader(script)
+	if _, err := Verify(reader); err != nil {
+		t.Fatal(err)
+	}
+	var b bytes.Buffer
+	if err := CopyApply(&b, reader, int64(len(script))); err != nil {
+		t.Fatal(err)
+	}
+	return b.String()
+}
+
 func TestWriteVerifyRoundTrip(t *testing.T) {
 	orig := newApplyNonce
 	newApplyNonce = func() (string, error) { return "0123456789abcdef", nil }
@@ -54,19 +67,9 @@ func TestWriteVerifyRoundTrip(t *testing.T) {
 	if res.Statements == 0 || len(res.Digest) != 64 {
 		t.Fatalf("result %+v", res)
 	}
-	apply, err := ApplySQL(script)
-	if err != nil {
-		t.Fatal(err)
-	}
+	apply := applyScript(t, script)
 	if strings.Contains(apply, noCommitSQL) || !strings.Contains(apply, "SET @binlogviz_want = 1;") || strings.Contains(apply, "SET @binlogviz_want = 0;") {
 		t.Fatal("apply SQL did not replace the trailer")
-	}
-	var streamed bytes.Buffer
-	if err := CopyApply(&streamed, strings.NewReader(script), int64(len(script))); err != nil {
-		t.Fatal(err)
-	}
-	if streamed.String() != apply {
-		t.Fatal("CopyApply diverged from ApplySQL")
 	}
 	again := renderScript(t, g,
 		Piece{Kind: PieceComment, Text: "-- banner\n"},
@@ -133,9 +136,6 @@ func TestVerifyRefusesTamperedScripts(t *testing.T) {
 			if !ok || ve.Reason != tc.reason {
 				t.Fatalf("reason %v, want %s", err, tc.reason)
 			}
-			if _, err := ApplySQL(bad); err == nil {
-				t.Fatal("ApplySQL accepted a tampered script")
-			}
 		})
 	}
 	if _, err := Verify(strings.NewReader("")); err == nil || err.(*VerifyError).Reason != "not_flashback" {
@@ -163,20 +163,14 @@ func TestTokenMismatchIsAnErrorCondition(t *testing.T) {
 	}
 }
 
-func TestApplySQLRenamesTheFinishProcedure(t *testing.T) {
+func TestCopyApplyRenamesTheFinishProcedure(t *testing.T) {
 	g := New(nil)
 	script := renderScript(t, g, Piece{Kind: PieceRaw, Text: ProcedureSQL()})
 	if !strings.Contains(script, "SQL SECURITY INVOKER") {
 		t.Fatal("published procedure is not SQL SECURITY INVOKER")
 	}
-	first, err := ApplySQL(script)
-	if err != nil {
-		t.Fatal(err)
-	}
-	second, err := ApplySQL(script)
-	if err != nil {
-		t.Fatal(err)
-	}
+	first := applyScript(t, script)
+	second := applyScript(t, script)
 	if first == second {
 		t.Fatal("two applies reused one procedure name")
 	}
@@ -299,10 +293,7 @@ func TestModeStripPayloadHasNoBackslash(t *testing.T) {
 	if _, err := Verify(strings.NewReader(script)); err != nil {
 		t.Fatal(err)
 	}
-	applied, err := ApplySQL(script)
-	if err != nil {
-		t.Fatal(err)
-	}
+	applied := applyScript(t, script)
 	if strings.Contains(applied, `\`) {
 		t.Fatalf("applied mode strip uses a backslash:\n%s", applied)
 	}
@@ -349,9 +340,7 @@ func TestVerifyModeWrappedExecRoundTrips(t *testing.T) {
 	if _, err := Verify(strings.NewReader(script)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ApplySQL(script); err != nil {
-		t.Fatal(err)
-	}
+	applyScript(t, script)
 }
 
 func TestVerifyErrorCountRawPieceIsOldFormat(t *testing.T) {

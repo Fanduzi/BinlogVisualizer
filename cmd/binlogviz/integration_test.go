@@ -237,22 +237,9 @@ func TestRunAnalysisParsesMultipleFilesConcurrentlyAndConsumesInOrder(t *testing
 
 	fakeAnalyzer := &fakeStreamingAnalyzer{finalResult: &model.AnalysisResult{}}
 	_, _, err := captureStdoutStderrRun(t, func() error {
-		return runAnalysisStreamingFastWithSnapshot(
-			paths,
-			analyzer.DefaultOptions(),
-			report.DefaultOptions(),
-			"json",
-			parser,
-			func(opts analyzer.Options, store *detailstore.DuckDBStore) commandAnalyzer {
-				return fakeAnalyzer
-			},
-			createDuckDBTempStore,
-			t.TempDir(),
-			nil,
-			model.FileCoverage{},
-			"",
-			"",
-		)
+		return runAnalysisStreamingWithSnapshotDeps(paths, analyzer.DefaultOptions(), report.Options{}, "json", parser, nil, func(opts analyzer.Options, store *detailstore.DuckDBStore) commandAnalyzer {
+			return fakeAnalyzer
+		}, createDuckDBTempStore, t.TempDir(), nil, model.FileCoverage{}, "", "", outputDestination{}, nil, sqlOutput{})
 	})
 	if err != nil {
 		t.Fatalf("runAnalysisStreamingFastWithSnapshot returned error: %v", err)
@@ -713,11 +700,10 @@ func forceEnglishRuntimeOutput(t *testing.T) {
 
 	t.Setenv("LANG", "en_US.UTF-8")
 	t.Setenv("LC_ALL", "en_US.UTF-8")
-	i18n.ResetForTesting()
 	if err := i18n.Init("en"); err != nil {
 		t.Fatalf("init english i18n: %v", err)
 	}
-	t.Cleanup(i18n.ResetForTesting)
+	t.Cleanup(func() { _ = i18n.Init("en") })
 }
 
 func minimalAnalyzeReportJSONForIntegration(totalRows, warnings int) string {
@@ -843,7 +829,7 @@ func TestRunAnalysisHappyPath(t *testing.T) {
 	}
 
 	output, err := captureStdoutRun(t, func() error {
-		return runAnalysisWithParser([]string{"dummy.binlog"}, opts, "text", mock)
+		return testAnalysis{parser: mock}.run([]string{"dummy.binlog"}, opts, "text")
 	})
 
 	if err != nil {
@@ -897,9 +883,9 @@ func TestRunAnalysisStreamsEventsDirectlyIntoAnalyzer(t *testing.T) {
 	}
 
 	_, err := captureStdoutRun(t, func() error {
-		return runAnalysisStreamingWithDeps([]string{"dummy.binlog"}, analyzer.Options{}, report.DefaultOptions(), "text", mock, binlog.NormalizeRawEvent, func(opts analyzer.Options, store *detailstore.DuckDBStore) commandAnalyzer {
+		return runAnalysisStreamingWithSnapshotDeps([]string{"dummy.binlog"}, analyzer.Options{}, report.Options{}, "text", mock, binlog.NormalizeRawEvent, func(opts analyzer.Options, store *detailstore.DuckDBStore) commandAnalyzer {
 			return fakeAnalyzer
-		}, createDuckDBTempStore, "")
+		}, createDuckDBTempStore, "", nil, model.FileCoverage{}, "", "", outputDestination{}, nil, sqlOutput{})
 	})
 
 	if err != nil {
@@ -928,7 +914,7 @@ func TestRunAnalysisJSONOutput(t *testing.T) {
 	opts := analyzer.Options{TopTables: 10, TopTransactions: 10}
 
 	output, err := captureStdoutRun(t, func() error {
-		return runAnalysisWithParser([]string{"dummy.binlog"}, opts, "json", mock)
+		return testAnalysis{parser: mock}.run([]string{"dummy.binlog"}, opts, "json")
 	})
 
 	if err != nil {
@@ -974,7 +960,7 @@ func TestRunAnalysisJSONPreservesMariaDBXAAndLoadDataBoundaries(t *testing.T) {
 	}
 
 	stdout, _, err := captureStdoutStderrRun(t, func() error {
-		return runAnalysisWithParserAndTempDirAndReportOptions([]string{"dummy.binlog"}, analyzer.DefaultOptions(), report.Options{SQLContextMode: report.SQLContextFull}, "json", mock, "", nil)
+		return testAnalysis{parser: mock, reportOpts: report.Options{SQLContextMode: report.SQLContextFull}}.run([]string{"dummy.binlog"}, analyzer.DefaultOptions(), "json")
 	})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -1082,9 +1068,9 @@ func TestRunAnalysisTextSQLContextModes(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			out, err := captureStdoutRun(t, func() error {
-				return runAnalysisStreamingWithDeps([]string{"dummy.binlog"}, analyzer.Options{}, report.Options{SQLContextMode: tt.mode}, "text", &mockParser{}, binlog.NormalizeRawEvent, func(opts analyzer.Options, store *detailstore.DuckDBStore) commandAnalyzer {
+				return runAnalysisStreamingWithSnapshotDeps([]string{"dummy.binlog"}, analyzer.Options{}, report.Options{SQLContextMode: tt.mode}, "text", &mockParser{}, binlog.NormalizeRawEvent, func(opts analyzer.Options, store *detailstore.DuckDBStore) commandAnalyzer {
 					return &fakeStreamingAnalyzer{finalResult: result}
-				}, createDuckDBTempStore, "")
+				}, createDuckDBTempStore, "", nil, model.FileCoverage{}, "", "", outputDestination{}, nil, sqlOutput{})
 			})
 
 			if err != nil {
@@ -1143,9 +1129,9 @@ func TestRunAnalysisJSONSQLContextModes(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			stdout, err := captureStdoutRun(t, func() error {
-				return runAnalysisStreamingWithDeps([]string{"dummy.binlog"}, analyzer.Options{}, report.Options{SQLContextMode: tt.mode}, "json", &mockParser{}, binlog.NormalizeRawEvent, func(opts analyzer.Options, store *detailstore.DuckDBStore) commandAnalyzer {
+				return runAnalysisStreamingWithSnapshotDeps([]string{"dummy.binlog"}, analyzer.Options{}, report.Options{SQLContextMode: tt.mode}, "json", &mockParser{}, binlog.NormalizeRawEvent, func(opts analyzer.Options, store *detailstore.DuckDBStore) commandAnalyzer {
 					return &fakeStreamingAnalyzer{finalResult: result}
-				}, createDuckDBTempStore, "")
+				}, createDuckDBTempStore, "", nil, model.FileCoverage{}, "", "", outputDestination{}, nil, sqlOutput{})
 			})
 
 			if err != nil {
@@ -1191,7 +1177,7 @@ func TestRunAnalysisJSONReportsWarningsForTruncatedQueryContext(t *testing.T) {
 	}
 
 	stdout, stderr, err := captureStdoutStderrRun(t, func() error {
-		return runAnalysisWithParser([]string{"dummy.binlog"}, analyzer.DefaultOptions(), "json", mock)
+		return testAnalysis{parser: mock}.run([]string{"dummy.binlog"}, analyzer.DefaultOptions(), "json")
 	})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -1229,19 +1215,7 @@ func TestRunAnalysisJSONWarningsPersistThroughSnapshotRoundTrip(t *testing.T) {
 	snapshotMeta := buildSnapshotMetadata([]string{"dummy.binlog"}, opts, time.Time{}, time.Time{}, false)
 
 	stdout, stderr, err := captureStdoutStderrRun(t, func() error {
-		return runAnalysisWithParserAndTempDirAndReportAndSnapshotOptions(
-			[]string{"dummy.binlog"},
-			analyzer.DefaultOptions(),
-			report.DefaultOptions(),
-			"json",
-			snapshotMeta,
-			model.FileCoverage{},
-			snapshotName,
-			snapshotDir,
-			mock,
-			"",
-			nil,
-		)
+		return testAnalysis{parser: mock, snapshotMeta: snapshotMeta, snapshotName: snapshotName, snapshotDir: snapshotDir}.run([]string{"dummy.binlog"}, analyzer.DefaultOptions(), "json")
 	})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -1312,15 +1286,15 @@ func TestRunAnalysisWithParserCleansDuckDBTempStoreOnFailure(t *testing.T) {
 	opts := analyzer.DefaultOptions()
 	opts.DetailStoreMode = analyzer.DetailStoreDuckDB
 
-	err := runAnalysisWithParserAndTempDir([]string{"dummy.binlog"}, opts, "text", &mockParser{
+	err := testAnalysis{parser: &mockParser{
 		events: []binlog.RawEvent{
 			{Timestamp: time.Date(2026, 3, 14, 10, 0, 0, 0, time.UTC), EventType: "QUERY", Query: "BEGIN"},
 			{Timestamp: time.Date(2026, 3, 14, 10, 0, 1, 0, time.UTC), EventType: "WRITE_ROWS", Schema: "shop", Table: "orders", RowCount: 5},
 			{Timestamp: time.Date(2026, 3, 14, 10, 0, 2, 0, time.UTC), EventType: "QUERY", Query: "BEGIN"},
 		},
-	}, root, func(path string) {
+	}, tempRoot: root, onStoreCreated: func(path string) {
 		createdPath = path
-	})
+	}}.run([]string{"dummy.binlog"}, opts, "text")
 	if err != nil && (errors.Is(err, detailstore.ErrDuckDBRequiresCGO) || strings.Contains(err.Error(), "requires cgo")) {
 		t.Skip(err.Error())
 	}
@@ -1339,13 +1313,13 @@ func TestRunAnalysisPropagatesNormalizeError(t *testing.T) {
 	forceEnglishRuntimeOutput(t)
 
 	wantErr := errors.New("normalize boom")
-	err := runAnalysisStreamingWithDeps([]string{"dummy.binlog"}, analyzer.Options{}, report.DefaultOptions(), "text", &mockParser{
+	err := runAnalysisStreamingWithSnapshotDeps([]string{"dummy.binlog"}, analyzer.Options{}, report.Options{}, "text", &mockParser{
 		events: []binlog.RawEvent{{Timestamp: time.Now(), EventType: "WRITE_ROWS", Position: 42}},
 	}, func(raw binlog.RawEvent) (*model.NormalizedEvent, error) {
 		return nil, wantErr
 	}, func(opts analyzer.Options, store *detailstore.DuckDBStore) commandAnalyzer {
 		return &fakeStreamingAnalyzer{}
-	}, createDuckDBTempStore, "")
+	}, createDuckDBTempStore, "", nil, model.FileCoverage{}, "", "", outputDestination{}, nil, sqlOutput{})
 	if err == nil {
 		t.Fatal("expected normalize error")
 	}
@@ -1358,11 +1332,11 @@ func TestRunAnalysisPropagatesAnalyzerConsumeError(t *testing.T) {
 	forceEnglishRuntimeOutput(t)
 
 	wantErr := errors.New("consume boom")
-	err := runAnalysisStreamingWithDeps([]string{"dummy.binlog"}, analyzer.Options{}, report.DefaultOptions(), "text", &mockParser{
+	err := runAnalysisStreamingWithSnapshotDeps([]string{"dummy.binlog"}, analyzer.Options{}, report.Options{}, "text", &mockParser{
 		events: []binlog.RawEvent{{Timestamp: time.Now(), EventType: "WRITE_ROWS", Schema: "shop", Table: "orders", RowCount: 1}},
 	}, binlog.NormalizeRawEvent, func(opts analyzer.Options, store *detailstore.DuckDBStore) commandAnalyzer {
 		return &fakeStreamingAnalyzer{consumeErr: wantErr}
-	}, createDuckDBTempStore, "")
+	}, createDuckDBTempStore, "", nil, model.FileCoverage{}, "", "", outputDestination{}, nil, sqlOutput{})
 	if err == nil {
 		t.Fatal("expected analyzer consume error")
 	}
@@ -1375,11 +1349,11 @@ func TestRunAnalysisPropagatesAnalyzerFinalizeError(t *testing.T) {
 	forceEnglishRuntimeOutput(t)
 
 	wantErr := errors.New("finalize boom")
-	err := runAnalysisStreamingWithDeps([]string{"dummy.binlog"}, analyzer.Options{}, report.DefaultOptions(), "text", &mockParser{
+	err := runAnalysisStreamingWithSnapshotDeps([]string{"dummy.binlog"}, analyzer.Options{}, report.Options{}, "text", &mockParser{
 		events: []binlog.RawEvent{{Timestamp: time.Now(), EventType: "WRITE_ROWS", Schema: "shop", Table: "orders", RowCount: 1}},
 	}, binlog.NormalizeRawEvent, func(opts analyzer.Options, store *detailstore.DuckDBStore) commandAnalyzer {
 		return &fakeStreamingAnalyzer{finalizeErr: wantErr}
-	}, createDuckDBTempStore, "")
+	}, createDuckDBTempStore, "", nil, model.FileCoverage{}, "", "", outputDestination{}, nil, sqlOutput{})
 	if err == nil {
 		t.Fatal("expected analyzer finalize error")
 	}
@@ -1466,7 +1440,7 @@ func TestSpikeDetectionWithDefaultsProducesAlert(t *testing.T) {
 	opts.DetectSpikes = true
 
 	output, err := captureStdoutRun(t, func() error {
-		return runAnalysisWithParser([]string{"dummy.binlog"}, opts, "json", mock)
+		return testAnalysis{parser: mock}.run([]string{"dummy.binlog"}, opts, "json")
 	})
 
 	if err != nil {
@@ -1491,7 +1465,7 @@ func TestRealBinlogFixtureEndToEnd(t *testing.T) {
 	opts := analyzer.DefaultOptions()
 
 	output, err := captureStdoutRun(t, func() error {
-		return runAnalysis([]string{fixturePath}, opts, "text")
+		return testAnalysis{}.run([]string{fixturePath}, opts, "text")
 	})
 
 	if err != nil {
@@ -1527,7 +1501,7 @@ func TestRealBinlogFixtureJSONIncludesNonZeroTransactionCounts(t *testing.T) {
 	fixturePath := mustFixturePath(t, "minimal.binlog")
 
 	stdout, stderr, err := captureStdoutStderrRun(t, func() error {
-		return runAnalysis([]string{fixturePath}, analyzer.DefaultOptions(), "json")
+		return testAnalysis{}.run([]string{fixturePath}, analyzer.DefaultOptions(), "json")
 	})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -1758,9 +1732,9 @@ func TestRunAnalysisDetailStoreNoneDoesNotCreateDuckDBTempStore(t *testing.T) {
 	}
 
 	stdout, _, err := captureStdoutStderrRun(t, func() error {
-		return runAnalysisWithParserAndTempDir([]string{"dummy.binlog"}, opts, "json", mock, t.TempDir(), func(path string) {
+		return testAnalysis{parser: mock, tempRoot: t.TempDir(), onStoreCreated: func(path string) {
 			createdPath = path
-		})
+		}}.run([]string{"dummy.binlog"}, opts, "json")
 	})
 	if err != nil {
 		t.Fatalf("runAnalysisWithParserAndTempDir returned error: %v", err)
@@ -1786,9 +1760,9 @@ func TestRunAnalysisDetailStoreDuckDBCreatesTempStore(t *testing.T) {
 	}
 
 	_, _, err := captureStdoutStderrRun(t, func() error {
-		return runAnalysisWithParserAndTempDir([]string{"dummy.binlog"}, opts, "json", mock, t.TempDir(), func(path string) {
+		return testAnalysis{parser: mock, tempRoot: t.TempDir(), onStoreCreated: func(path string) {
 			createdPath = path
-		})
+		}}.run([]string{"dummy.binlog"}, opts, "json")
 	})
 	if err != nil {
 		if errors.Is(err, detailstore.ErrDuckDBRequiresCGO) || strings.Contains(err.Error(), "requires cgo") {

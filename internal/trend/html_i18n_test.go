@@ -10,13 +10,14 @@ import (
 )
 
 func TestRenderHTMLLocalizesTrendShellToChinese(t *testing.T) {
-	i18n.ResetForTesting()
-	i18n.MustInit("zh-CN")
-	t.Cleanup(i18n.ResetForTesting)
+	t.Cleanup(func() { _ = i18n.Init("en") })
+	if err := i18n.Init("zh-CN"); err != nil {
+		t.Fatal(err)
+	}
 
 	result := mustBuildPatternTrendResult(t)
 
-	out, err := RenderHTML(result)
+	out, err := RenderHTMLIn(result, nil)
 	if err != nil {
 		t.Fatalf("render html: %v", err)
 	}
@@ -39,15 +40,16 @@ func TestRenderHTMLLocalizesTrendShellToChinese(t *testing.T) {
 }
 
 func TestRenderHTMLLocalizesComparabilityGuardToChinese(t *testing.T) {
-	i18n.ResetForTesting()
-	i18n.MustInit("zh-CN")
-	t.Cleanup(i18n.ResetForTesting)
+	t.Cleanup(func() { _ = i18n.Init("en") })
+	if err := i18n.Init("zh-CN"); err != nil {
+		t.Fatal(err)
+	}
 
 	result := Result{Comparability: Comparability{
 		Verdict:     comparepkg.VerdictUnknown,
 		ReasonCodes: []string{comparepkg.ReasonMissingWorkloadIdentity},
 	}}
-	out, err := RenderHTML(result)
+	out, err := RenderHTMLIn(result, nil)
 	if err != nil {
 		t.Fatalf("RenderHTML: %v", err)
 	}

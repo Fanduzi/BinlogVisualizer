@@ -3,8 +3,6 @@ package analyzer
 
 import (
 	"strings"
-
-	"binlogviz/internal/flashback"
 )
 
 // EventFilter decides whether a schema/table combination should be analyzed.
@@ -23,8 +21,9 @@ type tableSelector struct {
 	table  string
 }
 
-// newEventFilter constructs an EventFilter from Options.
-func newEventFilter(opts Options) *EventFilter {
+// NewEventFilter constructs the schema/table selection from Options. The
+// command layer passes it to a planner that reads DDL names (ADR 0015).
+func NewEventFilter(opts Options) *EventFilter {
 	toSet := func(ss []string) map[string]struct{} {
 		m := make(map[string]struct{}, len(ss))
 		for _, s := range ss {
@@ -110,15 +109,6 @@ func (f *EventFilter) Allow(schema, table string) bool {
 		return false
 	}
 	return true
-}
-
-// flashSelection is the filter as the flashback planner reads it, or nil
-// when no table or schema filter is set (ADR 0015).
-func (a *Analyzer) flashSelection() flashback.Selection {
-	if !a.opts.HasObjectFilters() || a.filter == nil {
-		return nil
-	}
-	return a.filter
 }
 
 // MayHoldTable reports whether schema.table, as a DDL names it, could be a

@@ -7,9 +7,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"binlogviz/internal/mysqlexpr"
-	"binlogviz/internal/splitout"
 )
 
 // Options configures the analyzer behavior.
@@ -57,37 +54,9 @@ type Options struct {
 	// CaptureRowImages keeps bounded cell values on listed transactions.
 	// Off unless the operator asked to see rows and did not disable SQL context.
 	CaptureRowImages bool
-	// Flashback collects every selected row image for undo SQL.
-	// Off unless the flashback command is running. Analyze output ignores it.
-	Flashback bool
-	// FlashbackConflict is the --conflict policy: "" or "refuse" refuses a
-	// script that would overwrite later changes to the same rows; "guard"
-	// writes it with every undo matched against the logged after image.
-	FlashbackConflict string
-	// FlashbackPlan prints the JSON plan instead of SQL (--plan).
-	FlashbackPlan bool
-	// FlashbackConflictLimit bounds the conflicts listed in the plan and the
-	// exit 7 details: 0 lists the default 20, a negative value lists all.
-	FlashbackConflictLimit int
-	// Redo collects every selected row image for forward (redo) SQL.
-	// Off unless the redo command is running. Analyze output ignores it.
-	// Flashback and Redo are mutually exclusive.
-	Redo bool
-	// RowWhere is the compiled --where row predicate (ADR 0024): kept row
-	// events still run every check; only rows whose matched image is
-	// provably selected are staged. nil means no row predicate.
-	RowWhere *mysqlexpr.WhereExpr
-	// SchemaSQL is CREATE/ALTER text from --schema-file. Flashback learns
-	// generated columns from it before binlog DDL. Redo also resolves
-	// MINIMAL-metadata names and type facts from it. Analyze ignores it.
-	SchemaSQL string
-	// SchemaFileDB is the database for unqualified names in SchemaSQL when
-	// the file has no USE and no mysqldump Database header. Analyze ignores it.
-	SchemaFileDB string
-	// Split, when set, sends the flashback or redo script to per-table or
-	// statement-bounded files in Split.Dir instead of stdout (ADR 0025).
-	// The analyzer ignores it; the command layer's output finish reads it.
-	Split *splitout.Spec
+	// EventSink receives selected events and scan context for one run.
+	// The caller owns its lifecycle.
+	EventSink EventSink
 }
 
 // HasPositionSelectors reports whether an exact binlog position bound is active.

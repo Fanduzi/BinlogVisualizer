@@ -136,13 +136,10 @@ func newFlashbackCommand() *cobra.Command {
 			stage = clierr.KindError
 			analyzerOpts := buildAnalyzerOptions(opts, startTime, endTime)
 			analyzerOpts.GTIDSelector = gtidSelector
-			analyzerOpts.Flashback = true
-			analyzerOpts.FlashbackConflict = opts.conflict
-			analyzerOpts.FlashbackPlan = opts.plan
-			analyzerOpts.FlashbackConflictLimit = opts.conflictLimit
-			if opts.conflictLimit == 0 {
-				analyzerOpts.FlashbackConflictLimit = -1 // --conflict-limit 0 lists every conflict
-			}
+			planner := flashback.New(flashbackPlannerOptions(analyzerOpts, opts))
+			defer planner.Close()
+			analyzerOpts.EventSink = planner
+			applySchemaCatalog(in.parser, nil, opts)
 			return runAnalysisStreamingFastWithOutput(in.paths, analyzerOpts, report.Options{}, "text", in.parser, func(opts analyzer.Options, store *detailstore.DuckDBStore) commandAnalyzer {
 				if opts.DetailStoreMode == analyzer.DetailStoreDuckDB {
 					return analyzer.NewWithStore(opts, store)
@@ -150,7 +147,7 @@ func newFlashbackCommand() *cobra.Command {
 				return analyzer.New(opts)
 			}, func(root string) (*detailstore.DuckDBStore, func() error, string, error) {
 				return createDuckDBTempStore(root)
-			}, "", nil, in.fileCoverage, "", "", outputDestination{}, in.pathAliases)
+			}, "", nil, in.fileCoverage, "", "", outputDestination{}, in.pathAliases, sqlOutput{flashback: planner, split: opts.split})
 		},
 	}
 	registerFlashbackFlags(cmd, opts)
@@ -435,12 +432,26 @@ func flashbackExit(err error) error {
 	return clierr.Wrap(clierr.KindRefused, err)
 }
 
-func writeFlashbackSQL(stream commandAnalyzer, spec *splitout.Spec) error {
-	src, ok := stream.(*analyzer.Analyzer)
-	if !ok || src == nil || src.Planner() == nil {
-		return clierr.Errorf(clierr.KindError, "%s", i18n.Tf("error.flashbackCapture", map[string]any{"Table": "selected range"}))
+// flashbackPlannerOptions is the undo planner's half of one run's options.
+func flashbackPlannerOptions(analyzerOpts analyzer.Options, opts *analyzeOptions) flashback.Options {
+	plannerOpts := flashback.Options{
+		SchemaSQL:     opts.schemaSQL,
+		SchemaFileDB:  opts.schemaFileDB,
+		Conflict:      opts.conflict,
+		Plan:          opts.plan,
+		ConflictLimit: opts.conflictLimit,
+		Where:         opts.whereExpr,
 	}
-	plan := src.Planner()
+	if opts.conflictLimit == 0 {
+		plannerOpts.ConflictLimit = -1 // --conflict-limit 0 lists every conflict
+	}
+	if analyzerOpts.HasObjectFilters() {
+		plannerOpts.Selection = analyzer.NewEventFilter(analyzerOpts)
+	}
+	return plannerOpts
+}
+
+func writeFlashbackSQL(plan *flashback.Planner, spec *splitout.Spec) error {
 	if plan.PlanMode() {
 		out := bufio.NewWriter(os.Stdout)
 		err := plan.WritePlan(out)

@@ -23,7 +23,3 @@ func formatDeltaPercent(current, baseline int, pct *float64) string {
 	}
 	return fmt.Sprintf("%.1f%%", *pct)
 }
-
-func percentValue(v float64) *float64 {
-	return &v
-}

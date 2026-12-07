@@ -3,7 +3,6 @@ package report
 
 import (
 	"bytes"
-	"encoding/json"
 	"fmt"
 	"html/template"
 	"sort"
@@ -14,17 +13,6 @@ import (
 	"binlogviz/internal/report/view"
 )
 
-// RenderHTML renders an AnalysisResult as a self-contained HTML report.
-func RenderHTML(result model.AnalysisResult) (string, error) {
-	return RenderHTMLWithOptions(result, DefaultOptions())
-}
-
-// RenderHTMLWithOptions renders an AnalysisResult as HTML with explicit presentation controls.
-func RenderHTMLWithOptions(result model.AnalysisResult, opts Options) (string, error) {
-	opts = normalizeOptions(opts)
-	return renderHTML(result, opts, newView(result, opts))
-}
-
 func renderHTML(result model.AnalysisResult, opts Options, built view.View) (string, error) {
 	echartJS, err := ReadEmbeddedECharts()
 	if err != nil {
@@ -32,8 +20,6 @@ func renderHTML(result model.AnalysisResult, opts Options, built view.View) (str
 	}
 
 	tmpl, err := NewHTMLTemplate("report", htmlReportTemplate, template.FuncMap{
-		"safeJS":     func(s string) template.JS { return template.JS(s) }, //nolint:gosec // template helper; no report template calls it with input today
-		"json":       jsonMarshal,
 		"mulFloat":   func(f float64, m float64) float64 { return f * m },
 		"fmtIntHTML": fmtIntHTML,
 	})
@@ -50,18 +36,9 @@ func renderHTML(result model.AnalysisResult, opts Options, built view.View) (str
 	return buf.String(), nil
 }
 
-func jsonMarshal(v any) (template.JS, error) {
-	b, err := json.Marshal(v)
-	if err != nil {
-		return "", err
-	}
-	return template.JS(b), nil //nolint:gosec // json.Marshal escapes <, > and &, so it cannot close the script tag
-}
-
 type htmlReportData struct {
 	GeneratedAt            string
 	TimestampBasis         string
-	SourceFiles            string
 	StartTime              string
 	EndTime                string
 	Duration               string
@@ -422,16 +399,6 @@ func formatBinlogLocationWithEnd(startPath string, start int64, endPath string, 
 	default:
 		return ""
 	}
-}
-
-// RenderHTMLToStdout writes the HTML report to stdout.
-func RenderHTMLToStdout(result model.AnalysisResult, opts Options) error {
-	text, err := RenderHTMLWithOptions(result, opts)
-	if err != nil {
-		return err
-	}
-	_, err = fmt.Print(text)
-	return err
 }
 
 // fmtInt formats an integer with thousands separators.

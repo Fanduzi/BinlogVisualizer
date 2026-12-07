@@ -94,7 +94,7 @@ func TestStatementBinlogIsUnsupported(t *testing.T) {
 		{Timestamp: now.Add(time.Second), EventType: "QUERY", Query: "UPDATE d.t SET a=1"},
 	}}
 	_, _, err := captureStdoutStderrRun(t, func() error {
-		return runAnalysisWithParser([]string{"dummy.binlog"}, analyzer.DefaultOptions(), "json", p)
+		return testAnalysis{parser: p}.run([]string{"dummy.binlog"}, analyzer.DefaultOptions(), "json")
 	})
 	if err == nil {
 		t.Fatal("STATEMENT binlog must fail")

@@ -55,9 +55,14 @@ func heapAfterGC() uint64 {
 // #258: flashback must not hold every selected row image in memory. The
 // heap that flashback adds on top of analyze must not grow with the binlog.
 func TestFlashbackMemoryDoesNotGrowWithBinlog(t *testing.T) {
-	retained := func(flashback bool, n int) int64 {
+	retained := func(withSink bool, n int) int64 {
 		before := heapAfterGC()
-		a := analyzer.New(analyzer.Options{Flashback: flashback})
+		var a *analyzer.Analyzer
+		if withSink {
+			a, _ = flashRun(t, analyzer.Options{}, flashback.Options{})
+		} else {
+			a = analyzer.New(analyzer.Options{})
+		}
 		flashTxns(t, a, n, 2048)
 		after := heapAfterGC()
 		runtime.KeepAlive(a)
@@ -69,23 +74,23 @@ func TestFlashbackMemoryDoesNotGrowWithBinlog(t *testing.T) {
 	if extra > 4<<20 {
 		t.Fatalf("flashback retains %d KB for %d transactions", extra>>10, n)
 	}
-	a := analyzer.New(analyzer.Options{Flashback: true})
+	a, plan := flashRun(t, analyzer.Options{}, flashback.Options{})
 	flashTxns(t, a, n, 64)
-	if rows, err := a.Planner().WriteFlashback(&countWriter{}); err != nil || rows != n {
+	if rows, err := plan.WriteFlashback(&countWriter{}); err != nil || rows != n {
 		t.Fatalf("rows %d err %v", rows, err)
 	}
 }
 
 // The streamed script is the same script FlashbackSQL renders.
 func TestWriteFlashbackMatchesFlashbackSQL(t *testing.T) {
-	a := analyzer.New(analyzer.Options{Flashback: true})
+	a, plan := flashRun(t, analyzer.Options{}, flashback.Options{})
 	flashTxns(t, a, 50, 8)
-	sql, err := a.Planner().SQL()
+	sql, err := plan.SQL()
 	if err != nil {
 		t.Fatal(err)
 	}
 	var b strings.Builder
-	rows, err := a.Planner().WriteFlashback(&b)
+	rows, err := plan.WriteFlashback(&b)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +109,7 @@ func (w *countWriter) Write(p []byte) (int, error) { w.n += len(p); return len(p
 // One transaction larger than a spill chunk is still one block, rows last first,
 // and its rows do not stay in memory either.
 func TestFlashbackLargeTransactionIsOneBlock(t *testing.T) {
-	a := analyzer.New(analyzer.Options{Flashback: true})
+	a, plan := flashRun(t, analyzer.Options{}, flashback.Options{})
 	base := time.Date(2026, 10, 14, 6, 0, 0, 0, time.UTC)
 	pos := int64(4)
 	ev := func(e model.NormalizedEvent) {
@@ -123,15 +128,15 @@ func TestFlashbackLargeTransactionIsOneBlock(t *testing.T) {
 			FlashRows: []model.FlashRow{{Schema: "shop", Table: "orders", Op: "DELETE", Columns: []string{"id"},
 				Before: []string{fmt.Sprint(i)}, PK: []int{0}}}})
 	}
-	if a.Planner().HeldRows() >= flashback.ChunkRows {
-		t.Fatalf("%d rows of the open transaction are in memory", a.Planner().HeldRows())
+	if plan.HeldRows() >= flashback.ChunkRows {
+		t.Fatalf("%d rows of the open transaction are in memory", plan.HeldRows())
 	}
 	ev(model.NormalizedEvent{EventType: "XID"})
 	if _, err := a.Finalize(); err != nil {
 		t.Fatal(err)
 	}
 	var b strings.Builder
-	rows, err := a.Planner().WriteFlashback(&b)
+	rows, err := plan.WriteFlashback(&b)
 	if err != nil || rows != n {
 		t.Fatalf("rows %d err %v", rows, err)
 	}

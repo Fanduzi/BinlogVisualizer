@@ -64,7 +64,6 @@ func TestFlashbackMarkedExperimental(t *testing.T) {
 	}
 
 	langFlag = ""
-	i18n.ResetForTesting()
 	if err := i18n.Init("en"); err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +109,7 @@ func TestFlashbackSQLContextHelpIsNotAnalyzeWording(t *testing.T) {
 		t.Run(tc.lang, func(t *testing.T) {
 			t.Cleanup(func() {
 				langFlag = ""
-				i18n.ResetForTesting()
+				_ = i18n.Init("en")
 			})
 			langFlag = tc.lang
 			root := NewRootCommand()

@@ -176,11 +176,10 @@ func TestAnalyzeEOFOpenBeginCountsExplicitGroup(t *testing.T) {
 }
 
 func TestAnalyzeOpenBeginErrorIsLocalized(t *testing.T) {
-	i18n.ResetForTesting()
+	t.Cleanup(func() { _ = i18n.Init("en") })
 	if err := i18n.Init("zh-CN"); err != nil {
 		t.Fatalf("init zh-CN: %v", err)
 	}
-	t.Cleanup(i18n.ResetForTesting)
 
 	ts := time.Date(2026, 9, 16, 9, 0, 0, 0, time.UTC)
 	events := []binlog.RawEvent{

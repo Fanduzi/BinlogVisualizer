@@ -1,6 +1,7 @@
 package binlogviz
 
 import (
+	"bytes"
 	"encoding/binary"
 	"fmt"
 	"os"
@@ -1633,11 +1634,15 @@ func e2eGTIDSet(raw string) string {
 // conditional COMMIT. mysql of the file itself rolls the undo back.
 func committingFlashback(t *testing.T, sql string) string {
 	t.Helper()
-	out, err := guard.ApplySQL(sql)
-	if err != nil {
+	reader := strings.NewReader(sql)
+	if _, err := guard.Verify(reader); err != nil {
 		t.Fatalf("flashback verify: %v", err)
 	}
-	return out
+	var out bytes.Buffer
+	if err := guard.CopyApply(&out, reader, int64(len(sql))); err != nil {
+		t.Fatalf("flashback apply: %v", err)
+	}
+	return out.String()
 }
 
 func flashbackScriptHas(sql, fragment string) bool {

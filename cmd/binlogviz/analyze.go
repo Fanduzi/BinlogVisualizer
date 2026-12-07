@@ -261,6 +261,7 @@ func newAnalyzeCommand() *cobra.Command {
 				return err
 			}
 
+			applySchemaCatalog(parser, &reportOpts, opts)
 			// Build analyzer options
 			analyzerOpts := buildAnalyzerOptions(opts, startTime, endTime)
 			analyzerOpts.GTIDSelector = gtidSelector
@@ -276,7 +277,7 @@ func newAnalyzeCommand() *cobra.Command {
 				return analyzer.New(opts)
 			}, func(root string) (*detailstore.DuckDBStore, func() error, string, error) {
 				return createDuckDBTempStore(root)
-			}, "", snapshotMeta, fileCoverage, opts.snapshotName, opts.snapshotDir, dest, pathAliases)
+			}, "", snapshotMeta, fileCoverage, opts.snapshotName, opts.snapshotDir, dest, pathAliases, sqlOutput{})
 		},
 	}
 
@@ -289,48 +290,6 @@ func buildGTIDSelector(opts *analyzeOptions) (*analyzer.GTIDSelector, error) {
 		return nil, nil
 	}
 	return analyzer.ParseGTIDSelector(opts.includeGTIDs, opts.excludeGTIDs)
-}
-
-// runAnalysis executes the complete analysis pipeline.
-func runAnalysis(paths []string, opts analyzer.Options, format string) error {
-	return runAnalysisWithReportOptions(paths, opts, report.DefaultOptions(), format)
-}
-
-func runAnalysisWithReportOptions(paths []string, opts analyzer.Options, reportOpts report.Options, format string) error {
-	return runAnalysisWithReportAndSnapshotOptions(paths, opts, reportOpts, format, nil, model.FileCoverage{}, "", "")
-}
-
-func runAnalysisWithReportAndSnapshotOptions(paths []string, opts analyzer.Options, reportOpts report.Options, format string, snapshotMeta *model.Snapshot, fileCoverage model.FileCoverage, snapshotName, snapshotDir string) error {
-	return runAnalysisWithParserAndTempDirAndReportAndSnapshotOptions(paths, opts, reportOpts, format, snapshotMeta, fileCoverage, snapshotName, snapshotDir, binlog.NewParser(), "", nil)
-}
-
-// runAnalysisWithParser executes the analysis pipeline with an injected parser.
-// This allows testing with mock parsers without requiring real binlog files.
-func runAnalysisWithParser(paths []string, opts analyzer.Options, format string, parser binlog.Parser) error {
-	return runAnalysisWithParserAndTempDirAndReportOptions(paths, opts, report.DefaultOptions(), format, parser, "", nil)
-}
-
-func runAnalysisWithParserAndTempDir(paths []string, opts analyzer.Options, format string, parser binlog.Parser, tempRoot string, onStoreCreated func(string)) error {
-	return runAnalysisWithParserAndTempDirAndReportOptions(paths, opts, report.DefaultOptions(), format, parser, tempRoot, onStoreCreated)
-}
-
-func runAnalysisWithParserAndTempDirAndReportOptions(paths []string, opts analyzer.Options, reportOpts report.Options, format string, parser binlog.Parser, tempRoot string, onStoreCreated func(string)) error {
-	return runAnalysisWithParserAndTempDirAndReportAndSnapshotOptions(paths, opts, reportOpts, format, nil, model.FileCoverage{}, "", "", parser, tempRoot, onStoreCreated)
-}
-
-func runAnalysisWithParserAndTempDirAndReportAndSnapshotOptions(paths []string, opts analyzer.Options, reportOpts report.Options, format string, snapshotMeta *model.Snapshot, fileCoverage model.FileCoverage, snapshotName, snapshotDir string, parser binlog.Parser, tempRoot string, onStoreCreated func(string)) error {
-	return runAnalysisStreamingFastWithSnapshot(paths, opts, reportOpts, format, parser, func(opts analyzer.Options, store *detailstore.DuckDBStore) commandAnalyzer {
-		if opts.DetailStoreMode == analyzer.DetailStoreDuckDB {
-			return analyzer.NewWithStore(opts, store)
-		}
-		return analyzer.New(opts)
-	}, func(root string) (*detailstore.DuckDBStore, func() error, string, error) {
-		store, cleanup, path, err := createDuckDBTempStore(root)
-		if err == nil && onStoreCreated != nil {
-			onStoreCreated(path)
-		}
-		return store, cleanup, path, err
-	}, tempRoot, snapshotMeta, fileCoverage, snapshotName, snapshotDir)
 }
 
 func totalInputBytes(paths []string) (int64, []int64) {
@@ -421,20 +380,6 @@ func (p *aggregateProgress) Finalizing() {
 	_, _ = fmt.Fprintln(p.statusWriter, i18n.T("progress.finalizingAnalysis"))
 }
 
-func runAnalysisStreamingWithDeps(
-	paths []string,
-	opts analyzer.Options,
-	reportOpts report.Options,
-	format string,
-	parser binlog.Parser,
-	normalize normalizeRawEventFunc,
-	newAnalyzer commandAnalyzerFactory,
-	newTempStore tempStoreFactory,
-	tempRoot string,
-) error {
-	return runAnalysisStreamingWithSnapshotDeps(paths, opts, reportOpts, format, parser, normalize, newAnalyzer, newTempStore, tempRoot, nil, model.FileCoverage{}, "", "", outputDestination{}, nil)
-}
-
 func runAnalysisStreamingWithSnapshotDeps(
 	paths []string,
 	opts analyzer.Options,
@@ -451,6 +396,7 @@ func runAnalysisStreamingWithSnapshotDeps(
 	snapshotDir string,
 	dest outputDestination,
 	pathAliases map[string]string,
+	sql sqlOutput,
 ) (retErr error) {
 	if err := snapshotNameFormatError(format, snapshotName); err != nil {
 		return err
@@ -468,13 +414,12 @@ func runAnalysisStreamingWithSnapshotDeps(
 			rows.SetCaptureRowImages(true)
 		}
 	}
-	if opts.Flashback {
+	if sql.flashback != nil {
 		if rows, ok := parser.(binlog.FlashbackParser); ok {
 			rows.SetCaptureFlashback(true)
 		}
 	}
-	applySchemaCatalog(parser, &reportOpts, opts)
-	if opts.Redo {
+	if sql.redo != nil {
 		if rows, ok := parser.(binlog.RedoParser); ok {
 			rows.SetCaptureRedo(true)
 		}
@@ -573,7 +518,6 @@ func runAnalysisStreamingWithSnapshotDeps(
 		opts:           opts,
 		reportOpts:     reportOpts,
 		format:         format,
-		streamAnalyzer: streamAnalyzer,
 		rawEvents:      rawEvents,
 		formatObserver: formatObserver,
 		result:         result,
@@ -583,6 +527,7 @@ func runAnalysisStreamingWithSnapshotDeps(
 		snapshotDir:    snapshotDir,
 		dest:           dest,
 		pathAliases:    pathAliases,
+		sql:            sql,
 	})
 }
 
@@ -610,23 +555,6 @@ func classifyReportWriteErr(format string, err error) error {
 		return err
 	}
 	return clierr.Wrap(clierr.KindOutput, err)
-}
-
-func runAnalysisStreamingFastWithSnapshot(
-	paths []string,
-	opts analyzer.Options,
-	reportOpts report.Options,
-	format string,
-	parser binlog.Parser,
-	newAnalyzer commandAnalyzerFactory,
-	newTempStore tempStoreFactory,
-	tempRoot string,
-	snapshotMeta *model.Snapshot,
-	fileCoverage model.FileCoverage,
-	snapshotName string,
-	snapshotDir string,
-) error {
-	return runAnalysisStreamingWithSnapshotDeps(paths, opts, reportOpts, format, parser, nil, newAnalyzer, newTempStore, tempRoot, snapshotMeta, fileCoverage, snapshotName, snapshotDir, outputDestination{}, nil)
 }
 
 func hasFileCoverage(fileCoverage model.FileCoverage) bool {
@@ -685,8 +613,9 @@ func runAnalysisStreamingFastWithOutput(
 	snapshotDir string,
 	dest outputDestination,
 	pathAliases map[string]string,
+	sql sqlOutput,
 ) error {
-	return runAnalysisStreamingWithSnapshotDeps(paths, opts, reportOpts, format, parser, nil, newAnalyzer, newTempStore, tempRoot, snapshotMeta, fileCoverage, snapshotName, snapshotDir, dest, pathAliases)
+	return runAnalysisStreamingWithSnapshotDeps(paths, opts, reportOpts, format, parser, nil, newAnalyzer, newTempStore, tempRoot, snapshotMeta, fileCoverage, snapshotName, snapshotDir, dest, pathAliases, sql)
 }
 
 func saveAndWriteJSONReport(result model.AnalysisResult, reportOpts report.Options, snapshotName, snapshotDir string, warnNoWorkloadID bool) error {

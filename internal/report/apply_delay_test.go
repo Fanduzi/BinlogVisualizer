@@ -52,7 +52,7 @@ func TestRenderApplyDelayReplicaSourceAndUnavailable(t *testing.T) {
 		},
 	}
 
-	text, err := RenderTextWithOptions(replica, Options{TopN: 10, SQLContextMode: SQLContextOff})
+	text, err := Render(replica, Options{TopN: 10, SQLContextMode: SQLContextOff}, "text")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +82,7 @@ func TestRenderApplyDelayReplicaSourceAndUnavailable(t *testing.T) {
 	if strings.Index(text, "=== Busiest Minutes ===") > strings.Index(text, "=== Replica Apply Delay ===") {
 		t.Fatalf("delay section is before busiest minutes:\n%s", text)
 	}
-	limited, err := RenderTextWithOptions(replica, Options{TopN: 1})
+	limited, err := Render(replica, Options{TopN: 1}, "text")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +96,7 @@ func TestRenderApplyDelayReplicaSourceAndUnavailable(t *testing.T) {
 		Origin:     model.ApplyDelaySource,
 		PeakMinute: peak,
 	}
-	sourceText, err := RenderText(source)
+	sourceText, err := Render(source, Options{}, "text")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +107,7 @@ func TestRenderApplyDelayReplicaSourceAndUnavailable(t *testing.T) {
 
 	unavailable := replica
 	unavailable.Diagnostics.ApplyDelay = nil
-	unavailableText, err := RenderText(unavailable)
+	unavailableText, err := Render(unavailable, Options{}, "text")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,14 +121,14 @@ func TestRenderApplyDelayReplicaSourceAndUnavailable(t *testing.T) {
 
 	assertApplyDelayJSONVariants(t, replica, source, unavailable)
 
-	md, err := RenderMarkdownWithOptions(replica, Options{TopN: 10, SQLContextMode: SQLContextOff})
+	md, err := Render(replica, Options{TopN: 10, SQLContextMode: SQLContextOff}, "markdown")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(md, "## Replica Apply Delay") || !strings.Contains(md, "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb:2") || strings.Contains(md, "secret") {
 		t.Fatalf("markdown=\n%s", md)
 	}
-	html, err := RenderHTMLWithOptions(replica, Options{TopN: 10, SQLContextMode: SQLContextOff})
+	html, err := Render(replica, Options{TopN: 10, SQLContextMode: SQLContextOff}, "html")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +175,7 @@ func assertApplyDelayJSONVariants(t *testing.T, replica, source, unavailable mod
 		t.Fatalf("times=%v", first)
 	}
 
-	sourceJSON, err := RenderJSON(source)
+	sourceJSON, err := Render(source, Options{}, "json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +190,7 @@ func assertApplyDelayJSONVariants(t *testing.T, replica, source, unavailable mod
 	if _, ok := sourceDelay["transactions"]; ok {
 		t.Fatalf("source json included a transaction table: %v", sourceDelay)
 	}
-	unavailableJSON, err := RenderJSON(unavailable)
+	unavailableJSON, err := Render(unavailable, Options{}, "json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,13 +200,13 @@ func assertApplyDelayJSONVariants(t *testing.T, replica, source, unavailable mod
 }
 
 func TestRenderApplyDelayChineseUnavailableAndReplica(t *testing.T) {
-	i18n.ResetForTesting()
-	i18n.MustInit("zh-CN")
+	if err := i18n.Init("zh-CN"); err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() {
-		i18n.ResetForTesting()
 		_ = i18n.Init("en")
 	})
-	text, err := RenderText(model.AnalysisResult{})
+	text, err := Render(model.AnalysisResult{}, Options{}, "text")
 	if err != nil {
 		t.Fatal(err)
 	}

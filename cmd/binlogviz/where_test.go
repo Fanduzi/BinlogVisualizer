@@ -15,7 +15,7 @@ func TestCompileWhereFlagRejectsInvalid(t *testing.T) {
 	}
 }
 
-func TestCompileWhereFlagMapsToAnalyzerOptions(t *testing.T) {
+func TestCompileWhereFlagMapsToPlannerOptions(t *testing.T) {
 	opts := &analyzeOptions{where: "user_id < 400"}
 	if err := compileWhereFlag(opts); err != nil {
 		t.Fatal(err)
@@ -23,9 +23,9 @@ func TestCompileWhereFlagMapsToAnalyzerOptions(t *testing.T) {
 	if opts.whereExpr == nil {
 		t.Fatal("predicate not compiled")
 	}
-	got := buildAnalyzerOptions(opts, time.Time{}, time.Time{})
-	if got.RowWhere != opts.whereExpr {
-		t.Fatal("RowWhere not mapped")
+	got := flashbackPlannerOptions(buildAnalyzerOptions(opts, time.Time{}, time.Time{}), opts)
+	if got.Where != opts.whereExpr {
+		t.Fatal("Where not mapped")
 	}
 }
 

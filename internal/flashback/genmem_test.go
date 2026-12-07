@@ -109,7 +109,7 @@ func genCorpus(t *testing.T, n int, plain bool) (heap int64, rssKB int64, sqlByt
 			"  `g` int DEFAULT NULL,\n" +
 			"  PRIMARY KEY (`id`)\n);\n"
 	}
-	a := analyzer.New(analyzer.Options{Flashback: true, SchemaSQL: schema})
+	a, plan := flashRun(t, analyzer.Options{}, flashback.Options{SchemaSQL: schema})
 	cols := []model.FlashCol{
 		{Base: "int", HasSign: true},
 		{Base: "varchar", Charset: "utf8mb4"},
@@ -158,7 +158,6 @@ func genCorpus(t *testing.T, n int, plain bool) (heap int64, rssKB int64, sqlByt
 	if _, err := a.Finalize(); err != nil {
 		t.Fatal(err)
 	}
-	plan := a.Planner()
 	if _, err := plan.Prepare(); err != nil {
 		t.Fatal(err)
 	}

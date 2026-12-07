@@ -8,8 +8,10 @@ import (
 
 	"github.com/go-mysql-org/go-mysql/mysql"
 
+	"binlogviz/internal/flashback"
 	"binlogviz/internal/model"
 	"binlogviz/internal/mysqlexpr"
+	"binlogviz/internal/redo"
 )
 
 func TestParseThreadIDs(t *testing.T) {
@@ -186,14 +188,13 @@ func TestAnalyzerThreadIDSelectorStagesFlashbackOnlyForSelectedGroups(t *testing
 		{Timestamp: base.Add(6 * time.Second), EventType: "ROWS", Schema: "shop", Table: "orders", Operation: "INSERT", RowCount: 1, FlashRows: row("9"), ServerFlavor: "mysql"},
 		{Timestamp: base.Add(7 * time.Second), EventType: "XID", ServerFlavor: "mysql"},
 	}
-	opts := DefaultOptions()
-	opts.Flashback = true
-	opts.ThreadIDs = []uint32{7}
-	a := New(opts)
+	planner := flashback.New(flashback.Options{})
+	t.Cleanup(planner.Close)
+	a := New(Options{EventSink: planner, ThreadIDs: []uint32{7}})
 	if _, err := a.Analyze(events); err != nil {
 		t.Fatal(err)
 	}
-	sql, err := a.Planner().SQL()
+	sql, err := planner.SQL()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,15 +227,14 @@ func TestAnalyzerThreadIDSelectorStagesRedoOnlyForSelectedGroups(t *testing.T) {
 		{Timestamp: base.Add(6 * time.Second), EventType: "ROWS", Schema: "shop", Table: "orders", Operation: "INSERT", RowCount: 1, RedoRows: row(9), ServerFlavor: "mysql"},
 		{Timestamp: base.Add(7 * time.Second), EventType: "XID", ServerFlavor: "mysql"},
 	}
-	opts := DefaultOptions()
-	opts.Redo = true
-	opts.ThreadIDs = []uint32{7}
-	a := New(opts)
+	planner := redo.New(redo.Options{})
+	t.Cleanup(planner.Close)
+	a := New(Options{EventSink: planner, ThreadIDs: []uint32{7}})
 	if _, err := a.Analyze(events); err != nil {
 		t.Fatal(err)
 	}
 	var sb strings.Builder
-	if _, err := a.RedoPlanner().WriteTo(&sb); err != nil {
+	if _, err := planner.WriteTo(&sb); err != nil {
 		t.Fatal(err)
 	}
 	sql := sb.String()
@@ -272,15 +272,13 @@ func TestAnalyzerThreadIDComposesWithRowWhere(t *testing.T) {
 		{Timestamp: base.Add(6 * time.Second), EventType: "ROWS", Schema: "shop", Table: "orders", Operation: "INSERT", RowCount: 1, FlashRows: row("2"), ServerFlavor: "mysql"},
 		{Timestamp: base.Add(7 * time.Second), EventType: "XID", ServerFlavor: "mysql"},
 	}
-	opts := DefaultOptions()
-	opts.Flashback = true
-	opts.ThreadIDs = []uint32{7}
-	opts.RowWhere = where
-	a := New(opts)
+	planner := flashback.New(flashback.Options{Where: where})
+	t.Cleanup(planner.Close)
+	a := New(Options{EventSink: planner, ThreadIDs: []uint32{7}})
 	if _, err := a.Analyze(events); err != nil {
 		t.Fatal(err)
 	}
-	sql, err := a.Planner().SQL()
+	sql, err := planner.SQL()
 	if err != nil {
 		t.Fatal(err)
 	}

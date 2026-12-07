@@ -1,15 +1,29 @@
 package flashback_test
 
 import (
-	"binlogviz/internal/analyzer"
 	"strings"
 	"testing"
 	"time"
 
+	"binlogviz/internal/analyzer"
+	"binlogviz/internal/flashback"
 	"binlogviz/internal/model"
 	"binlogviz/internal/mysqlexpr"
 	"binlogviz/internal/schemacatalog"
 )
+
+// flashRun builds the analyzer around the planner the test reads. Schema and
+// conflict options belong to that planner; the analyzer only forwards events.
+func flashRun(t *testing.T, aopts analyzer.Options, popts flashback.Options) (*analyzer.Analyzer, *flashback.Planner) {
+	t.Helper()
+	if aopts.HasObjectFilters() {
+		popts.Selection = analyzer.NewEventFilter(aopts)
+	}
+	plan := flashback.New(popts)
+	t.Cleanup(plan.Close)
+	aopts.EventSink = plan
+	return analyzer.New(aopts), plan
+}
 
 // genNames is the generated column set in effect for schema.table, or nil.
 func genNames(c *schemacatalog.Catalog, schema, table string) map[string]struct{} {
@@ -69,11 +83,7 @@ func TestFlashbackLearnsExcludedCreateAndWarnsOnSplit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := analyzer.New(analyzer.Options{
-		Flashback:     true,
-		IncludeTables: []string{"shop.gen"},
-		GTIDSelector:  selector,
-	})
+	a, plan := flashRun(t, analyzer.Options{IncludeTables: []string{"shop.gen"}, GTIDSelector: selector}, flashback.Options{})
 	base := time.Date(2026, 10, 7, 0, 0, 0, 0, time.UTC)
 	events := []model.NormalizedEvent{
 		{Timestamp: base, EventType: "GTID", GTID: gtid + ":1", BinlogPath: "mysql-bin.000001", PositionStart: 100, PositionEnd: 140},
@@ -96,19 +106,19 @@ func TestFlashbackLearnsExcludedCreateAndWarnsOnSplit(t *testing.T) {
 	if _, err := a.Finalize(); err != nil {
 		t.Fatal(err)
 	}
-	sql, err := a.Planner().SQL()
+	sql, err := plan.SQL()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !scriptHas(sql, "INSERT INTO `shop`.`gen` (`id`, `base`) VALUES (2, 20)") || strings.Contains(sql, "virt") || strings.Contains(sql, "shop`.`wide") {
 		t.Fatalf("sql:\n%s", sql)
 	}
-	warnings := a.Planner().Warnings()
+	warnings := plan.Warnings()
 	if len(warnings) != 1 || !strings.Contains(warnings[0], gtid+":2") || !strings.Contains(warnings[0], "only partly undone") {
 		t.Fatalf("warnings: %#v", warnings)
 	}
 
-	dml := analyzer.New(analyzer.Options{Flashback: true, IncludeDML: []string{"DELETE"}})
+	dml, dmlPlan := flashRun(t, analyzer.Options{IncludeDML: []string{"DELETE"}}, flashback.Options{})
 	dmlEvents := []model.NormalizedEvent{
 		{Timestamp: base, EventType: "GTID", GTID: gtid + ":1", BinlogPath: "mysql-bin.000001", PositionStart: 100, PositionEnd: 140},
 		{Timestamp: base, EventType: "BEGIN", BinlogPath: "mysql-bin.000001", PositionStart: 140, PositionEnd: 160},
@@ -128,17 +138,17 @@ func TestFlashbackLearnsExcludedCreateAndWarnsOnSplit(t *testing.T) {
 	if _, err := dml.Finalize(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := dml.Planner().SQL(); err != nil {
+	if _, err := dmlPlan.SQL(); err != nil {
 		t.Fatal(err)
 	}
-	if warnings = dml.Planner().Warnings(); len(warnings) != 2 ||
+	if warnings = dmlPlan.Warnings(); len(warnings) != 2 ||
 		!strings.Contains(warnings[0], "shop.wide") ||
 		!strings.Contains(warnings[0], "generated columns cannot be ruled out") ||
 		!strings.Contains(warnings[1], "only partly undone") {
 		t.Fatalf("dml warnings: %#v", warnings)
 	}
 
-	plain := analyzer.New(analyzer.Options{Flashback: true})
+	plain, plainPlan := flashRun(t, analyzer.Options{}, flashback.Options{})
 	row := model.NormalizedEvent{
 		Timestamp: base, EventType: "ROWS", Operation: "DELETE", Schema: "shop", Table: "gen",
 		BinlogPath: "mysql-bin.000001", PositionStart: 10, PositionEnd: 20,
@@ -152,19 +162,19 @@ func TestFlashbackLearnsExcludedCreateAndWarnsOnSplit(t *testing.T) {
 	if _, err := plain.Finalize(); err != nil {
 		t.Fatal(err)
 	}
-	sql, err = plain.Planner().SQL()
+	sql, err = plainPlan.SQL()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(sql, "`virt`") {
 		t.Fatalf("missing create should still emit the column:\n%s", sql)
 	}
-	warnings = plain.Planner().Warnings()
+	warnings = plainPlan.Warnings()
 	if len(warnings) != 1 || !strings.Contains(warnings[0], "shop.gen") || !strings.Contains(warnings[0], "generated columns cannot be ruled out") {
 		t.Fatalf("plain warnings: %#v", warnings)
 	}
 
-	refused := analyzer.New(analyzer.Options{Flashback: true, GTIDSelector: selector})
+	refused, refusedPlan := flashRun(t, analyzer.Options{GTIDSelector: selector}, flashback.Options{})
 	badEvents := []model.NormalizedEvent{
 		{Timestamp: base, EventType: "GTID", GTID: gtid + ":1", BinlogPath: "mysql-bin.000001", PositionStart: 100, PositionEnd: 140},
 		{Timestamp: base, EventType: "DDL", Schema: "shop", QuerySQL: "CREATE TABLE shop.t AS SELECT 1", BinlogPath: "mysql-bin.000001", PositionStart: 140, PositionEnd: 180},
@@ -183,7 +193,7 @@ func TestFlashbackLearnsExcludedCreateAndWarnsOnSplit(t *testing.T) {
 	if _, err := refused.Finalize(); err != nil {
 		t.Fatal(err)
 	}
-	sql, err = refused.Planner().SQL()
+	sql, err = refusedPlan.SQL()
 	if err == nil || sql != "" || !strings.Contains(err.Error(), "shop.t: generated columns are unknown") {
 		t.Fatalf("sql %q err %v", sql, err)
 	}
@@ -207,7 +217,7 @@ func TestSchemaFileOmitsGeneratedColumns(t *testing.T) {
 		"  PRIMARY KEY (`id`)\n" +
 		")"
 	base := time.Date(2026, 10, 7, 0, 0, 0, 0, time.UTC)
-	a := analyzer.New(analyzer.Options{Flashback: true, SchemaSQL: dump})
+	a, plan := flashRun(t, analyzer.Options{}, flashback.Options{SchemaSQL: dump})
 	events := []model.NormalizedEvent{
 		{Timestamp: base, EventType: "ROWS", Operation: "DELETE", Schema: "shop", Table: "gen", BinlogPath: "mysql-bin.000001", PositionStart: 10, PositionEnd: 20, FlashRows: []model.FlashRow{{
 			Schema: "shop", Table: "gen", Op: "DELETE", Columns: []string{"id", "base", "virt", "stor"}, Before: []string{"1", "10", "11", "20"}, PK: []int{0},
@@ -227,7 +237,7 @@ func TestSchemaFileOmitsGeneratedColumns(t *testing.T) {
 	if _, err := a.Finalize(); err != nil {
 		t.Fatal(err)
 	}
-	sql, err := a.Planner().SQL()
+	sql, err := plan.SQL()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,7 +250,7 @@ func TestSchemaFileOmitsGeneratedColumns(t *testing.T) {
 	if !scriptHas(sql, "INSERT INTO `shop`.`other` (`id`, `virt`) SELECT 1, 2 FROM DUAL WHERE CASE WHEN @binlogviz_ok <=> '") {
 		t.Fatalf("unknown table sql:\n%s", sql)
 	}
-	warnings := a.Planner().Warnings()
+	warnings := plan.Warnings()
 	if len(warnings) != 1 || !strings.Contains(warnings[0], "shop.other") || !strings.Contains(warnings[0], "generated columns cannot be ruled out") || !strings.Contains(warnings[0], "--schema-file") {
 		t.Fatalf("warnings: %#v", warnings)
 	}
@@ -250,7 +260,7 @@ func TestSchemaFileOmitsGeneratedColumns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	replaced := analyzer.New(analyzer.Options{Flashback: true, SchemaSQL: dump, GTIDSelector: selector})
+	replaced, replacedPlan := flashRun(t, analyzer.Options{GTIDSelector: selector}, flashback.Options{SchemaSQL: dump})
 	replacedEvents := []model.NormalizedEvent{
 		{Timestamp: base, EventType: "GTID", GTID: gtid + ":1", BinlogPath: "mysql-bin.000001", PositionStart: 100, PositionEnd: 140},
 		{Timestamp: base, EventType: "DDL", Schema: "shop", QuerySQL: "CREATE TABLE shop.gen (id INT PRIMARY KEY, virt INT)", BinlogPath: "mysql-bin.000001", PositionStart: 140, PositionEnd: 200},
@@ -269,18 +279,18 @@ func TestSchemaFileOmitsGeneratedColumns(t *testing.T) {
 	if _, err := replaced.Finalize(); err != nil {
 		t.Fatal(err)
 	}
-	sql, err = replaced.Planner().SQL()
+	sql, err = replacedPlan.SQL()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(sql, "`virt`") {
 		t.Fatalf("later create should replace the schema file:\n%s", sql)
 	}
-	if warnings = replaced.Planner().Warnings(); len(warnings) != 0 {
+	if warnings = replacedPlan.Warnings(); len(warnings) != 0 {
 		t.Fatalf("replaced warnings: %#v", warnings)
 	}
 
-	bad := analyzer.New(analyzer.Options{Flashback: true, SchemaSQL: "USE `shop`;\nCREATE TABLE t AS SELECT 1;\n"})
+	bad, badPlan := flashRun(t, analyzer.Options{}, flashback.Options{SchemaSQL: "USE `shop`;\nCREATE TABLE t AS SELECT 1;\n"})
 	if err := bad.Consume(model.NormalizedEvent{
 		Timestamp: base, EventType: "ROWS", Operation: "DELETE", Schema: "shop", Table: "t",
 		BinlogPath: "mysql-bin.000001", PositionStart: 10, PositionEnd: 20,
@@ -293,7 +303,7 @@ func TestSchemaFileOmitsGeneratedColumns(t *testing.T) {
 	if _, err := bad.Finalize(); err != nil {
 		t.Fatal(err)
 	}
-	sql, err = bad.Planner().SQL()
+	sql, err = badPlan.SQL()
 	if err == nil || sql != "" || !strings.Contains(err.Error(), "shop.t: generated columns are unknown") {
 		t.Fatalf("sql %q err %v", sql, err)
 	}
@@ -321,7 +331,7 @@ func TestSchemaFileReadsBatchShowCreate(t *testing.T) {
 func assertBatchShowCreate(t *testing.T, batch string) {
 	t.Helper()
 	base := time.Date(2026, 10, 7, 0, 0, 0, 0, time.UTC)
-	a := analyzer.New(analyzer.Options{Flashback: true, SchemaSQL: batch})
+	a, plan := flashRun(t, analyzer.Options{}, flashback.Options{SchemaSQL: batch})
 	if err := a.Consume(model.NormalizedEvent{
 		Timestamp: base, EventType: "ROWS", Operation: "DELETE", Schema: "shop", Table: "gen",
 		BinlogPath: "mysql-bin.000001", PositionStart: 10, PositionEnd: 20,
@@ -335,14 +345,14 @@ func assertBatchShowCreate(t *testing.T, batch string) {
 	if _, err := a.Finalize(); err != nil {
 		t.Fatal(err)
 	}
-	sql, err := a.Planner().SQL()
+	sql, err := plan.SQL()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !scriptHas(sql, "INSERT INTO `shop`.`gen` (`id`, `base`) SELECT 1, 10 FROM DUAL WHERE CASE WHEN @binlogviz_ok <=> '") || strings.Contains(sql, "`virt`") || strings.Contains(sql, "`stor`") {
 		t.Fatalf("batch show create:\n%s", sql)
 	}
-	if warnings := a.Planner().Warnings(); len(warnings) != 0 {
+	if warnings := plan.Warnings(); len(warnings) != 0 {
 		t.Fatalf("warnings: %#v", warnings)
 	}
 }

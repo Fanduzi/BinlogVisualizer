@@ -177,7 +177,7 @@ func TestAnalyzeCorpusTextAndHTMLContracts(t *testing.T) {
 	forceEnglishRuntimeOutput(t)
 
 	result := analyzeCorpus(t, "tps-spike")
-	textOut, err := report.RenderText(result)
+	textOut, err := report.Render(result, report.Options{}, "text")
 	if err != nil {
 		t.Fatalf("render text: %v", err)
 	}
@@ -185,7 +185,7 @@ func TestAnalyzeCorpusTextAndHTMLContracts(t *testing.T) {
 		t.Fatalf("default text output leaked detail sections\n%s", textOut)
 	}
 
-	htmlOut, err := report.RenderHTML(result)
+	htmlOut, err := report.Render(result, report.Options{}, "html")
 	if err != nil {
 		t.Fatalf("render html: %v", err)
 	}
@@ -200,11 +200,11 @@ func TestAnalyzeCorpusTextAndHTMLShareTopTableLimit(t *testing.T) {
 	forceEnglishRuntimeOutput(t)
 
 	result := analyzeCorpus(t, "event-mix-burst")
-	textOut, err := report.RenderTextWithOptions(result, report.Options{TopN: 1})
+	textOut, err := report.Render(result, report.Options{TopN: 1}, "text")
 	if err != nil {
 		t.Fatalf("render text: %v", err)
 	}
-	htmlOut, err := report.RenderHTMLWithOptions(result, report.Options{TopN: 1})
+	htmlOut, err := report.Render(result, report.Options{TopN: 1}, "html")
 	if err != nil {
 		t.Fatalf("render html: %v", err)
 	}

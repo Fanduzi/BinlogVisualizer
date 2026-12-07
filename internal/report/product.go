@@ -11,13 +11,6 @@ const (
 	DefaultTopN = 10
 )
 
-const (
-	MetricAvgTPSPerMinute = "avg_tps_per_minute"
-	MetricRows            = "rows"
-	MetricDuration        = "duration"
-	MetricTouchedTables   = "touched_tables"
-)
-
 func limitTablesForDisplay(tables []model.TableStats, limit int) ([]model.TableStats, int) {
 	if limit <= 0 || len(tables) <= limit {
 		return tables, 0

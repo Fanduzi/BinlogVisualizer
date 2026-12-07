@@ -10,11 +10,12 @@ import (
 )
 
 func TestRenderHTMLLocalizesAnalyzeShellToChinese(t *testing.T) {
-	i18n.ResetForTesting()
-	i18n.MustInit("zh-CN")
-	t.Cleanup(i18n.ResetForTesting)
+	t.Cleanup(func() { _ = i18n.Init("en") })
+	if err := i18n.Init("zh-CN"); err != nil {
+		t.Fatal(err)
+	}
 
-	out, err := RenderHTML(model.AnalysisResult{})
+	out, err := Render(model.AnalysisResult{}, Options{}, "html")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

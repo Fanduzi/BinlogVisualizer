@@ -200,6 +200,12 @@ func TestAnalyzeStdinTempRemovedOnSuccessAndBadMagic(t *testing.T) {
 	}
 }
 
+type signalCleanupCase struct {
+	name string
+	sig  os.Signal
+	code int
+}
+
 func TestAnalyzeStdinTempRemovedOnSignal(t *testing.T) {
 	for _, tc := range stdinCleanupSignals() {
 		t.Run(tc.name, func(t *testing.T) {

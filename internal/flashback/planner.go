@@ -106,7 +106,7 @@ func New(opts Options) *Planner {
 	return p
 }
 
-// Close removes the spill. The analyzer calls it on reset.
+// Close removes the spill.
 func (a *Planner) Close() { a.closeFlashSpill() }
 
 // HeldRows is how many rows of the open transaction are still in memory.
@@ -141,6 +141,10 @@ func (a *Planner) Observe(ev model.NormalizedEvent, txnKey, gtid string) {
 
 // Note records one retained event.
 func (a *Planner) Note(ev model.NormalizedEvent) { a.noteFlashback(ev) }
+
+// NoteFilteredDDL records an in-range DDL the object filter left out of the
+// report. The planner reads every name it carries (ADR 0015).
+func (a *Planner) NoteFilteredDDL(ev model.NormalizedEvent) { a.noteFlashback(ev) }
 
 // NoteSkipped records that the open transaction dropped a row event.
 func (a *Planner) NoteSkipped(txnKey, gtid string) {

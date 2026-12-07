@@ -31,19 +31,19 @@ func TestDDLTimelinePrintsGTIDAndStopPositionInEveryFormat(t *testing.T) {
 	result := model.AnalysisResult{
 		Diagnostics: model.Diagnostics{DDLEvents: []model.DDLEvent{event}, ServerVersion: "8.0.46"},
 	}
-	text, err := RenderText(result)
+	text, err := Render(result, Options{}, "text")
 	if err != nil {
 		t.Fatal(err)
 	}
-	md, err := RenderMarkdown(result)
+	md, err := Render(result, Options{}, "markdown")
 	if err != nil {
 		t.Fatal(err)
 	}
-	html, err := RenderHTML(result)
+	html, err := Render(result, Options{}, "html")
 	if err != nil {
 		t.Fatal(err)
 	}
-	js, err := RenderJSON(result)
+	js, err := Render(result, Options{}, "json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,11 +111,11 @@ func TestDDLTimelineOmitsEmptyGTIDAndSaysUnavailable(t *testing.T) {
 			TxnStartPos:   219,
 		}}},
 	}
-	text, err := RenderText(result)
+	text, err := Render(result, Options{}, "text")
 	if err != nil {
 		t.Fatal(err)
 	}
-	js, err := RenderJSON(result)
+	js, err := Render(result, Options{}, "json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,11 +141,13 @@ func TestDDLTimelineOmitsEmptyGTIDAndSaysUnavailable(t *testing.T) {
 }
 
 func TestDDLTimelineChineseNamesMissingGTID(t *testing.T) {
-	i18n.ResetForTesting()
-	i18n.MustInit("zh-CN")
+	if err := i18n.Init("zh-CN"); err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() {
-		i18n.ResetForTesting()
-		i18n.MustInit("en")
+		if err := i18n.Init("en"); err != nil {
+			t.Fatal(err)
+		}
 	})
 	result := model.AnalysisResult{
 		Diagnostics: model.Diagnostics{DDLEvents: []model.DDLEvent{{
@@ -158,7 +160,7 @@ func TestDDLTimelineChineseNamesMissingGTID(t *testing.T) {
 			TxnStartPos:  40,
 		}}},
 	}
-	text, err := RenderText(result)
+	text, err := Render(result, Options{}, "text")
 	if err != nil {
 		t.Fatal(err)
 	}

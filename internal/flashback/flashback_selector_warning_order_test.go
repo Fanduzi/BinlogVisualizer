@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"binlogviz/internal/analyzer"
+	"binlogviz/internal/flashback"
 	"binlogviz/internal/model"
 )
 
@@ -34,9 +35,9 @@ func TestFlashbackWarningOrderSameUnderGTIDSelector(t *testing.T) {
 	events := []model.NormalizedEvent{gtid, ev("BEGIN", 20), rows("q378_a", "t1", 30), rows("q378_a", "t2", 40), rows("q378_b", "t1", 50), ev("XID", 60)}
 
 	run := func(selector *analyzer.GTIDSelector) []string {
-		a := analyzer.New(analyzer.Options{Flashback: true, SchemaSQL: create, GTIDSelector: selector})
+		a, plan := flashRun(t, analyzer.Options{GTIDSelector: selector}, flashback.Options{SchemaSQL: create})
 		consumeFlash(t, a, events...)
-		return a.Planner().Warnings()
+		return plan.Warnings()
 	}
 	plain := run(nil)
 	include, err := analyzer.ParseGTIDSelector([]string{sid + ":1"}, nil)

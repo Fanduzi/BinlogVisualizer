@@ -23,7 +23,7 @@ func TestAnalyzeRealFixtureKeepsTransactionIdentity(t *testing.T) {
 	for _, format := range []string{"text", "markdown", "html"} {
 		t.Run("flush-"+format, func(t *testing.T) {
 			stdout, stderr, err := captureStdoutStderrRun(t, func() error {
-				return runAnalysis([]string{flush}, analyzer.DefaultOptions(), format)
+				return testAnalysis{}.run([]string{flush}, analyzer.DefaultOptions(), format)
 			})
 			if err != nil {
 				t.Fatalf("analyze %s: %v stderr=%q", format, err, stderr)
@@ -44,7 +44,7 @@ func TestAnalyzeRealFixtureKeepsTransactionIdentity(t *testing.T) {
 
 	t.Run("flush-json", func(t *testing.T) {
 		stdout, stderr, err := captureStdoutStderrRun(t, func() error {
-			return runAnalysis([]string{flush}, analyzer.DefaultOptions(), "json")
+			return testAnalysis{}.run([]string{flush}, analyzer.DefaultOptions(), "json")
 		})
 		if err != nil {
 			t.Fatalf("analyze json: %v stderr=%q", err, stderr)
@@ -63,7 +63,7 @@ func TestAnalyzeRealFixtureKeepsTransactionIdentity(t *testing.T) {
 	minimal := mustFixturePath(t, "minimal.binlog")
 	t.Run("minimal-text", func(t *testing.T) {
 		stdout, stderr, err := captureStdoutStderrRun(t, func() error {
-			return runAnalysis([]string{minimal}, analyzer.DefaultOptions(), "text")
+			return testAnalysis{}.run([]string{minimal}, analyzer.DefaultOptions(), "text")
 		})
 		if err != nil {
 			t.Fatalf("analyze text: %v stderr=%q", err, stderr)
@@ -82,7 +82,7 @@ func TestAnalyzeRealFixtureKeepsTransactionIdentity(t *testing.T) {
 
 	t.Run("minimal-json", func(t *testing.T) {
 		stdout, stderr, err := captureStdoutStderrRun(t, func() error {
-			return runAnalysis([]string{minimal}, analyzer.DefaultOptions(), "json")
+			return testAnalysis{}.run([]string{minimal}, analyzer.DefaultOptions(), "json")
 		})
 		if err != nil {
 			t.Fatalf("analyze json: %v stderr=%q", err, stderr)

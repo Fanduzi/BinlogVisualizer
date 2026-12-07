@@ -30,12 +30,9 @@ Analyze report renderers for text, JSON, Markdown, HTML, and delimited CSV/TSV d
 |-----|----------|
 | `Write(w, result, opts, format) error` | Builds one view, then writes that format. Unknown format returns the `ParseFormat` error and writes nothing. A `knownFormats` value with no case returns an unhandled-format error and writes nothing. |
 | `view.Build(result, Limits) View` | The only transaction selection. Text, Markdown, JSON, and HTML read it. |
-| `DefaultOptions() Options` | Returns renderer defaults with `SQLContextMode=summary` and shared product limits. |
+| `Render(result, opts, format) (string, error)` | `Write` into a string. JSON includes the trailing newline `Encode` adds. |
 | `ParseSQLContextMode(raw string) (SQLContextMode, error)` | Validates CLI-provided SQL context modes: `summary`, `off`, `full`. |
-| `RenderText(result model.AnalysisResult) (string, error)` | Renders the default concise diagnostic text report. |
-| `RenderTextWithOptions(result model.AnalysisResult, opts Options) (string, error)` | Renders text output with explicit detail and SQL context presentation controls. |
-| `RenderJSON(result model.AnalysisResult) (string, error)` | Renders the default backward-compatible JSON report, including `snapshot` when present. |
-| `RenderJSONWithOptions(result model.AnalysisResult, opts Options) (string, error)` | Renders the JSON report with explicit presentation controls. |
+| `RenderJSONWithOptions(result model.AnalysisResult, opts Options) (string, error)` | Renders a snapshot or workflow archive document with explicit presentation controls; its bytes carry no trailing newline. |
 | `FormatBinlogSpan(txn model.Transaction)` | Formats a transaction file span using the same display rules as analyze HTML. |
 | `FormatReplayCommand(txn model.Transaction, serverVersion string)` | Builds the same safe replay command used by analyze JSON/HTML. |
 | `SharedHTMLThemeCSS` | Five-theme CSS tokens spliced into analyze, compare, and trend HTML templates. |

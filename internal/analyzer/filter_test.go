@@ -122,7 +122,7 @@ func TestEventFilter_Allow(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			f := newEventFilter(tt.opts)
+			f := NewEventFilter(tt.opts)
 			got := f.Allow(tt.schema, tt.table)
 			if got != tt.want {
 				t.Errorf("Allow(%q, %q) = %v, want %v", tt.schema, tt.table, got, tt.want)
@@ -132,11 +132,11 @@ func TestEventFilter_Allow(t *testing.T) {
 }
 
 func TestEventFilter_AllowOperation(t *testing.T) {
-	open := newEventFilter(Options{})
+	open := NewEventFilter(Options{})
 	if !open.AllowOperation("DELETE") || !open.AllowOperation("INSERT") {
 		t.Fatal("empty DML filter must allow every kind")
 	}
-	onlyDelete := newEventFilter(Options{IncludeDML: []string{"DELETE"}})
+	onlyDelete := NewEventFilter(Options{IncludeDML: []string{"DELETE"}})
 	if !onlyDelete.AllowOperation("DELETE") || onlyDelete.AllowOperation("INSERT") || onlyDelete.AllowOperation("UPDATE") {
 		t.Fatal("DELETE filter must keep only DELETE")
 	}

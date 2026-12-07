@@ -98,7 +98,7 @@ func TestJSONFingerprintSampleHiddenUnderSQLContextOff(t *testing.T) {
 }
 
 func TestTextFingerprintSectionRanksAndSamples(t *testing.T) {
-	out, err := RenderTextWithOptions(fingerprintResult(), Options{ShowFingerprints: true})
+	out, err := Render(fingerprintResult(), Options{ShowFingerprints: true}, "text")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +122,7 @@ func TestTextFingerprintSectionRanksAndSamples(t *testing.T) {
 func TestTextFingerprintSectionAbsentIsExplicit(t *testing.T) {
 	// No Rows_query text captured: the section must say so, not look like a
 	// valid empty result.
-	out, err := RenderTextWithOptions(model.AnalysisResult{Summary: model.WorkloadSummary{TotalRows: 3}}, Options{ShowFingerprints: true})
+	out, err := Render(model.AnalysisResult{Summary: model.WorkloadSummary{TotalRows: 3}}, Options{ShowFingerprints: true}, "text")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +135,7 @@ func TestTextFingerprintSectionAbsentIsExplicit(t *testing.T) {
 }
 
 func TestTextFingerprintSectionAbsentWithoutFlag(t *testing.T) {
-	out, err := RenderTextWithOptions(fingerprintResult(), Options{})
+	out, err := Render(fingerprintResult(), Options{}, "text")
 	if err != nil {
 		t.Fatal(err)
 	}

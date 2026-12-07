@@ -45,13 +45,9 @@ func TestKeyTransactionsAreTheListedSet(t *testing.T) {
 			},
 		},
 	}
-	v := Build(result, Limits{
-		TopN:            10,
-		DiagnosticLists: true,
-		HasQuery:        func(txn model.Transaction) bool { return txn.QuerySummary != "" },
-	})
-	if len(v.Key) != 4 || len(v.Listed) != 4 || v.Omitted != 6 || keys(v.Key) != "a,b,c,d" {
-		t.Fatalf("key %s listed %d omitted %d", keys(v.Key), len(v.Listed), v.Omitted)
+	v := Build(result, Limits{TopN: 10, DiagnosticLists: true})
+	if len(v.Key) != 4 || v.Omitted != 6 || keys(v.Key) != "a,b,c,d" {
+		t.Fatalf("key %s omitted %d", keys(v.Key), v.Omitted)
 	}
 	if got := keys(v.Text.Largest); got != "l1,l2,l3" {
 		t.Fatalf("text largest %s", got)
@@ -61,9 +57,6 @@ func TestKeyTransactionsAreTheListedSet(t *testing.T) {
 	}
 	if got := keys(v.Text.Widest); got != "w1" {
 		t.Fatalf("text widest %s", got)
-	}
-	if v.Text.QueryFallback == nil || v.Text.QueryFallback.TxnKey != "a" {
-		t.Fatalf("fallback %+v", v.Text.QueryFallback)
 	}
 	if got := keys(v.Text.ByteLeaders); got != "b1,b2,b3" {
 		t.Fatalf("byte leaders %s", got)
@@ -86,18 +79,12 @@ func TestTopNOneAndMergedEvidence(t *testing.T) {
 			WidestTransactions:  []model.Transaction{{TxnKey: "w1"}, {TxnKey: "w2"}},
 		},
 	}
-	v := Build(result, Limits{
-		TopN:     1,
-		HasQuery: func(txn model.Transaction) bool { return txn.QuerySummary != "" },
-	})
+	v := Build(result, Limits{TopN: 1})
 	if keys(v.Text.Largest) != "same" || keys(v.Text.Longest) != "same" || keys(v.Text.Widest) != "w1" {
 		t.Fatalf("caps largest=%s longest=%s widest=%s", keys(v.Text.Largest), keys(v.Text.Longest), keys(v.Text.Widest))
 	}
-	if v.Text.QueryFallback != nil {
-		t.Fatalf("fallback should be empty when a champion has a query, got %+v", v.Text.QueryFallback)
-	}
-	if len(v.Listed) != 2 {
-		t.Fatalf("listed was cut by TopN: %d", len(v.Listed))
+	if len(v.Key) != 2 {
+		t.Fatalf("key was cut by TopN: %d", len(v.Key))
 	}
 	if v.Largest != nil || v.Longest != nil {
 		t.Fatalf("diagnostic lists should be nil when DiagnosticLists is false")

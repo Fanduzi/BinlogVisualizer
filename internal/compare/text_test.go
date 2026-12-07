@@ -220,7 +220,7 @@ func TestRenderTextDrilldownBeneathSelectedPattern(t *testing.T) {
 		BaselineLabel: "baseline",
 		Summary:       SummaryDelta{TotalRowsDelta: 1000},
 		PatternChanges: []PatternChange{
-			{PatternKey: "orders.insert", Label: "orders.insert", CurrentRows: 1200, BaselineRows: 200, DeltaRows: 1000, DeltaPercent: percentValue(500), CurrentTxnCount: 140, BaselineTxnCount: 20, DeltaTxnCount: 120},
+			{PatternKey: "orders.insert", Label: "orders.insert", CurrentRows: 1200, BaselineRows: 200, DeltaRows: 1000, DeltaPercent: new(float64(500)), CurrentTxnCount: 140, BaselineTxnCount: 20, DeltaTxnCount: 120},
 		},
 		PatternDrilldowns: []PatternDrilldown{
 			{
@@ -273,7 +273,7 @@ func TestRenderTextDrilldownUsesCompareScopedWording(t *testing.T) {
 		BaselineLabel: "baseline",
 		Summary:       SummaryDelta{TotalRowsDelta: 1000},
 		PatternChanges: []PatternChange{
-			{PatternKey: "p1", Label: "p1", CurrentRows: 1200, BaselineRows: 200, DeltaRows: 1000, DeltaPercent: percentValue(500), CurrentTxnCount: 140, BaselineTxnCount: 20, DeltaTxnCount: 120},
+			{PatternKey: "p1", Label: "p1", CurrentRows: 1200, BaselineRows: 200, DeltaRows: 1000, DeltaPercent: new(float64(500)), CurrentTxnCount: 140, BaselineTxnCount: 20, DeltaTxnCount: 120},
 		},
 		PatternDrilldowns: []PatternDrilldown{
 			{

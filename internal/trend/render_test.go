@@ -187,7 +187,7 @@ func TestRenderHTMLIncludesTrendChartAnchors(t *testing.T) {
 		t.Fatalf("build result: %v", err)
 	}
 
-	html, err := RenderHTML(result)
+	html, err := RenderHTMLIn(result, nil)
 	if err != nil {
 		t.Fatalf("render html: %v", err)
 	}
@@ -229,7 +229,7 @@ func TestRenderHTMLIncludesTxnReplayEvidence(t *testing.T) {
 		t.Fatalf("build result: %v", err)
 	}
 
-	html, err := RenderHTML(result)
+	html, err := RenderHTMLIn(result, nil)
 	if err != nil {
 		t.Fatalf("render html: %v", err)
 	}
@@ -247,7 +247,7 @@ func TestRenderHTMLIncludesTxnReplayEvidence(t *testing.T) {
 func TestRenderHTMLIncludesPatternTrendsSectionAndToggle(t *testing.T) {
 	result := mustBuildPatternTrendResult(t)
 
-	html, err := RenderHTML(result)
+	html, err := RenderHTMLIn(result, nil)
 	if err != nil {
 		t.Fatalf("render html: %v", err)
 	}
@@ -271,7 +271,7 @@ func TestRenderHTMLIncludesPatternTrendsSectionAndToggle(t *testing.T) {
 func TestRenderHTMLPatternTrendLegendSitsBelowChart(t *testing.T) {
 	result := mustBuildPatternTrendResult(t)
 
-	html, err := RenderHTML(result)
+	html, err := RenderHTMLIn(result, nil)
 	if err != nil {
 		t.Fatalf("render html: %v", err)
 	}
@@ -306,7 +306,7 @@ func TestRenderHTMLEmptyPatternTrendsSectionShowsEmptyState(t *testing.T) {
 		t.Fatalf("build result: %v", err)
 	}
 
-	html, err := RenderHTML(result)
+	html, err := RenderHTMLIn(result, nil)
 	if err != nil {
 		t.Fatalf("render html: %v", err)
 	}
@@ -417,7 +417,7 @@ func TestRenderHTMLContainsAllTrendEvidenceRefAnchors(t *testing.T) {
 		},
 	}
 
-	html, err := RenderHTML(result)
+	html, err := RenderHTMLIn(result, nil)
 	if err != nil {
 		t.Fatalf("RenderHTML returned error: %v", err)
 	}
@@ -444,7 +444,7 @@ func TestRenderHTMLTrendFindingsEscapeMaliciousContent(t *testing.T) {
 		PatternTrends: []PatternTrend{{PatternKey: "evil", Label: `<img src=x onerror=alert(1)>`}},
 	}
 
-	html, err := RenderHTML(result)
+	html, err := RenderHTMLIn(result, nil)
 	if err != nil {
 		t.Fatalf("RenderHTML returned error: %v", err)
 	}
@@ -465,7 +465,7 @@ func TestRenderHTMLTrendFindingsEscapeMaliciousContent(t *testing.T) {
 func TestRenderHTMLContainsEvidenceRefAnchors(t *testing.T) {
 	result := mustBuildPatternTrendResult(t)
 
-	html, err := RenderHTML(result)
+	html, err := RenderHTMLIn(result, nil)
 	if err != nil {
 		t.Fatalf("render html: %v", err)
 	}
@@ -521,7 +521,7 @@ func TestRenderHTMLAnchorsAreUniqueAcrossManyItems(t *testing.T) {
 		t.Fatalf("build result: %v", err)
 	}
 
-	html, err := RenderHTML(result)
+	html, err := RenderHTMLIn(result, nil)
 	if err != nil {
 		t.Fatalf("render html: %v", err)
 	}
@@ -557,7 +557,7 @@ func TestRenderHTMLUsesDOMAPINotInnerHTMLForFindings(t *testing.T) {
 		}}
 	}
 
-	html, err := RenderHTML(result)
+	html, err := RenderHTMLIn(result, nil)
 	if err != nil {
 		t.Fatalf("render html: %v", err)
 	}
@@ -583,7 +583,7 @@ func TestRenderHTMLUsesDOMAPINotInnerHTMLForFindings(t *testing.T) {
 func TestRenderHTMLIncludesRecommendationSection(t *testing.T) {
 	result := mustBuildPatternTrendResult(t)
 
-	html, err := RenderHTML(result)
+	html, err := RenderHTMLIn(result, nil)
 	if err != nil {
 		t.Fatalf("render html: %v", err)
 	}
@@ -618,7 +618,7 @@ func TestRenderHTMLUsesDOMAPINotInnerHTMLForRecommendations(t *testing.T) {
 		PatternTrends: []PatternTrend{{PatternKey: "evil", Label: "evil"}},
 	}
 
-	html, err := RenderHTML(result)
+	html, err := RenderHTMLIn(result, nil)
 	if err != nil {
 		t.Fatalf("render html: %v", err)
 	}
@@ -776,7 +776,7 @@ func TestRenderHTMLTrendDrilldownForSelectedPatterns(t *testing.T) {
 		KeyPoints:   []TrendKeyPoint{{Label: "direction", Summary: "rising across series"}},
 	}}
 
-	html, err := RenderHTML(result)
+	html, err := RenderHTMLIn(result, nil)
 	if err != nil {
 		t.Fatalf("render html: %v", err)
 	}
@@ -802,7 +802,7 @@ func TestRenderHTMLTrendDrilldownAlwaysPresent(t *testing.T) {
 	result := minimalTrendResult()
 	result.PatternDrilldowns = []PatternDrilldown{}
 
-	html, err := RenderHTML(result)
+	html, err := RenderHTMLIn(result, nil)
 	if err != nil {
 		t.Fatalf("render html: %v", err)
 	}

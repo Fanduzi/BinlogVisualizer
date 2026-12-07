@@ -44,7 +44,7 @@ func TestRenderJSONIncludesSnapshotWhenMetadataPresent(t *testing.T) {
 		},
 	}
 
-	out, err := RenderJSON(result)
+	out, err := Render(result, Options{}, "json")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -105,7 +105,7 @@ func TestRenderJSONIncludesSnapshotWhenMetadataPresent(t *testing.T) {
 func TestRenderJSONOmitsSnapshotWhenMetadataAbsent(t *testing.T) {
 	result := model.AnalysisResult{}
 
-	out, err := RenderJSON(result)
+	out, err := Render(result, Options{}, "json")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -124,7 +124,7 @@ func TestRenderJSONProducesValidObject(t *testing.T) {
 		},
 	}
 
-	out, err := RenderJSON(result)
+	out, err := Render(result, Options{}, "json")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -134,7 +134,7 @@ func TestRenderJSONProducesValidObject(t *testing.T) {
 }
 
 func TestRenderJSONIncludesReportVersion(t *testing.T) {
-	out, err := RenderJSON(model.AnalysisResult{})
+	out, err := Render(model.AnalysisResult{}, Options{}, "json")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -192,7 +192,7 @@ func TestRenderJSONV3PreservesProvenanceIndependentlyOfSQLContext(t *testing.T) 
 }
 
 func TestRenderJSONV3OmitsUnknownIdentity(t *testing.T) {
-	out, err := RenderJSON(model.AnalysisResult{Transactions: []model.Transaction{{TxnKey: "txn-unknown"}}})
+	out, err := Render(model.AnalysisResult{Transactions: []model.Transaction{{TxnKey: "txn-unknown"}}}, Options{}, "json")
 	if err != nil {
 		t.Fatalf("RenderJSON: %v", err)
 	}
@@ -209,7 +209,7 @@ func TestRenderJSONV3OmitsUnknownIdentity(t *testing.T) {
 }
 
 func TestRenderJSONIncludesPatternsTopLevelField(t *testing.T) {
-	out, err := RenderJSON(model.AnalysisResult{
+	out, err := Render(model.AnalysisResult{
 		Patterns: []model.PatternStats{
 			{
 				PatternKey:          "tables=shop.orders|ops=INSERT|shape=small",
@@ -224,7 +224,7 @@ func TestRenderJSONIncludesPatternsTopLevelField(t *testing.T) {
 				Operations:          map[string]int{"INSERT": 12},
 			},
 		},
-	})
+	}, Options{}, "json")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -234,7 +234,7 @@ func TestRenderJSONIncludesPatternsTopLevelField(t *testing.T) {
 }
 
 func TestRenderJSONPatternsUsesEmptyArrayWhenAbsent(t *testing.T) {
-	out, err := RenderJSON(model.AnalysisResult{})
+	out, err := Render(model.AnalysisResult{}, Options{}, "json")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -252,7 +252,7 @@ func TestRenderJSONIncludesSummary(t *testing.T) {
 		},
 	}
 
-	out, err := RenderJSON(result)
+	out, err := Render(result, Options{}, "json")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -278,7 +278,7 @@ func TestRenderJSONIncludesTables(t *testing.T) {
 		},
 	}
 
-	out, err := RenderJSON(result)
+	out, err := Render(result, Options{}, "json")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -329,7 +329,7 @@ func TestRenderJSONExposesUpdateEventsAndRows(t *testing.T) {
 		},
 	}
 
-	out, err := RenderJSON(result)
+	out, err := Render(result, Options{}, "json")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -355,9 +355,9 @@ func TestRenderJSONExposesUpdateEventsAndRows(t *testing.T) {
 }
 
 func TestRenderJSONIncludesOptionalOpenExplicitGroupCount(t *testing.T) {
-	out, err := RenderJSON(model.AnalysisResult{
+	out, err := Render(model.AnalysisResult{
 		Diagnostics: model.Diagnostics{OpenExplicitGroups: 1},
-	})
+	}, Options{}, "json")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -369,7 +369,7 @@ func TestRenderJSONIncludesOptionalOpenExplicitGroupCount(t *testing.T) {
 
 func TestRenderJSONIncludesOpenDMLAndDurationBuckets(t *testing.T) {
 	start := time.Date(2026, 10, 2, 1, 0, 0, 0, time.UTC)
-	out, err := RenderJSON(model.AnalysisResult{
+	out, err := Render(model.AnalysisResult{
 		Diagnostics: model.Diagnostics{
 			DDLEvents: []model.DDLEvent{{
 				Timestamp:     start,
@@ -398,7 +398,7 @@ func TestRenderJSONIncludesOpenDMLAndDurationBuckets(t *testing.T) {
 				TxnKey: "txn-bytes", BinlogBytes: 2048, TotalRows: 1, Duration: time.Second,
 			}},
 		},
-	})
+	}, Options{}, "json")
 	if err != nil {
 		t.Fatalf("RenderJSON: %v", err)
 	}
@@ -426,7 +426,7 @@ func TestRenderJSONIncludesOpenDMLAndDurationBuckets(t *testing.T) {
 }
 
 func TestRenderJSONOmitsEmptyDBAEvidence(t *testing.T) {
-	out, err := RenderJSON(model.AnalysisResult{})
+	out, err := Render(model.AnalysisResult{}, Options{}, "json")
 	if err != nil {
 		t.Fatalf("RenderJSON: %v", err)
 	}
@@ -442,7 +442,7 @@ func TestRenderJSONOmitsEmptyDBAEvidence(t *testing.T) {
 }
 
 func TestRenderJSONOmitsOpenExplicitGroupsWhenZero(t *testing.T) {
-	out, err := RenderJSON(model.AnalysisResult{})
+	out, err := Render(model.AnalysisResult{}, Options{}, "json")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -453,9 +453,9 @@ func TestRenderJSONOmitsOpenExplicitGroupsWhenZero(t *testing.T) {
 }
 
 func TestRenderJSONIncludesOptionalIgnoredQueryCount(t *testing.T) {
-	out, err := RenderJSON(model.AnalysisResult{
+	out, err := Render(model.AnalysisResult{
 		Diagnostics: model.Diagnostics{IgnoredQueryEvents: 3},
-	})
+	}, Options{}, "json")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -475,7 +475,7 @@ func TestRenderJSONIncludesTransactions(t *testing.T) {
 		},
 	}
 
-	out, err := RenderJSON(result)
+	out, err := Render(result, Options{}, "json")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -500,7 +500,7 @@ func TestRenderJSONReportsTransactionListCounts(t *testing.T) {
 		},
 	}
 
-	out, err := RenderJSON(result)
+	out, err := Render(result, Options{}, "json")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -520,7 +520,7 @@ func TestRenderJSONIncludesXAIdentifier(t *testing.T) {
 		}},
 	}
 
-	out, err := RenderJSON(result)
+	out, err := Render(result, Options{}, "json")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -541,7 +541,7 @@ func TestRenderJSONIncludesMinutes(t *testing.T) {
 		},
 	}
 
-	out, err := RenderJSON(result)
+	out, err := Render(result, Options{}, "json")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -615,7 +615,7 @@ func TestRenderJSONIncludesTimeseriesAndDiagnostics(t *testing.T) {
 		},
 	}
 
-	out, err := RenderJSON(result)
+	out, err := Render(result, Options{}, "json")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -668,7 +668,7 @@ func TestRenderJSONIncludesAlerts(t *testing.T) {
 		},
 	}
 
-	out, err := RenderJSON(result)
+	out, err := Render(result, Options{}, "json")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -687,7 +687,7 @@ func TestRenderJSONIncludesAlerts(t *testing.T) {
 func TestRenderJSONHandlesEmptyResult(t *testing.T) {
 	result := model.AnalysisResult{}
 
-	out, err := RenderJSON(result)
+	out, err := Render(result, Options{}, "json")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -716,7 +716,7 @@ func TestRenderJSONFieldNamesAreStable(t *testing.T) {
 		},
 	}
 
-	out, err := RenderJSON(result)
+	out, err := Render(result, Options{}, "json")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -743,7 +743,7 @@ func TestRenderJSONTimeFormat(t *testing.T) {
 		},
 	}
 
-	out, err := RenderJSON(result)
+	out, err := Render(result, Options{}, "json")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -769,7 +769,7 @@ func TestRenderJSONDefensiveCopyTransactionMaps(t *testing.T) {
 		},
 	}
 
-	out, err := RenderJSON(result)
+	out, err := Render(result, Options{}, "json")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -810,7 +810,7 @@ func TestRenderJSONDefensiveCopyMinuteBucketMap(t *testing.T) {
 		},
 	}
 
-	out, err := RenderJSON(result)
+	out, err := Render(result, Options{}, "json")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -846,7 +846,7 @@ func TestRenderJSONDefensiveCopyAlertDetails(t *testing.T) {
 		},
 	}
 
-	out, err := RenderJSON(result)
+	out, err := Render(result, Options{}, "json")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -1023,7 +1023,7 @@ func TestRenderJSONIncludesFileSegments(t *testing.T) {
 		},
 	}
 
-	out, err := RenderJSON(result)
+	out, err := Render(result, Options{}, "json")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -1070,7 +1070,7 @@ func TestRenderJSONIncludesWidestTransactions(t *testing.T) {
 		},
 	}
 
-	out, err := RenderJSON(result)
+	out, err := Render(result, Options{}, "json")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -1110,7 +1110,7 @@ func TestRenderJSONTransactionEvidenceFields(t *testing.T) {
 		},
 	}
 
-	out, err := RenderJSON(result)
+	out, err := Render(result, Options{}, "json")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -1168,7 +1168,7 @@ func TestRenderJSONFileCoverageIncludesTimeRange(t *testing.T) {
 		},
 	}
 
-	out, err := RenderJSON(result)
+	out, err := Render(result, Options{}, "json")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -1204,9 +1204,9 @@ func TestRenderJSONFileCoverageIncludesTimeRange(t *testing.T) {
 }
 
 func TestRenderJSONIncludesCountedEventBytes(t *testing.T) {
-	out, err := RenderJSON(model.AnalysisResult{
+	out, err := Render(model.AnalysisResult{
 		Diagnostics: model.Diagnostics{CountedEventBytes: 250},
-	})
+	}, Options{}, "json")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -1240,7 +1240,7 @@ func TestRenderJSONV3LabelsSafeFullTransactionReplay(t *testing.T) {
 		}},
 	}
 
-	out, err := RenderJSON(result)
+	out, err := Render(result, Options{}, "json")
 	if err != nil {
 		t.Fatalf("RenderJSON returned error: %v", err)
 	}

@@ -46,15 +46,17 @@ func definitionKeys(catalog *schemacatalog.Catalog) report.DefinitionKeys {
 
 // applySchemaCatalog hands one definition catalog to the undo capture and to the
 // report, so both answer from the same file.
-func applySchemaCatalog(parser binlog.Parser, reportOpts *report.Options, opts analyzer.Options) {
-	catalog := analyzeSchemaCatalog(opts.SchemaSQL, opts.SchemaFileDB)
+func applySchemaCatalog(parser binlog.Parser, reportOpts *report.Options, opts *analyzeOptions) {
+	catalog := analyzeSchemaCatalog(opts.schemaSQL, opts.schemaFileDB)
 	if catalog == nil {
 		return
 	}
 	if setter, ok := parser.(binlog.FlashSchemaParser); ok {
 		setter.SetFlashSchemaResolver(catalog)
 	}
-	reportOpts.DefinitionKeys = definitionKeys(catalog)
+	if reportOpts != nil {
+		reportOpts.DefinitionKeys = definitionKeys(catalog)
+	}
 }
 
 // prepareAnalyzeRun reads --schema-file into the options.

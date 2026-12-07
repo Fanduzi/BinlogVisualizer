@@ -88,7 +88,7 @@ func TestRenderTextShowsNewForZeroBaselineGrowth(t *testing.T) {
 }
 
 func TestFormatDeltaPercentKeepsMinus100(t *testing.T) {
-	pct := percentValue(-100)
+	pct := new(float64(-100))
 	if got := formatDeltaPercent(0, 400, pct); got != "-100.0%" {
 		t.Fatalf("got %q", got)
 	}

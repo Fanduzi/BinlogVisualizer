@@ -16,7 +16,7 @@ func TestTextPatternDrilldown_NoneWhenEmpty(t *testing.T) {
 		},
 	}
 
-	out, err := RenderTextWithOptions(result, Options{ShowPatterns: true})
+	out, err := Render(result, Options{ShowPatterns: true}, "text")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -54,7 +54,7 @@ func TestTextPatternDrilldown_SelectedPatternGetsBlock(t *testing.T) {
 		},
 	}
 
-	out, err := RenderTextWithOptions(result, Options{ShowPatterns: true})
+	out, err := Render(result, Options{ShowPatterns: true}, "text")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -85,7 +85,7 @@ func TestTextPatternDrilldown_PeakMinutesCappedAtTwo(t *testing.T) {
 		},
 	}
 
-	out, err := RenderTextWithOptions(result, Options{ShowPatterns: true})
+	out, err := Render(result, Options{ShowPatterns: true}, "text")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -115,7 +115,7 @@ func TestTextPatternDrilldown_RepresentativeTxnsCappedAtTwo(t *testing.T) {
 		},
 	}
 
-	out, err := RenderText(result)
+	out, err := Render(result, Options{}, "text")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

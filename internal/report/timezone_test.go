@@ -96,15 +96,15 @@ func TestDisplayZoneRendersBothSidesOfDST(t *testing.T) {
 		}},
 	}
 	opts := Options{Display: ny, TopN: 10}
-	text, err := RenderTextWithOptions(result, opts)
+	text, err := Render(result, opts, "text")
 	if err != nil {
 		t.Fatal(err)
 	}
-	md, err := RenderMarkdownWithOptions(result, opts)
+	md, err := Render(result, opts, "markdown")
 	if err != nil {
 		t.Fatal(err)
 	}
-	html, err := RenderHTMLWithOptions(result, opts)
+	html, err := Render(result, opts, "html")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,9 +137,9 @@ func TestHumanAnalyzeReportsLabelBinlogTimestampsUTC(t *testing.T) {
 		render      func() (string, error)
 		minuteStyle bool
 	}{
-		"text":     {render: func() (string, error) { return RenderTextWithOptions(result, opts) }, minuteStyle: true},
-		"html":     {render: func() (string, error) { return RenderHTMLWithOptions(result, opts) }, minuteStyle: true},
-		"markdown": {render: func() (string, error) { return RenderMarkdownWithOptions(result, opts) }},
+		"text":     {render: func() (string, error) { return Render(result, opts, "text") }, minuteStyle: true},
+		"html":     {render: func() (string, error) { return Render(result, opts, "html") }, minuteStyle: true},
+		"markdown": {render: func() (string, error) { return Render(result, opts, "markdown") }},
 	}
 	for name, renderer := range renderers {
 		t.Run(name, func(t *testing.T) {
@@ -172,17 +172,17 @@ func TestHumanAnalyzeReportsLabelBinlogTimestampsUTC(t *testing.T) {
 }
 
 func TestHumanAnalyzeTimestampBasisIsLocalized(t *testing.T) {
-	i18n.ResetForTesting()
-	i18n.MustInit("zh-CN")
+	if err := i18n.Init("zh-CN"); err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() {
-		i18n.ResetForTesting()
 		_ = i18n.Init("en")
 	})
 
 	for name, render := range map[string]func() (string, error){
-		"text":     func() (string, error) { return RenderText(timezoneReportFixture()) },
-		"html":     func() (string, error) { return RenderHTML(timezoneReportFixture()) },
-		"markdown": func() (string, error) { return RenderMarkdown(timezoneReportFixture()) },
+		"text":     func() (string, error) { return Render(timezoneReportFixture(), Options{}, "text") },
+		"html":     func() (string, error) { return Render(timezoneReportFixture(), Options{}, "html") },
+		"markdown": func() (string, error) { return Render(timezoneReportFixture(), Options{}, "markdown") },
 	} {
 		t.Run(name, func(t *testing.T) {
 			out, err := render()
@@ -199,7 +199,7 @@ func TestHumanAnalyzeTimestampBasisIsLocalized(t *testing.T) {
 }
 
 func TestAnalyzeJSONTimestampsRemainRFC3339UTC(t *testing.T) {
-	out, err := RenderJSON(timezoneReportFixture())
+	out, err := Render(timezoneReportFixture(), Options{}, "json")
 	if err != nil {
 		t.Fatalf("render JSON: %v", err)
 	}

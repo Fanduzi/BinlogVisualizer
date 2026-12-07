@@ -227,17 +227,17 @@ func TestNewQueryContextFromNormalizedTruncated(t *testing.T) {
 	}
 }
 
-// Tests for MakeQuerySummary
+// Tests for FormatQuerySummary
 
 func TestMakeQuerySummaryEmpty(t *testing.T) {
-	if s := MakeQuerySummary(""); s != "" {
+	if s := FormatQuerySummary("", len("")); s != "" {
 		t.Fatalf("expected empty string, got %q", s)
 	}
 }
 
 func TestMakeQuerySummaryNoTruncation(t *testing.T) {
 	sql := "SELECT id FROM users WHERE id = 1"
-	summary := MakeQuerySummary(sql)
+	summary := FormatQuerySummary(sql, len(sql))
 	if summary != sql {
 		t.Fatalf("expected %q, got %q", sql, summary)
 	}
@@ -246,7 +246,7 @@ func TestMakeQuerySummaryNoTruncation(t *testing.T) {
 func TestMakeQuerySummaryWhitespaceCompression(t *testing.T) {
 	sql := "SELECT   id\n\tFROM   users  WHERE  id  =  1"
 	expected := "SELECT id FROM users WHERE id = 1"
-	summary := MakeQuerySummary(sql)
+	summary := FormatQuerySummary(sql, len(sql))
 	if summary != expected {
 		t.Fatalf("expected %q, got %q", expected, summary)
 	}
@@ -255,7 +255,7 @@ func TestMakeQuerySummaryWhitespaceCompression(t *testing.T) {
 func TestMakeQuerySummaryTruncation(t *testing.T) {
 	// Create SQL longer than MaxQuerySummaryChars
 	longSQL := "SELECT " + makeNChars('x', MaxQuerySummaryChars+50) + " FROM users"
-	summary := MakeQuerySummary(longSQL)
+	summary := FormatQuerySummary(longSQL, len(longSQL))
 	compressed := compressWhitespace(longSQL)
 	body := safeTruncateRunes(compressed, MaxQuerySummaryChars)
 	marker := TruncationMarker(len(body), len(compressed))
@@ -269,7 +269,7 @@ func TestMakeQuerySummaryTruncation(t *testing.T) {
 
 func TestFormatQuerySummaryKeepsDisplayCutDistinctFromStorage(t *testing.T) {
 	sql := strings.Repeat("a", 180)
-	summary := MakeQuerySummary(sql)
+	summary := FormatQuerySummary(sql, len(sql))
 	if !strings.Contains(summary, TruncationMarker(MaxQuerySummaryChars, 180)) {
 		t.Fatalf("display cut should name original length, got %q", summary)
 	}
@@ -287,7 +287,7 @@ func TestFormatQuerySummaryKeepsDisplayCutDistinctFromStorage(t *testing.T) {
 func TestMakeQuerySummaryWhitespaceThenTruncation(t *testing.T) {
 	// Test that whitespace compression happens before truncation
 	sql := "SELECT   " + makeNChars('x', MaxQuerySummaryChars) + "\n\nFROM   users"
-	summary := MakeQuerySummary(sql)
+	summary := FormatQuerySummary(sql, len(sql))
 
 	// Verify whitespace was compressed (no double spaces)
 	if len(summary) > 0 {
@@ -302,7 +302,7 @@ func TestMakeQuerySummaryWhitespaceThenTruncation(t *testing.T) {
 
 func TestMakeQuerySummaryUTF8(t *testing.T) {
 	sql := "SELECT '日本語テストデータ' FROM users WHERE name = '山田太郎'"
-	summary := MakeQuerySummary(sql)
+	summary := FormatQuerySummary(sql, len(sql))
 
 	// Should preserve UTF-8 characters
 	runes := []rune(summary)

@@ -15,12 +15,10 @@ import (
 
 func forceEnglishReportLocale(t *testing.T) {
 	t.Helper()
-	i18n.ResetForTesting()
 	if err := i18n.Init("en"); err != nil {
 		t.Fatalf("init i18n: %v", err)
 	}
 	t.Cleanup(func() {
-		i18n.ResetForTesting()
 		_ = i18n.Init("en")
 	})
 }
@@ -115,7 +113,7 @@ func captureStdoutMarkdown(t *testing.T, fn func() error) (string, error) {
 func TestRenderMarkdownIncludesStructuredSectionsAndEscaping(t *testing.T) {
 	forceEnglishReportLocale(t)
 
-	out, err := RenderMarkdown(sampleMarkdownResult())
+	out, err := Render(sampleMarkdownResult(), Options{}, "markdown")
 	if err != nil {
 		t.Fatalf("RenderMarkdown returned error: %v", err)
 	}
@@ -156,7 +154,7 @@ func TestRenderMarkdownIncludesReplayableTransactionEvidence(t *testing.T) {
 		Diagnostics: model.Diagnostics{ServerVersion: "11.4.2-MariaDB-log"},
 	}
 
-	out, err := RenderMarkdown(result)
+	out, err := Render(result, Options{}, "markdown")
 	if err != nil {
 		t.Fatalf("RenderMarkdown returned error: %v", err)
 	}
@@ -199,7 +197,7 @@ func TestRenderMarkdownKeepsTransactionRowsTogether(t *testing.T) {
 		},
 	}
 
-	out, err := RenderMarkdown(result)
+	out, err := Render(result, Options{}, "markdown")
 	if err != nil {
 		t.Fatalf("RenderMarkdown returned error: %v", err)
 	}
@@ -216,9 +214,9 @@ func TestRenderMarkdownKeepsTransactionRowsTogether(t *testing.T) {
 func TestRenderMarkdownPreservesLargeTransactionByteCounts(t *testing.T) {
 	forceEnglishReportLocale(t)
 
-	out, err := RenderMarkdown(model.AnalysisResult{
+	out, err := Render(model.AnalysisResult{
 		Transactions: []model.Transaction{{TxnKey: "txn-large", Completeness: model.TransactionComplete, BinlogBytes: 3_000_000_000}},
-	})
+	}, Options{}, "markdown")
 	if err != nil {
 		t.Fatalf("RenderMarkdown returned error: %v", err)
 	}
@@ -267,7 +265,7 @@ func TestRenderMarkdownIncludesIncidentDiagnosticsAndDegradesMissingSpans(t *tes
 		}},
 	}
 
-	out, err := RenderMarkdown(result)
+	out, err := Render(result, Options{}, "markdown")
 	if err != nil {
 		t.Fatalf("RenderMarkdown returned error: %v", err)
 	}
@@ -302,7 +300,7 @@ func TestRenderMarkdownTopTablesReportsOmittedTables(t *testing.T) {
 	result.Transactions = nil
 	result.Alerts = nil
 
-	out, err := RenderMarkdownWithOptions(result, Options{TopN: 1})
+	out, err := Render(result, Options{TopN: 1}, "markdown")
 	if err != nil {
 		t.Fatalf("RenderMarkdownWithOptions returned error: %v", err)
 	}
@@ -317,7 +315,7 @@ func TestRenderMarkdownTopTablesReportsOmittedTables(t *testing.T) {
 func TestRenderMarkdownEmptySectionsUseStablePlaceholders(t *testing.T) {
 	forceEnglishReportLocale(t)
 
-	out, err := RenderMarkdown(model.AnalysisResult{})
+	out, err := Render(model.AnalysisResult{}, Options{}, "markdown")
 	if err != nil {
 		t.Fatalf("RenderMarkdown returned error: %v", err)
 	}
@@ -345,7 +343,7 @@ func TestRenderMarkdownRespectsSQLContextMode(t *testing.T) {
 		Transactions: []model.Transaction{sampleTransactionWithQueryContext()},
 	}
 
-	summaryOut, err := RenderMarkdownWithOptions(result, Options{SQLContextMode: SQLContextSummary})
+	summaryOut, err := Render(result, Options{SQLContextMode: SQLContextSummary}, "markdown")
 	if err != nil {
 		t.Fatalf("summary mode error: %v", err)
 	}
@@ -353,7 +351,7 @@ func TestRenderMarkdownRespectsSQLContextMode(t *testing.T) {
 		t.Fatalf("summary mode should render query summary, got:\n%s", summaryOut)
 	}
 
-	offOut, err := RenderMarkdownWithOptions(result, Options{SQLContextMode: SQLContextOff})
+	offOut, err := Render(result, Options{SQLContextMode: SQLContextOff}, "markdown")
 	if err != nil {
 		t.Fatalf("off mode error: %v", err)
 	}
@@ -368,19 +366,19 @@ func TestRenderMarkdownWriterHelpers(t *testing.T) {
 	result := sampleMarkdownResult()
 
 	var buf bytes.Buffer
-	if err := RenderMarkdownToWithOptions(result, &buf, Options{SQLContextMode: SQLContextSummary}); err != nil {
+	if err := Write(&buf, result, Options{SQLContextMode: SQLContextSummary}, "markdown"); err != nil {
 		t.Fatalf("RenderMarkdownToWithOptions returned error: %v", err)
 	}
 	if !strings.Contains(buf.String(), "# BinlogViz Report") {
 		t.Fatalf("expected markdown to be written to buffer, got:\n%s", buf.String())
 	}
 
-	if err := RenderMarkdownTo(result, failingWriter{}); err == nil || !strings.Contains(err.Error(), "write failed") {
+	if err := Write(failingWriter{}, result, Options{}, "markdown"); err == nil || !strings.Contains(err.Error(), "write failed") {
 		t.Fatalf("expected write error from RenderMarkdownTo, got: %v", err)
 	}
 
 	stdoutOut, err := captureStdoutMarkdown(t, func() error {
-		return RenderMarkdownToStdoutWithOptions(result, Options{SQLContextMode: SQLContextSummary})
+		return Write(os.Stdout, result, Options{SQLContextMode: SQLContextSummary}, "markdown")
 	})
 	if err != nil {
 		t.Fatalf("RenderMarkdownToStdoutWithOptions returned error: %v", err)

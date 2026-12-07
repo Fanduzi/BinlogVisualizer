@@ -55,7 +55,7 @@ func TestRenderTextBusiestMinutesNamesDrivingTables(t *testing.T) {
 		},
 	}
 
-	out, err := RenderTextWithOptions(result, Options{TopN: 10, TopTables: 10})
+	out, err := Render(result, Options{TopN: 10, TopTables: 10}, "text")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +81,7 @@ func TestRenderTextBusiestMinutesNamesDrivingTables(t *testing.T) {
 		t.Fatalf("busiest minutes became a spike finding:\n%s", out)
 	}
 
-	limited, err := RenderTextWithOptions(result, Options{TopN: 1, TopTables: 1})
+	limited, err := Render(result, Options{TopN: 1, TopTables: 1}, "text")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +102,7 @@ func TestRenderTextShowMinutesIncludesDrivingTables(t *testing.T) {
 			TableRows: map[string]int{"shop.orders": 28, "shop.catalog": 2},
 		}},
 	}
-	out, err := RenderTextWithOptions(result, Options{TopN: 10, TopTables: 10, ShowMinutes: true})
+	out, err := Render(result, Options{TopN: 10, TopTables: 10, ShowMinutes: true}, "text")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +131,7 @@ func TestRenderMarkdownAndHTMLNameMinuteTables(t *testing.T) {
 		}},
 	}
 
-	md, err := RenderMarkdownWithOptions(result, Options{TopN: 2, TopTables: 2})
+	md, err := Render(result, Options{TopN: 2, TopTables: 2}, "markdown")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +145,7 @@ func TestRenderMarkdownAndHTMLNameMinuteTables(t *testing.T) {
 		t.Fatalf("chronological minute table lost the driving-tables column:\n%s", md)
 	}
 
-	html, err := RenderHTMLWithOptions(result, Options{TopN: 2, TopTables: 2})
+	html, err := Render(result, Options{TopN: 2, TopTables: 2}, "html")
 	if err != nil {
 		t.Fatal(err)
 	}

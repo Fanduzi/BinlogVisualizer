@@ -21,7 +21,6 @@ func TestHelpFollowsTheLanguageFlag(t *testing.T) {
 		{"zh-CN", []string{"compare", "--help"}, "对比两份", ""},
 	}
 	for _, tc := range cases {
-		i18n.ResetForTesting()
 		if err := i18n.Init("en"); err != nil {
 			t.Fatal(err)
 		}
@@ -42,7 +41,6 @@ func TestHelpFollowsTheLanguageFlag(t *testing.T) {
 		}
 	}
 	langFlag = ""
-	i18n.ResetForTesting()
 	if err := i18n.Init("en"); err != nil {
 		t.Fatal(err)
 	}

@@ -149,7 +149,14 @@ func newRedoCommand() *cobra.Command {
 			stage = clierr.KindError
 			analyzerOpts := buildAnalyzerOptions(opts, startTime, endTime)
 			analyzerOpts.GTIDSelector = gtidSelector
-			analyzerOpts.Redo = true
+			planner := redo.New(redo.Options{
+				SchemaSQL:    opts.schemaSQL,
+				SchemaFileDB: opts.schemaFileDB,
+				Where:        opts.whereExpr,
+			})
+			defer planner.Close()
+			analyzerOpts.EventSink = planner
+			applySchemaCatalog(parser, nil, opts)
 			return runAnalysisStreamingFastWithOutput(paths, analyzerOpts, report.Options{}, "text", parser, func(opts analyzer.Options, store *detailstore.DuckDBStore) commandAnalyzer {
 				if opts.DetailStoreMode == analyzer.DetailStoreDuckDB {
 					return analyzer.NewWithStore(opts, store)
@@ -157,7 +164,7 @@ func newRedoCommand() *cobra.Command {
 				return analyzer.New(opts)
 			}, func(root string) (*detailstore.DuckDBStore, func() error, string, error) {
 				return createDuckDBTempStore(root)
-			}, "", nil, fileCoverage, "", "", outputDestination{}, pathAliases)
+			}, "", nil, fileCoverage, "", "", outputDestination{}, pathAliases, sqlOutput{redo: planner, split: opts.split})
 		},
 		SilenceUsage:  true,
 		SilenceErrors: true,
@@ -227,15 +234,10 @@ func redoExit(err error) error {
 // statement_format). Every other refusal is decided by Prepare before a
 // byte reaches stdout; the sealed script is staged and copied out only on
 // success, the same contract flashback.Publish gives undo (ADR 0022).
-func writeRedoSQL(stream commandAnalyzer, observer binlog.FormatObserver, spec *splitout.Spec) error {
+func writeRedoSQL(plan *redo.Planner, observer binlog.FormatObserver, spec *splitout.Spec) error {
 	if observer.QueryDMLEvents > 0 {
 		return clierr.WithDetails(clierr.KindUnsupported, clierr.Errorf(clierr.KindUnsupported, "%s", i18n.T("error.redoStatementFormat")), map[string]any{"reason": "statement_format"})
 	}
-	src, ok := stream.(*analyzer.Analyzer)
-	if !ok || src == nil || src.RedoPlanner() == nil {
-		return clierr.Errorf(clierr.KindError, "%s", i18n.Tf("error.flashbackCapture", map[string]any{"Table": "selected range"}))
-	}
-	plan := src.RedoPlanner()
 	if _, err := plan.Prepare(); err != nil {
 		return redoExit(err)
 	}

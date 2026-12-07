@@ -1,14 +1,13 @@
 package binlogviz
 
 import (
+	"binlogviz/internal/i18n"
 	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"binlogviz/internal/i18n"
 )
 
 // The least-privilege e2e grants this list on the data schema. Every place
@@ -254,7 +253,7 @@ func TestFlashbackHelpNamesCommitMarker(t *testing.T) {
 		t.Run(lang, func(t *testing.T) {
 			t.Cleanup(func() {
 				langFlag = ""
-				i18n.ResetForTesting()
+				_ = i18n.Init("en")
 			})
 			langFlag = lang
 			root := NewRootCommand()

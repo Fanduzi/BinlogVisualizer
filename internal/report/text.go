@@ -3,8 +3,6 @@ package report
 
 import (
 	"fmt"
-	"io"
-	"os"
 	"sort"
 	"strings"
 	"time"
@@ -25,17 +23,6 @@ type tableRow struct {
 	txns   string
 	events string
 	share  string
-}
-
-// RenderText renders an AnalysisResult as human-readable text.
-func RenderText(result model.AnalysisResult) (string, error) {
-	return RenderTextWithOptions(result, DefaultOptions())
-}
-
-// RenderTextWithOptions renders an AnalysisResult with explicit presentation controls.
-func RenderTextWithOptions(result model.AnalysisResult, opts Options) (string, error) {
-	opts = normalizeOptions(opts)
-	return renderText(result, opts, newView(result, opts))
 }
 
 func renderText(result model.AnalysisResult, opts Options, built view.View) (string, error) {
@@ -1199,29 +1186,4 @@ func fmtOpCellText(count int, denominator int) string {
 	}
 	pct := float64(count) * 100 / float64(denominator)
 	return fmt.Sprintf("%d (%.1f%%)", count, pct)
-}
-
-// RenderTextTo writes the text report to the specified writer.
-func RenderTextTo(result model.AnalysisResult, w io.Writer) error {
-	return RenderTextToWithOptions(result, w, DefaultOptions())
-}
-
-// RenderTextToWithOptions writes the text report with explicit presentation controls.
-func RenderTextToWithOptions(result model.AnalysisResult, w io.Writer, opts Options) error {
-	text, err := RenderTextWithOptions(result, opts)
-	if err != nil {
-		return err
-	}
-	_, err = fmt.Fprint(w, text)
-	return err
-}
-
-// RenderTextToStdout writes the text report to stdout.
-func RenderTextToStdout(result model.AnalysisResult) error {
-	return RenderTextTo(result, os.Stdout)
-}
-
-// RenderTextToStdoutWithOptions writes the text report with explicit presentation controls.
-func RenderTextToStdoutWithOptions(result model.AnalysisResult, opts Options) error {
-	return RenderTextToWithOptions(result, os.Stdout, opts)
 }

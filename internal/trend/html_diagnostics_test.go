@@ -24,7 +24,7 @@ func TestRenderHTMLIncludesDiagnosticsTrendsSections(t *testing.T) {
 		t.Fatalf("build result: %v", err)
 	}
 
-	html, err := RenderHTML(result)
+	html, err := RenderHTMLIn(result, nil)
 	if err != nil {
 		t.Fatalf("render html: %v", err)
 	}
@@ -78,7 +78,7 @@ func TestRenderHTMLDiagnosticsTrendsGracefulWhenEmpty(t *testing.T) {
 		t.Fatalf("build result: %v", err)
 	}
 
-	html, err := RenderHTML(result)
+	html, err := RenderHTMLIn(result, nil)
 	if err != nil {
 		t.Fatalf("render html: %v", err)
 	}
@@ -107,7 +107,7 @@ func TestRenderHTMLDiagnosticsChartsResizeOnWindowResize(t *testing.T) {
 		t.Fatalf("build result: %v", err)
 	}
 
-	html, err := RenderHTML(result)
+	html, err := RenderHTMLIn(result, nil)
 	if err != nil {
 		t.Fatalf("render html: %v", err)
 	}

@@ -8,9 +8,7 @@ import (
 	"time"
 
 	"binlogviz/internal/detailstore"
-	"binlogviz/internal/flashback"
 	"binlogviz/internal/model"
-	"binlogviz/internal/redo"
 )
 
 // Analyzer orchestrates the complete binlog analysis pipeline.
@@ -55,9 +53,6 @@ type Analyzer struct {
 	// until attribution lands or proves absent (ADR 0027, groupselect.go).
 	threadGroups map[string]*threadGroup
 	threadIDSet  map[uint32]struct{}
-
-	flash *flashback.Planner
-	redo  *redo.Planner
 }
 
 // New creates a new Analyzer with the given options.
@@ -282,13 +277,13 @@ func (a *Analyzer) observeGTIDFlavor(ev model.NormalizedEvent) error {
 // fan-out to other aggregators is stopped to prevent inconsistent state.
 func (a *Analyzer) consume(ev model.NormalizedEvent, relation windowRelation) error {
 	ev = enrichDDLEvent(ev)
-	a.observePlanners(ev)
+	a.observeSink(ev)
 	if err := a.observeGTIDFlavor(ev); err != nil {
 		return err
 	}
 	workloadEv, isWorkload := filteredWorkloadEvent(ev)
 	if relation == insideWindow && a.opts.HasObjectFilters() && isWorkload && !a.filter.Allow(workloadEv.Schema, workloadEv.Table) {
-		a.notePlannerSkipped(ev)
+		a.noteSinkSkipped(ev)
 		a.txnBuilder.clearCurrentQueryContext()
 		if ev.EventType == "DDL" {
 			if err := a.txnBuilder.consumeWindowed(ev, relation); err != nil {
@@ -302,7 +297,7 @@ func (a *Analyzer) consume(ev model.NormalizedEvent, relation windowRelation) er
 		return nil
 	}
 	if relation == insideWindow && ev.EventType == "ROWS" && !a.filter.AllowOperation(ev.Operation) {
-		a.notePlannerSkipped(ev)
+		a.noteSinkSkipped(ev)
 		a.txnBuilder.clearCurrentQueryContext()
 		return nil
 	}
@@ -351,7 +346,8 @@ func (a *Analyzer) consume(ev model.NormalizedEvent, relation windowRelation) er
 // only; the planner reads every name (ADR 0015). Under group selectors the
 // DDL waits for its group's match, like a retained event.
 func (a *Analyzer) noteFilteredDDL(ev model.NormalizedEvent) error {
-	if a.flash == nil {
+	sink, ok := a.opts.EventSink.(FilteredDDLSink)
+	if !ok {
 		return nil
 	}
 	ev = a.withDDLHold(ev)
@@ -368,12 +364,12 @@ func (a *Analyzer) noteFilteredDDL(ev model.NormalizedEvent) error {
 			return err
 		}
 	}
-	a.flash.Note(ev)
+	sink.NoteFilteredDDL(ev)
 	return nil
 }
 
 func (a *Analyzer) aggregateRetainedEvent(ev model.NormalizedEvent) error {
-	a.noteRetained(ev)
+	a.noteSinkRetained(ev)
 	a.recordEffectivePosition(ev)
 	workloadEv, isWorkload := filteredWorkloadEvent(ev)
 	if isWorkload {
@@ -490,7 +486,7 @@ func (a *Analyzer) reset() {
 	a.ddlAgg = NewDDLAggregator()
 	a.reportAgg.Close()
 	a.reportAgg = NewReportAggregator(a.opts)
-	a.filter = newEventFilter(a.opts)
+	a.filter = NewEventFilter(a.opts)
 	a.eventCount = 0
 	a.startTime = time.Time{}
 	a.endTime = time.Time{}
@@ -515,7 +511,6 @@ func (a *Analyzer) reset() {
 	a.threadGroups = make(map[string]*threadGroup)
 	a.inputGTIDFlavor = ""
 	a.matchedGTIDs = newMatchedGTIDSet()
-	a.initPlanners()
 	if a.store != nil {
 		a.err = a.store.Reset()
 	}

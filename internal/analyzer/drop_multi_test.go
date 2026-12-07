@@ -58,7 +58,7 @@ func TestAnalyzeCrossSchemaDropReportsEachTable(t *testing.T) {
 		t.Fatalf("tables = %+v, want 2", result.Tables)
 	}
 
-	opts := report.DefaultOptions()
+	opts := report.Options{}
 	jsonOut, err := report.RenderJSONWithOptions(*result, opts)
 	if err != nil {
 		t.Fatalf("json: %v", err)
@@ -97,15 +97,15 @@ func TestAnalyzeCrossSchemaDropReportsEachTable(t *testing.T) {
 		t.Fatalf("json tables = %v", gotTables)
 	}
 
-	text, err := report.RenderTextWithOptions(*result, opts)
+	text, err := report.Render(*result, opts, "text")
 	if err != nil {
 		t.Fatalf("text: %v", err)
 	}
-	md, err := report.RenderMarkdownWithOptions(*result, opts)
+	md, err := report.Render(*result, opts, "markdown")
 	if err != nil {
 		t.Fatalf("markdown: %v", err)
 	}
-	html, err := report.RenderHTMLWithOptions(*result, opts)
+	html, err := report.Render(*result, opts, "html")
 	if err != nil {
 		t.Fatalf("html: %v", err)
 	}

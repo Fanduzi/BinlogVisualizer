@@ -21,7 +21,7 @@ func TestAnalyzeMinimalBinlogSubsecondTPSIsNotZero(t *testing.T) {
 	fixture := mustFixturePath(t, "minimal.binlog")
 
 	textOut, _, err := captureStdoutStderrRun(t, func() error {
-		return runAnalysis([]string{fixture}, analyzer.DefaultOptions(), "text")
+		return testAnalysis{}.run([]string{fixture}, analyzer.DefaultOptions(), "text")
 	})
 	if err != nil {
 		t.Fatalf("text analyze: %v", err)
@@ -47,7 +47,7 @@ func TestAnalyzeMinimalBinlogSubsecondTPSIsNotZero(t *testing.T) {
 	}
 
 	jsonOut, _, err := captureStdoutStderrRun(t, func() error {
-		return runAnalysis([]string{fixture}, analyzer.DefaultOptions(), "json")
+		return testAnalysis{}.run([]string{fixture}, analyzer.DefaultOptions(), "json")
 	})
 	if err != nil {
 		t.Fatalf("json analyze: %v", err)
@@ -86,7 +86,7 @@ func TestAnalyzeSpanOfAtLeastOneSecondPrintsNumericTPSPeak(t *testing.T) {
 	}
 
 	stdout, _, err := captureStdoutStderrRun(t, func() error {
-		return runAnalysisWithParser([]string{"dummy.binlog"}, analyzer.DefaultOptions(), "text", parser)
+		return testAnalysis{parser: parser}.run([]string{"dummy.binlog"}, analyzer.DefaultOptions(), "text")
 	})
 	if err != nil {
 		t.Fatalf("text analyze: %v", err)
@@ -117,7 +117,7 @@ func TestAnalyzeFixtureTextFindingsMatchJSONNoCriticalSpike(t *testing.T) {
 	fixture := mustFixturePath(t, "minimal.binlog")
 
 	textOut, _, err := captureStdoutStderrRun(t, func() error {
-		return runAnalysis([]string{fixture}, analyzer.DefaultOptions(), "text")
+		return testAnalysis{}.run([]string{fixture}, analyzer.DefaultOptions(), "text")
 	})
 	if err != nil {
 		t.Fatalf("text analyze: %v", err)
@@ -133,7 +133,7 @@ func TestAnalyzeFixtureTextFindingsMatchJSONNoCriticalSpike(t *testing.T) {
 	}
 
 	jsonOut, _, err := captureStdoutStderrRun(t, func() error {
-		return runAnalysis([]string{fixture}, analyzer.DefaultOptions(), "json")
+		return testAnalysis{}.run([]string{fixture}, analyzer.DefaultOptions(), "json")
 	})
 	if err != nil {
 		t.Fatalf("json analyze: %v", err)
@@ -160,7 +160,7 @@ func TestAnalyzeFixtureCountsLogicalUpdateRows(t *testing.T) {
 	fixture := mustFixturePath(t, "minimal.binlog")
 
 	out, err := captureStdoutRun(t, func() error {
-		return runAnalysisWithReportOptions([]string{fixture}, analyzer.DefaultOptions(), report.DefaultOptions(), "json")
+		return testAnalysis{}.run([]string{fixture}, analyzer.DefaultOptions(), "json")
 	})
 	if err != nil {
 		t.Fatalf("json analyze: %v", err)
@@ -226,7 +226,7 @@ func TestAnalyzeStatementBinlogWarnsAndExitsNonZero(t *testing.T) {
 
 	runLikeMain := func(format string) (string, string, error) {
 		return captureStdoutStderrRun(t, func() error {
-			err := runAnalysisWithParser([]string{"dummy.binlog"}, analyzer.DefaultOptions(), format, parser)
+			err := testAnalysis{parser: parser}.run([]string{"dummy.binlog"}, analyzer.DefaultOptions(), format)
 			if err != nil {
 				fmt.Fprintln(os.Stderr, "Error:", err)
 			}
@@ -281,7 +281,7 @@ func TestAnalyzeMixedBinlogWarnsAndRecordsIgnoredQueryDML(t *testing.T) {
 	}
 
 	stdout, stderr, err := captureStdoutStderrRun(t, func() error {
-		return runAnalysisWithParser([]string{"dummy.binlog"}, analyzer.DefaultOptions(), "json", parser)
+		return testAnalysis{parser: parser}.run([]string{"dummy.binlog"}, analyzer.DefaultOptions(), "json")
 	})
 	if err != nil {
 		t.Fatalf("MIXED with row images should exit 0, got %v", err)
@@ -356,7 +356,7 @@ func TestAnalyzeRowFixtureJSONHasNoInputFormatAlert(t *testing.T) {
 	fixture := mustFixturePath(t, "minimal.binlog")
 
 	out, err := captureStdoutRun(t, func() error {
-		return runAnalysisWithReportOptions([]string{fixture}, analyzer.DefaultOptions(), report.DefaultOptions(), "json")
+		return testAnalysis{}.run([]string{fixture}, analyzer.DefaultOptions(), "json")
 	})
 	if err != nil {
 		t.Fatalf("ROW fixture json analyze: %v", err)
@@ -395,7 +395,7 @@ func TestAnalyzeObjectFilterNoRowsExitsTwoWithoutReport(t *testing.T) {
 	opts.ExcludeSchemas = []string{"dogfood"}
 
 	stdout, stderr, err := captureStdoutStderrRun(t, func() error {
-		runErr := runAnalysisWithParser([]string{"dummy.binlog"}, opts, "json", parser)
+		runErr := testAnalysis{parser: parser}.run([]string{"dummy.binlog"}, opts, "json")
 		if runErr != nil {
 			fmt.Fprintln(os.Stderr, "Error:", runErr)
 		}
@@ -422,7 +422,7 @@ func TestAnalyzeIncludeTableKeepsNonTableObjects(t *testing.T) {
 		opts := analyzer.DefaultOptions()
 		opts.IncludeTables = []string{name}
 		stdout, stderr, err := captureStdoutStderrRun(t, func() error {
-			return runAnalysisWithParser([]string{"dummy.binlog"}, opts, "text", &mockParser{events: events})
+			return testAnalysis{parser: &mockParser{events: events}}.run([]string{"dummy.binlog"}, opts, "text")
 		})
 		if err != nil {
 			t.Fatalf("include %s: %v\nstderr=%s", name, err, stderr)
@@ -434,7 +434,7 @@ func TestAnalyzeIncludeTableKeepsNonTableObjects(t *testing.T) {
 	opts := analyzer.DefaultOptions()
 	opts.IncludeTables = []string{"obj.missing"}
 	stdout, stderr, err := captureStdoutStderrRun(t, func() error {
-		runErr := runAnalysisWithParser([]string{"dummy.binlog"}, opts, "text", &mockParser{events: events})
+		runErr := testAnalysis{parser: &mockParser{events: events}}.run([]string{"dummy.binlog"}, opts, "text")
 		if runErr != nil {
 			fmt.Fprintln(os.Stderr, "Error:", runErr)
 		}
@@ -444,7 +444,7 @@ func TestAnalyzeIncludeTableKeepsNonTableObjects(t *testing.T) {
 
 	opts.IncludeTables = []string{"obj.t"}
 	stdout, stderr, err = captureStdoutStderrRun(t, func() error {
-		return runAnalysisWithParser([]string{"dummy.binlog"}, opts, "text", &mockParser{events: events})
+		return testAnalysis{parser: &mockParser{events: events}}.run([]string{"dummy.binlog"}, opts, "text")
 	})
 	if err != nil {
 		t.Fatalf("include base table: %v\nstderr=%s", err, stderr)
@@ -473,7 +473,7 @@ func TestAnalyzeAuthDDLRedactedInEveryFormat(t *testing.T) {
 	for _, mode := range []report.SQLContextMode{report.SQLContextOff, report.SQLContextSummary, report.SQLContextFull} {
 		for _, format := range []string{"text", "json", "markdown", "html"} {
 			stdout, stderr, err := captureStdoutStderrRun(t, func() error {
-				return runAnalysisWithParserAndTempDirAndReportOptions([]string{"dummy.binlog"}, analyzer.DefaultOptions(), report.Options{SQLContextMode: mode}, format, &mockParser{events: events}, "", nil)
+				return testAnalysis{parser: &mockParser{events: events}, reportOpts: report.Options{SQLContextMode: mode}}.run([]string{"dummy.binlog"}, analyzer.DefaultOptions(), format)
 			})
 			if err != nil {
 				t.Fatalf("%s %s: %v\nstderr=%s", mode, format, err, stderr)
@@ -510,7 +510,7 @@ func TestAnalyzeFullDDLStatementIsCapped(t *testing.T) {
 	}}}
 	for _, format := range []string{"text", "json", "markdown", "html"} {
 		stdout, stderr, err := captureStdoutStderrRun(t, func() error {
-			return runAnalysisWithParserAndTempDirAndReportOptions([]string{"dummy.binlog"}, analyzer.DefaultOptions(), report.Options{SQLContextMode: report.SQLContextFull}, format, parser, "", nil)
+			return testAnalysis{parser: parser, reportOpts: report.Options{SQLContextMode: report.SQLContextFull}}.run([]string{"dummy.binlog"}, analyzer.DefaultOptions(), format)
 		})
 		if err != nil {
 			t.Fatalf("full %s: %v\nstderr=%s", format, err, stderr)
@@ -524,7 +524,7 @@ func TestAnalyzeFullDDLStatementIsCapped(t *testing.T) {
 		}
 	}
 	stdout, stderr, err := captureStdoutStderrRun(t, func() error {
-		return runAnalysisWithParserAndTempDirAndReportOptions([]string{"dummy.binlog"}, analyzer.DefaultOptions(), report.Options{SQLContextMode: report.SQLContextSummary}, "text", parser, "", nil)
+		return testAnalysis{parser: parser, reportOpts: report.Options{SQLContextMode: report.SQLContextSummary}}.run([]string{"dummy.binlog"}, analyzer.DefaultOptions(), "text")
 	})
 	if err != nil {
 		t.Fatalf("summary: %v\nstderr=%s", err, stderr)

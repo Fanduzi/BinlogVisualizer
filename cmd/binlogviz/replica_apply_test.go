@@ -2,6 +2,7 @@
 package binlogviz
 
 import (
+	"binlogviz/internal/i18n"
 	"encoding/json"
 	"os"
 	"regexp"
@@ -10,8 +11,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"binlogviz/internal/i18n"
 )
 
 // These are the checked-in replica fixture, read from mysqlbinlog -vv.
@@ -314,10 +313,9 @@ func TestAnalyzeCommitTimestampsUnavailable(t *testing.T) {
 }
 
 func TestAnalyzeReplicaApplyDelayChinese(t *testing.T) {
+	t.Cleanup(func() { _ = i18n.Init("en") })
 	t.Setenv("LANG", "zh-CN")
 	t.Setenv("LC_ALL", "zh-CN")
-	i18n.ResetForTesting()
-	t.Cleanup(i18n.ResetForTesting)
 
 	fixture := mustFixturePath(t, "mysql-8.0.46-replica-apply.binlog")
 	cmd := NewRootCommand()

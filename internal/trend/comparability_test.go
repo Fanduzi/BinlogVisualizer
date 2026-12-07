@@ -160,7 +160,7 @@ func TestGuardedTrendRenderersLeadWithEvidenceAndSuppressOrdinaryNarratives(t *t
 		t.Fatalf("JSON ordinary narratives escaped gate: %+v", payload)
 	}
 
-	for name, render := range map[string]func(Result) (string, error){"text": func(r Result) (string, error) { return RenderTextIn(r, nil) }, "html": RenderHTML} {
+	for name, render := range map[string]func(Result) (string, error){"text": func(r Result) (string, error) { return RenderTextIn(r, nil) }, "html": func(r Result) (string, error) { return RenderHTMLIn(r, nil) }} {
 		t.Run(name, func(t *testing.T) {
 			output, err := render(result)
 			if err != nil {
@@ -194,7 +194,7 @@ func TestGuardedTrendRenderersDoNotRequirePrebuiltFinding(t *testing.T) {
 		Verdict:     comparepkg.VerdictUnknown,
 		ReasonCodes: []string{comparepkg.ReasonMissingWorkloadIdentity},
 	}}
-	for name, render := range map[string]func(Result) (string, error){"text": func(r Result) (string, error) { return RenderTextIn(r, nil) }, "html": RenderHTML} {
+	for name, render := range map[string]func(Result) (string, error){"text": func(r Result) (string, error) { return RenderTextIn(r, nil) }, "html": func(r Result) (string, error) { return RenderHTMLIn(r, nil) }} {
 		t.Run(name, func(t *testing.T) {
 			output, err := render(result)
 			if err != nil {

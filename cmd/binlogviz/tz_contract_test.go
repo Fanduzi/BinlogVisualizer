@@ -718,12 +718,11 @@ func lineContaining(body, needle string) string {
 // back to the English wording, and neither language may call a non-DST
 // offset change "DST".
 func TestZoneTimeErrorsAreLocalized(t *testing.T) {
+	t.Cleanup(func() { _ = i18n.Init("en") })
 	ny, err := time.LoadLocation("America/New_York")
 	if err != nil {
 		t.Fatal(err)
 	}
-	i18n.ResetForTesting()
-	t.Cleanup(i18n.ResetForTesting)
 	if err := i18n.Init("zh-CN"); err != nil {
 		t.Fatal(err)
 	}

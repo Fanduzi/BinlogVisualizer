@@ -76,7 +76,7 @@ func New(opts Options) *Planner {
 	return p
 }
 
-// Close removes the staged records. The analyzer calls it on reset.
+// Close removes the staged records.
 func (a *Planner) Close() {
 	if a == nil {
 		return

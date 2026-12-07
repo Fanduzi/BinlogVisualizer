@@ -38,14 +38,15 @@ func TestWriteMatchesRenderers(t *testing.T) {
 			},
 		},
 	}
-	opts := Options{TopN: 10, SQLContextMode: SQLContextSummary}
+	opts := normalizeOptions(Options{TopN: 10, SQLContextMode: SQLContextSummary})
+	built := newView(result, opts)
 	checks := []struct {
 		format string
 		render func() (string, error)
 	}{
-		{"text", func() (string, error) { return RenderTextWithOptions(result, opts) }},
-		{"markdown", func() (string, error) { return RenderMarkdownWithOptions(result, opts) }},
-		{"html", func() (string, error) { return RenderHTMLWithOptions(result, opts) }},
+		{"text", func() (string, error) { return renderText(result, opts, built) }},
+		{"markdown", func() (string, error) { return renderMarkdown(result, opts, built) }},
+		{"html", func() (string, error) { return renderHTML(result, opts, built) }},
 	}
 	for _, check := range checks {
 		want, err := check.render()
@@ -65,15 +66,16 @@ func TestWriteMatchesRenderers(t *testing.T) {
 			t.Fatalf("%s Write differs from the renderer", check.format)
 		}
 	}
-	var direct, via bytes.Buffer
-	if err := RenderJSONToWithOptions(result, &direct, opts); err != nil {
+	archive, err := RenderJSONWithOptions(result, opts)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := Write(&via, result, opts, "json"); err != nil {
+	var output bytes.Buffer
+	if err := Write(&output, result, opts, "json"); err != nil {
 		t.Fatal(err)
 	}
-	if direct.String() != via.String() {
-		t.Fatal("json Write differs from RenderJSONTo")
+	if strings.HasSuffix(archive, "\n") || output.String() != archive+"\n" {
+		t.Fatal("report JSON should match snapshot JSON with one trailing newline")
 	}
 }
 

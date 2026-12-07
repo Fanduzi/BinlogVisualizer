@@ -6,13 +6,14 @@ import (
 	"time"
 
 	"binlogviz/internal/analyzer"
+	"binlogviz/internal/flashback"
 	"binlogviz/internal/model"
 )
 
 // The header must strip PAD_CHAR_TO_FULL_LENGTH before CREATE PROCEDURE, and
 // a keyed UPDATE or DELETE undo must be marked so a 0-row match cannot commit.
 func TestFlashbackStripsPadAndMarksKeyedUndos(t *testing.T) {
-	sql := flashSQL(t, analyzer.Options{},
+	sql := flashSQL(t, flashback.Options{},
 		flashRow("UPDATE", false, []int{0}),
 		flashRow("DELETE", false, []int{0}),
 		flashRow("INSERT", false, []int{0}),
@@ -34,19 +35,19 @@ func TestFlashbackStripsPadAndMarksKeyedUndos(t *testing.T) {
 		t.Fatal("INSERT undo must not require one row")
 	}
 
-	guarded := flashSQL(t, analyzer.Options{FlashbackConflict: "guard"}, flashRow("UPDATE", false, []int{0}))
+	guarded := flashSQL(t, flashback.Options{Conflict: "guard"}, flashRow("UPDATE", false, []int{0}))
 	if strings.Contains(guarded, `E\nUPDATE`) || strings.Contains(guarded, `T\nUPDATE`) || !strings.Contains(guarded, `G\nUPDATE`) {
 		t.Fatal("--conflict guard must be its own row check")
 	}
-	noPK := flashSQL(t, analyzer.Options{}, flashRow("UPDATE", true, nil))
+	noPK := flashSQL(t, flashback.Options{}, flashRow("UPDATE", true, nil))
 	if !strings.Contains(noPK, `E\nUPDATE`) || strings.Contains(noPK, `T\nUPDATE`) {
 		t.Fatal("a no-PK UPDATE undo must affect exactly one row")
 	}
-	guardInsert := flashSQL(t, analyzer.Options{FlashbackConflict: "guard"}, flashRow("DELETE", true, nil))
+	guardInsert := flashSQL(t, flashback.Options{Conflict: "guard"}, flashRow("DELETE", true, nil))
 	if !strings.Contains(guardInsert, "NOT EXISTS (SELECT 1 FROM `shop`.`c` WHERE `k` <=> \\'k4\\' AND `v` <=> 4)") || !strings.Contains(guardInsert, `G\nINSERT`) {
 		t.Fatalf("a no-PK guard insert must check the image before inserting:\n%s", guardInsert)
 	}
-	plainInsert := flashSQL(t, analyzer.Options{}, flashRow("DELETE", true, nil))
+	plainInsert := flashSQL(t, flashback.Options{}, flashRow("DELETE", true, nil))
 	if strings.Contains(plainInsert, "FROM DUAL WHERE NOT EXISTS") {
 		t.Fatal("a refuse no-PK insert is not a guard check")
 	}
@@ -61,10 +62,9 @@ func flashRow(op string, noPK bool, pk []int) model.FlashRow {
 	}
 }
 
-func flashSQL(t *testing.T, opts analyzer.Options, rows ...model.FlashRow) string {
+func flashSQL(t *testing.T, popts flashback.Options, rows ...model.FlashRow) string {
 	t.Helper()
-	opts.Flashback = true
-	a := analyzer.New(opts)
+	a, plan := flashRun(t, analyzer.Options{}, popts)
 	base := time.Date(2026, 10, 19, 12, 0, 0, 0, time.UTC)
 	ev := model.NormalizedEvent{
 		Timestamp: base, EventType: "ROWS", Operation: "UPDATE", Schema: "shop", Table: "c",
@@ -77,7 +77,7 @@ func flashSQL(t *testing.T, opts analyzer.Options, rows ...model.FlashRow) strin
 	if _, err := a.Finalize(); err != nil {
 		t.Fatal(err)
 	}
-	sql, err := a.Planner().SQL()
+	sql, err := plan.SQL()
 	if err != nil {
 		t.Fatal(err)
 	}

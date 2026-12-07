@@ -76,7 +76,7 @@ func TestAnalyzeEOFOpenDMLJSON(t *testing.T) {
 	opts := analyzer.DefaultOptions()
 	opts.LargeTxnDuration = 30 * time.Second
 	stdout, stderr, err := captureStdoutStderrRun(t, func() error {
-		return runAnalysisWithParser([]string{"dummy.binlog"}, opts, "json", &mockParser{events: events})
+		return testAnalysis{parser: &mockParser{events: events}}.run([]string{"dummy.binlog"}, opts, "json")
 	})
 	if err != nil {
 		t.Fatalf("EOF open DML must stay exit 0, got %v\nstderr=%s", err, stderr)
@@ -146,7 +146,7 @@ func TestAnalyzeTextShowsCommittedDuration(t *testing.T) {
 func runAnalyzeTextWithParser(t *testing.T, events []binlog.RawEvent, opts analyzer.Options) (string, string, error) {
 	t.Helper()
 	return captureStdoutStderrRun(t, func() error {
-		err := runAnalysisWithParser([]string{"dummy.binlog"}, opts, "text", &mockParser{events: events})
+		err := testAnalysis{parser: &mockParser{events: events}}.run([]string{"dummy.binlog"}, opts, "text")
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "Error:", err)
 		}

@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"binlogviz/internal/analyzer"
-	"binlogviz/internal/report"
 )
 
 type integritySummary struct {
@@ -60,7 +59,7 @@ type integrityDrilldown struct {
 func TestAnalyzeJSONResultIntegrityRealFixture(t *testing.T) {
 	fixture := mustFixturePath(t, "minimal.binlog")
 	out, err := captureStdoutRun(t, func() error {
-		return runAnalysisWithReportOptions([]string{fixture}, analyzer.DefaultOptions(), report.DefaultOptions(), "json")
+		return testAnalysis{}.run([]string{fixture}, analyzer.DefaultOptions(), "json")
 	})
 	if err != nil {
 		t.Fatalf("runAnalysisWithReportOptions returned error: %v", err)

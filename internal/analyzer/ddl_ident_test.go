@@ -95,16 +95,16 @@ func TestAnalyzeDDLCountAgreesAcrossFormats(t *testing.T) {
 		t.Fatalf("Analyze: %v", err)
 	}
 	const phrase = "4 targets in 2 statements"
-	opts := report.DefaultOptions()
-	text, err := report.RenderTextWithOptions(*result, opts)
+	opts := report.Options{}
+	text, err := report.Render(*result, opts, "text")
 	if err != nil {
 		t.Fatal(err)
 	}
-	md, err := report.RenderMarkdownWithOptions(*result, opts)
+	md, err := report.Render(*result, opts, "markdown")
 	if err != nil {
 		t.Fatal(err)
 	}
-	html, err := report.RenderHTMLWithOptions(*result, opts)
+	html, err := report.Render(*result, opts, "html")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,12 +198,10 @@ func TestAnalyzeDDLCountAgreesAcrossFormats(t *testing.T) {
 }
 
 func TestDDLTargetPhraseUsesReportLanguage(t *testing.T) {
-	i18n.ResetForTesting()
 	if err := i18n.Init("zh-CN"); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		i18n.ResetForTesting()
 		_ = i18n.Init("en")
 	})
 	base := time.Date(2026, 10, 20, 9, 0, 0, 0, time.UTC)
@@ -224,15 +222,15 @@ func TestDDLTargetPhraseUsesReportLanguage(t *testing.T) {
 		t.Fatal(err)
 	}
 	const phrase = "4 个对象，共 2 条语句"
-	text, err := report.RenderTextWithOptions(*result, report.DefaultOptions())
+	text, err := report.Render(*result, report.Options{}, "text")
 	if err != nil {
 		t.Fatal(err)
 	}
-	md, err := report.RenderMarkdownWithOptions(*result, report.DefaultOptions())
+	md, err := report.Render(*result, report.Options{}, "markdown")
 	if err != nil {
 		t.Fatal(err)
 	}
-	html, err := report.RenderHTMLWithOptions(*result, report.DefaultOptions())
+	html, err := report.Render(*result, report.Options{}, "html")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -314,9 +312,9 @@ func TestDDLEventUsesEventDialect(t *testing.T) {
 }
 
 func TestFlashbackUserRefusalNamesAccount(t *testing.T) {
-	opts := DefaultOptions()
-	opts.Flashback = true
-	a := New(opts)
+	planner := flashback.New(flashback.Options{})
+	t.Cleanup(planner.Close)
+	a := New(Options{EventSink: planner})
 	result, err := a.Analyze([]model.NormalizedEvent{{
 		EventType: "DDL",
 		QuerySQL:  "CREATE USER 'u'@'localhost' IDENTIFIED BY 'x'",
@@ -327,7 +325,7 @@ func TestFlashbackUserRefusalNamesAccount(t *testing.T) {
 	if len(result.Diagnostics.DDLEvents) != 1 || result.Diagnostics.DDLEvents[0].Table != `'u'@'localhost'` {
 		t.Fatalf("ddl event %+v", result.Diagnostics.DDLEvents)
 	}
-	_, err = a.Planner().Prepare()
+	_, err = planner.Prepare()
 	if err == nil {
 		t.Fatal("expected a DDL refusal")
 	}

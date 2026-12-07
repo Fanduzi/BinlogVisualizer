@@ -72,7 +72,7 @@ git push origin vX.Y.Z
 
 ## 4. Verify
 
-- The `release.yml` run is green: test, ci, release-prep, validate-homebrew,
+- The `release.yml` run is green: ci, release-prep, validate-homebrew,
   all four builds, and release.
 - `gh release view vX.Y.Z` lists 4 archives and `binlogviz_X.Y.Z_checksums.txt`.
 - One downloaded archive passes its checksum, and `binlogviz --version`

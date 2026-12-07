@@ -13,12 +13,10 @@ import (
 // A localized header is twice as wide as its runes, and a schema or table name
 // can be too. The columns must still line up under the heading that names them.
 func TestRenderTextLocalizedTopTablesKeepsColumnsAligned(t *testing.T) {
-	i18n.ResetForTesting()
 	if err := i18n.Init("zh-CN"); err != nil {
 		t.Fatalf("init i18n: %v", err)
 	}
 	t.Cleanup(func() {
-		i18n.ResetForTesting()
 		_ = i18n.Init("en")
 	})
 
@@ -26,7 +24,7 @@ func TestRenderTextLocalizedTopTablesKeepsColumnsAligned(t *testing.T) {
 	result.Tables = []model.TableStats{
 		{Schema: "商店", Table: "订单", TotalRows: 1234, TxnCount: 12, EventCount: 40},
 	}
-	out, err := RenderText(result)
+	out, err := Render(result, Options{}, "text")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

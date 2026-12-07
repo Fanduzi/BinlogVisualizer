@@ -14,6 +14,7 @@ import (
 	"binlogviz/internal/binlog"
 	"binlogviz/internal/clierr"
 	"binlogviz/internal/compare"
+	"binlogviz/internal/flashback"
 	"binlogviz/internal/i18n"
 )
 
@@ -91,7 +92,7 @@ func TestAnalyzePositionWindowKeepsPartialTransactionContext(t *testing.T) {
 	opts.StopPosition = &stop
 
 	stdout, err := captureStdoutRun(t, func() error {
-		return runAnalysisWithParser([]string{path}, opts, "json", parser)
+		return testAnalysis{parser: parser}.run([]string{path}, opts, "json")
 	})
 	if err != nil {
 		t.Fatalf("analyze failed: %v", err)
@@ -144,7 +145,7 @@ func TestAnalyzeTimeOnlyReportOmitsSelection(t *testing.T) {
 		{Timestamp: start, EventType: "QUERY", Query: "CREATE TABLE shop.orders (id INT)", PositionStart: 100, PositionEnd: 140, Position: 140},
 	}}
 	stdout, err := captureStdoutRun(t, func() error {
-		return runAnalysisWithParser([]string{"synthetic.bin"}, opts, "json", parser)
+		return testAnalysis{parser: parser}.run([]string{"synthetic.bin"}, opts, "json")
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -186,7 +187,7 @@ func TestAnalyzePositionBoundaryValidationAndNoMatch(t *testing.T) {
 			opts := analyzer.DefaultOptions()
 			opts.StartPosition, opts.StopPosition = tt.start, tt.stop
 			stdout, err := captureStdoutRun(t, func() error {
-				return runAnalysisWithParser([]string{path}, opts, "json", &mockParser{events: events})
+				return testAnalysis{parser: &mockParser{events: events}}.run([]string{path}, opts, "json")
 			})
 			if ExitCode(err) != tt.wantExit || tt.wantText != "" && !strings.Contains(err.Error(), tt.wantText) || stdout != "" {
 				t.Fatalf("exit=%d err=%v stdout=%q", ExitCode(err), err, stdout)
@@ -214,7 +215,7 @@ func TestAnalyzeGTIDNoMatchExitsTwoWithoutReport(t *testing.T) {
 	opts := analyzer.DefaultOptions()
 	opts.GTIDSelector = selector
 	stdout, err := captureStdoutRun(t, func() error {
-		return runAnalysisWithParser([]string{"synthetic.bin"}, opts, "json", parser)
+		return testAnalysis{parser: parser}.run([]string{"synthetic.bin"}, opts, "json")
 	})
 	if ExitCode(err) != 2 || stdout != "" {
 		t.Fatalf("exit=%d err=%v stdout=%q", ExitCode(err), err, stdout)
@@ -239,7 +240,7 @@ func TestAnalyzeGTIDSelectionReportRoundTrips(t *testing.T) {
 	opts := analyzer.DefaultOptions()
 	opts.GTIDSelector = selector
 	stdout, err := captureStdoutRun(t, func() error {
-		return runAnalysisWithParser([]string{"synthetic.bin"}, opts, "json", parser)
+		return testAnalysis{parser: parser}.run([]string{"synthetic.bin"}, opts, "json")
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -261,6 +262,7 @@ func TestAnalyzeGTIDSelectionReportRoundTrips(t *testing.T) {
 // analyzer.MatchedGTIDIntervalLimit, analyze stops with exit 10 and
 // reason matched_gtid_intervals instead of growing without bound.
 func TestAnalyzeMatchedGTIDIntervalCeilingExitsTen(t *testing.T) {
+	t.Cleanup(func() { _ = i18n.Init("en") })
 	const sid = "24bc7850-2c16-11e6-a073-0242ac110002"
 	old := analyzer.MatchedGTIDIntervalLimit
 	analyzer.MatchedGTIDIntervalLimit = 2
@@ -283,32 +285,34 @@ func TestAnalyzeMatchedGTIDIntervalCeilingExitsTen(t *testing.T) {
 		add(binlog.RawEvent{EventType: "WRITE_ROWS", Schema: "shop", Table: "orders", RowCount: 1})
 		add(binlog.RawEvent{EventType: "XID"})
 	}
-	for _, flashback := range []bool{false, true} {
+	for _, withSink := range []bool{false, true} {
 		opts := analyzer.DefaultOptions()
 		opts.GTIDSelector = selector
-		opts.Flashback = flashback
+		if withSink {
+			planner := flashback.New(flashback.Options{})
+			t.Cleanup(planner.Close)
+			opts.EventSink = planner
+		}
 		stdout, err := captureStdoutRun(t, func() error {
-			return runAnalysisWithParser([]string{"synthetic.bin"}, opts, "json", &mockParser{events: events})
+			return testAnalysis{parser: &mockParser{events: events}}.run([]string{"synthetic.bin"}, opts, "json")
 		})
 		kind, details := clierr.Of(err)
 		if ExitCode(err) != 10 || kind != clierr.KindResource || stdout != "" ||
 			details["reason"] != "matched_gtid_intervals" || details["limit"] != 2 || details["intervals"] != 3 {
-			t.Fatalf("flashback=%v: exit=%d kind=%v details=%v err=%v stdout=%q", flashback, ExitCode(err), kind, details, err, stdout)
+			t.Fatalf("sink=%v: exit=%d kind=%v details=%v err=%v stdout=%q", withSink, ExitCode(err), kind, details, err, stdout)
 		}
 		if !strings.Contains(err.Error(), "--include-gtids/--exclude-gtids") {
 			t.Fatalf("error does not say how to narrow the run: %v", err)
 		}
 	}
 	// The message is localized (#381 QA F3).
-	i18n.ResetForTesting()
-	t.Cleanup(i18n.ResetForTesting)
 	if err := i18n.Init("zh-CN"); err != nil {
 		t.Fatal(err)
 	}
 	opts := analyzer.DefaultOptions()
 	opts.GTIDSelector = selector
 	_, err = captureStdoutRun(t, func() error {
-		return runAnalysisWithParser([]string{"synthetic.bin"}, opts, "json", &mockParser{events: events})
+		return testAnalysis{parser: &mockParser{events: events}}.run([]string{"synthetic.bin"}, opts, "json")
 	})
 	if ExitCode(err) != 10 || !strings.Contains(err.Error(), "至少需要 3 个独立的 GTID 区间，最多只能跟踪 2 个") {
 		t.Fatalf("zh-CN: exit=%d err=%v", ExitCode(err), err)
@@ -321,6 +325,7 @@ func TestAnalyzeMatchedGTIDIntervalCeilingExitsTen(t *testing.T) {
 // "dropped" message, in en and zh-CN, and its count includes that
 // transaction: 0-8-6 joins 0-8-5 and 0-8-7, so 10, not 11.
 func TestAnalyzeMatchedGTIDDroppedFormMessage(t *testing.T) {
+	t.Cleanup(func() { _ = i18n.Init("en") })
 	old := analyzer.MatchedGTIDIntervalLimit
 	analyzer.MatchedGTIDIntervalLimit = 4
 	t.Cleanup(func() { analyzer.MatchedGTIDIntervalLimit = old })
@@ -350,7 +355,7 @@ func TestAnalyzeMatchedGTIDDroppedFormMessage(t *testing.T) {
 		opts := analyzer.DefaultOptions()
 		opts.GTIDSelector = selector
 		stdout, err := captureStdoutRun(t, func() error {
-			return runAnalysisWithParser([]string{"synthetic.bin"}, opts, "json", &mockParser{events: events})
+			return testAnalysis{parser: &mockParser{events: events}}.run([]string{"synthetic.bin"}, opts, "json")
 		})
 		if stdout != "" {
 			t.Fatalf("stdout %q", stdout)
@@ -366,8 +371,6 @@ func TestAnalyzeMatchedGTIDDroppedFormMessage(t *testing.T) {
 	if want := "need at least 10 separate GTID intervals kept per server, because a sequence number repeats; that form was dropped when all domains together passed 4"; !strings.Contains(err.Error(), want) {
 		t.Fatalf("en message: %v", err)
 	}
-	i18n.ResetForTesting()
-	t.Cleanup(i18n.ResetForTesting)
 	if err := i18n.Init("zh-CN"); err != nil {
 		t.Fatal(err)
 	}
@@ -382,6 +385,7 @@ func TestAnalyzeMatchedGTIDDroppedFormMessage(t *testing.T) {
 // per-server count of 11 after the shared form was dropped. Neither says a
 // sequence number repeats.
 func TestAnalyzeMatchedGTIDFormMessages(t *testing.T) {
+	t.Cleanup(func() { _ = i18n.Init("en") })
 	old := analyzer.MatchedGTIDIntervalLimit
 	t.Cleanup(func() { analyzer.MatchedGTIDIntervalLimit = old })
 	formDropped := []string{}
@@ -433,14 +437,13 @@ func TestAnalyzeMatchedGTIDFormMessages(t *testing.T) {
 			opts := analyzer.DefaultOptions()
 			opts.GTIDSelector = selector
 			stdout, err := captureStdoutRun(t, func() error {
-				return runAnalysisWithParser([]string{"synthetic.bin"}, opts, "json", &mockParser{events: events})
+				return testAnalysis{parser: &mockParser{events: events}}.run([]string{"synthetic.bin"}, opts, "json")
 			})
 			if stdout != "" {
 				t.Fatalf("%s: stdout %q", tc.name, stdout)
 			}
 			return err
 		}
-		i18n.ResetForTesting()
 		forceEnglishRuntimeOutput(t)
 		err = run()
 		kind, details := clierr.Of(err)
@@ -450,7 +453,6 @@ func TestAnalyzeMatchedGTIDFormMessages(t *testing.T) {
 		if !strings.Contains(err.Error(), tc.en) || strings.Contains(err.Error(), "repeat") {
 			t.Fatalf("%s: en message: %v", tc.name, err)
 		}
-		i18n.ResetForTesting()
 		if err := i18n.Init("zh-CN"); err != nil {
 			t.Fatal(err)
 		}
@@ -458,5 +460,4 @@ func TestAnalyzeMatchedGTIDFormMessages(t *testing.T) {
 			t.Fatalf("%s: zh-CN: exit=%d err=%v", tc.name, ExitCode(err), err)
 		}
 	}
-	i18n.ResetForTesting()
 }

@@ -278,7 +278,7 @@ func TestGuardedCompareRenderersLeadWithEvidenceAndSuppressOrdinaryNarratives(t 
 
 	for name, render := range map[string]func(CompareResult) (string, error){
 		"text": func(r CompareResult) (string, error) { return RenderTextIn(r, nil) },
-		"html": RenderHTML,
+		"html": func(r CompareResult) (string, error) { return RenderHTMLIn(r, nil) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			output, err := render(result)
@@ -330,7 +330,7 @@ func TestGuardedCompareRenderersDoNotRequirePrebuiltFinding(t *testing.T) {
 		Verdict:     VerdictUnknown,
 		ReasonCodes: []string{ReasonMissingWorkloadIdentity},
 	}}
-	for name, render := range map[string]func(CompareResult) (string, error){"text": func(r CompareResult) (string, error) { return RenderTextIn(r, nil) }, "html": RenderHTML} {
+	for name, render := range map[string]func(CompareResult) (string, error){"text": func(r CompareResult) (string, error) { return RenderTextIn(r, nil) }, "html": func(r CompareResult) (string, error) { return RenderHTMLIn(r, nil) }} {
 		t.Run(name, func(t *testing.T) {
 			output, err := render(result)
 			if err != nil {
