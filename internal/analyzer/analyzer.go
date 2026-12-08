@@ -406,9 +406,13 @@ func (a *Analyzer) aggregateRetainedEventAt(ev *model.NormalizedEvent, minute ti
 		if isDDL {
 			a.ddlAgg.consume(ev, stmt, d, drops)
 		}
-		a.tableAgg.consume(ev, minute, drops)
-		a.hotRows.Consume(ev)
-		a.minuteAgg.Consume(ev, minute)
+		txnSeq := a.txnBuilder.lastEventTxnSeq
+		if txnSeq == 0 && a.txnBuilder.current != nil {
+			txnSeq = a.txnBuilder.current.seq
+		}
+		a.tableAgg.consume(ev, minute, drops, eventTxnIdentity(ev.TxnKey, []uint64{txnSeq}))
+		a.hotRows.Consume(ev, txnSeq)
+		a.minuteAgg.Consume(ev, minute, txnSeq)
 	}
 	if (!a.opts.HasObjectFilters() && !a.opts.HasDMLFilter()) || isWorkload {
 		a.reportAgg.ConsumeEvent(ev)
@@ -437,8 +441,11 @@ func (a *Analyzer) withTxnLocation(ev *model.NormalizedEvent) {
 	ev.TxnStartPos = pos
 }
 
+// withCurrentTxnKey names the transaction for the consumers that key their own
+// state by it: the group selectors and the planner sinks. The other aggregators
+// count transactions by sequence, so an unselected stream formats no key.
 func (a *Analyzer) withCurrentTxnKey(ev *model.NormalizedEvent) {
-	if ev.TxnKey != "" {
+	if ev.TxnKey != "" || !a.needsTxnKeys() {
 		return
 	}
 	if txnKey := a.txnBuilder.LastEventTxnKey(); txnKey != "" {
@@ -446,6 +453,10 @@ func (a *Analyzer) withCurrentTxnKey(ev *model.NormalizedEvent) {
 	} else if txnKey := a.txnBuilder.CurrentTxnKey(); txnKey != "" {
 		ev.TxnKey = txnKey
 	}
+}
+
+func (a *Analyzer) needsTxnKeys() bool {
+	return a.opts.HasGTIDSelectors() || a.opts.HasThreadIDSelector() || a.opts.EventSink != nil
 }
 
 // reset clears all internal state for a fresh analysis run.
@@ -456,6 +467,7 @@ func (a *Analyzer) reset() {
 	a.err = nil
 	a.txnBuilder = NewTransactionBuilder()
 	a.txnBuilder.streaming = true
+	a.txnBuilder.groupKeys = a.opts.HasGTIDSelectors() || a.opts.HasThreadIDSelector()
 	a.activity = newActivityStore()
 	a.tableAgg = NewTableAggregator()
 	a.tableAgg.series = a.activity

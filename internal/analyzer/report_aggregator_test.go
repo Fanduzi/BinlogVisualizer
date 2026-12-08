@@ -16,6 +16,38 @@ func consumeCompleteTransaction(agg *ReportAggregator, txn model.Transaction) {
 	agg.ConsumeTransaction(txn)
 }
 
+func TestReportAggregatorSkipsMaterializationForUnrankedTransaction(t *testing.T) {
+	a := NewReportAggregator(Options{TopTransactions: 1, LargeTxnRows: 8})
+	t.Cleanup(a.Close)
+	table := newTableIdentity("shop", "orders")
+	d := txnDetails{
+		tables:     map[tableIdentity]int{table: 8},
+		operations: map[string]int{"UPDATE": 8},
+		query:      model.QueryContext{SQL: "UPDATE orders SET state = 1", OriginalBytes: 27},
+	}
+	txn := model.Transaction{Completeness: model.TransactionComplete, TotalRows: 8, EventCount: 8, BinlogBytes: 80}
+	for i := uint64(1); i <= 5; i++ {
+		d.seq = i
+		a.consumeTransaction(txn, &d, nil)
+	}
+	d.tables[table], d.operations["UPDATE"] = 1, 1
+	txn.TotalRows, txn.EventCount, txn.BinlogBytes = 1, 1, 10
+	if allocs := testing.AllocsPerRun(100, func() {
+		d.seq++
+		a.consumeTransaction(txn, &d, nil)
+	}); allocs != 0 {
+		t.Fatalf("unranked transaction allocated %v times", allocs)
+	}
+	got := a.Snapshot()
+	if len(got.Transactions) != 1 || len(got.Alerts) != 0 {
+		t.Fatalf("expected one ranked transaction and no alerts, got %d transactions and %d alerts", len(got.Transactions), len(got.Alerts))
+	}
+	kept := got.Transactions[0]
+	if kept.TxnKey != "txn-1" || kept.Tables["shop.orders"] != 8 || kept.Operations["UPDATE"] != 8 || kept.QueryContext == nil || kept.QueryContext.SQL != d.query.SQL {
+		t.Fatalf("ranked transaction lost its original details: %+v", kept)
+	}
+}
+
 func TestReportAggregatorMatchesExistingTransactionDerivedOutputs(t *testing.T) {
 	base := time.Date(2026, 4, 19, 10, 0, 0, 0, time.UTC)
 	txns := []model.Transaction{

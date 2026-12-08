@@ -4,6 +4,10 @@ package analyzer
 import (
 	"container/heap"
 	"sort"
+	"strconv"
+	"strings"
+
+	"binlogviz/internal/model"
 )
 
 type ranked[T any] struct {
@@ -35,6 +39,15 @@ func (t *topN[T]) before(a, b ranked[T]) bool {
 		return false
 	}
 	return a.seq < b.seq
+}
+
+// accepts reports whether v would enter the heap, without mutating it. A list
+// that was never created keeps everything: its first add creates it.
+func (t *topN[T]) accepts(v T) bool {
+	if t == nil {
+		return true
+	}
+	return t.limit <= 0 || len(t.items) < t.limit || t.better(v, t.items[0].v)
 }
 
 func (t *topN[T]) add(v T) {
@@ -87,4 +100,92 @@ func (h *worstHeap[T]) Pop() any {
 	last := h.items[len(h.items)-1]
 	h.items = h.items[:len(h.items)-1]
 	return last
+}
+
+// txnRank uses the sequence for tie-breaking before a key has been formatted.
+type txnRank struct {
+	txn model.Transaction
+	seq uint64
+}
+
+// addRanked adds txn to a ranked list, creating it with limit and better on
+// first use. Each add is O(log limit), or O(1) when unlimited.
+func addRanked(list **topN[txnRank], limit int, better func(left, right txnRank) bool, txn txnRank) {
+	if *list == nil {
+		*list = newTopN(limit, better)
+	}
+	(*list).add(txn)
+}
+
+// rankedTransactions returns a ranked list's transactions, best first.
+func rankedTransactions(list *topN[txnRank]) []model.Transaction {
+	items := list.sorted()
+	if len(items) == 0 {
+		return nil
+	}
+	out := make([]model.Transaction, len(items))
+	for i, item := range items {
+		out[i] = item.txn
+	}
+	return out
+}
+
+func transactionRowsBetter(left, right txnRank) bool {
+	if left.txn.TotalRows != right.txn.TotalRows {
+		return left.txn.TotalRows > right.txn.TotalRows
+	}
+	if left.txn.BinlogBytes != right.txn.BinlogBytes {
+		return left.txn.BinlogBytes > right.txn.BinlogBytes
+	}
+	return transactionSeqBetter(left, right)
+}
+
+func transactionBytesBetter(left, right txnRank) bool {
+	if left.txn.BinlogBytes != right.txn.BinlogBytes {
+		return left.txn.BinlogBytes > right.txn.BinlogBytes
+	}
+	if left.txn.TotalRows != right.txn.TotalRows {
+		return left.txn.TotalRows > right.txn.TotalRows
+	}
+	return transactionSeqBetter(left, right)
+}
+
+func transactionDurationBetter(left, right txnRank) bool {
+	if left.txn.Duration != right.txn.Duration {
+		return left.txn.Duration > right.txn.Duration
+	}
+	if left.txn.TotalRows != right.txn.TotalRows {
+		return left.txn.TotalRows > right.txn.TotalRows
+	}
+	return transactionSeqBetter(left, right)
+}
+
+func transactionWidthBetter(left, right txnRank) bool {
+	if len(left.txn.Tables) != len(right.txn.Tables) {
+		return len(left.txn.Tables) > len(right.txn.Tables)
+	}
+	if left.txn.TotalRows != right.txn.TotalRows {
+		return left.txn.TotalRows > right.txn.TotalRows
+	}
+	return transactionSeqBetter(left, right)
+}
+
+// transactionSeqBetter orders by binlog position, the natural key order.
+func transactionSeqBetter(left, right txnRank) bool {
+	if left.seq != 0 && right.seq != 0 {
+		return left.seq < right.seq
+	}
+	return naturalTxnKeyLess(left.txn.TxnKey, right.txn.TxnKey)
+}
+
+func naturalTxnKeyLess(left, right string) bool {
+	const prefix = "txn-"
+	if strings.HasPrefix(left, prefix) && strings.HasPrefix(right, prefix) {
+		leftNumber, leftErr := strconv.ParseUint(left[len(prefix):], 10, 64)
+		rightNumber, rightErr := strconv.ParseUint(right[len(prefix):], 10, 64)
+		if leftErr == nil && rightErr == nil && leftNumber != rightNumber {
+			return leftNumber < rightNumber
+		}
+	}
+	return left < right
 }

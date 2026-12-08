@@ -317,8 +317,12 @@ func TestFingerprintBuilderMemoAllocatesNothingOnRepeat(t *testing.T) {
 	}); allocs != 0 {
 		t.Fatalf("repeated template allocated %v times", allocs)
 	}
-	for _, input := range []string{strings.Repeat("(", 2000) + "1" + strings.Repeat(")", 2000), strings.Repeat("*", 4096)} {
-		builder.fingerprintSQL(input)
+	batch := "INSERT INTO Ångström VALUES " + strings.Repeat("(42, 'literal'), ", 400) + "(9, 'done')"
+	largeOutput := strings.Repeat("*", 8192)
+	for _, input := range []string{strings.Repeat("(", 2000) + "1" + strings.Repeat(")", 2000), largeOutput, batch} {
+		if got, want := builder.fingerprintSQL(input), FingerprintSQL(input); got != want {
+			t.Fatalf("memoized fingerprint differs for %d-byte query", len(input))
+		}
 		if allocs := testing.AllocsPerRun(100, func() { builder.fingerprintSQL(input) }); allocs != 0 {
 			t.Fatalf("repeat fingerprint for %d-byte query allocated %v times", len(input), allocs)
 		}
@@ -329,7 +333,7 @@ func TestFingerprintMemoComparesFullTemplate(t *testing.T) {
 	query := "SELECT 1"
 	key := FingerprintSQL(query)
 	hash := fpHash([]byte(key))
-	memo := fingerprintMemo{hash: {"select x"}}
+	memo := &fingerprintMemo{groups: map[uint64][]string{hash: {"select x"}}}
 	if got := FingerprintSQL(query, memo); got != key {
 		t.Fatalf("colliding fingerprint = %q, want %q", got, key)
 	}

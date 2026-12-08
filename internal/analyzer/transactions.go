@@ -3,11 +3,9 @@ package analyzer
 
 import (
 	"fmt"
-	"maps"
 	"sort"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"binlogviz/internal/model"
@@ -19,17 +17,20 @@ type TransactionBuilder struct {
 	current            *inFlightTxn
 	completed          []model.Transaction
 	txnCounter         uint64
-	lastEventTxnKey    string
+	lastEventTxnSeq    uint64
 	openExplicitGroups int
 	openDML            []model.OpenDMLGroup
 	ddlHold            ddlHold
 	ddlHoldSet         bool
 	scratch            inFlightTxn
 	streaming          bool
-	completedSources   [][]stmtSource
+	groupKeys          bool
+	pending            []txnDetails
+	tableScratch       map[tableIdentity]int
+	operationScratch   map[string]int
 	statementScratch   []model.RetainedStatement
 	sourceScratch      []stmtSource
-	fingerprints       fingerprintMemo
+	fingerprints       *fingerprintMemo
 }
 
 // ddlHold is the transaction identity of one DDL event: its GTID (empty when
@@ -42,6 +43,7 @@ type ddlHold struct {
 
 type inFlightTxn struct {
 	txnKey                     string
+	seq                        uint64
 	xaXID                      string
 	serverID                   uint32
 	serverVersion              string
@@ -123,7 +125,7 @@ func (b *TransactionBuilder) Consume(ev model.NormalizedEvent) error {
 }
 
 func (b *TransactionBuilder) consumeWindowed(ev *model.NormalizedEvent, relation windowRelation) error {
-	b.lastEventTxnKey = ""
+	b.lastEventTxnSeq = 0
 	b.ddlHoldSet = false
 	switch ev.EventType {
 	case "GTID":
@@ -333,7 +335,7 @@ func (b *TransactionBuilder) openBeginFailure(conflictAt time.Time) error {
 
 func openDMLGroupFrom(t *inFlightTxn) model.OpenDMLGroup {
 	group := model.OpenDMLGroup{
-		TxnKey:          t.txnKey,
+		TxnKey:          t.key(),
 		GTID:            t.gtid,
 		StartTime:       t.startTime,
 		EndTime:         t.endTime,
@@ -458,13 +460,21 @@ func (b *TransactionBuilder) CurrentTxnKey() string {
 	if b.current == nil {
 		return ""
 	}
-	return b.current.txnKey
+	return b.current.key()
 }
 
-// LastEventTxnKey returns the transaction that consumed the most recent event,
-// including a commit event that finalized it.
+// LastEventTxnKey returns the key even when the event closed its group.
 func (b *TransactionBuilder) LastEventTxnKey() string {
-	return b.lastEventTxnKey
+	if b.lastEventTxnSeq == 0 {
+		return ""
+	}
+	if b.current != nil && b.current.seq == b.lastEventTxnSeq {
+		return b.current.key()
+	}
+	if n := len(b.completed); n > 0 && b.completed[n-1].TxnKey != "" {
+		return b.completed[n-1].TxnKey
+	}
+	return txnKey(b.lastEventTxnSeq)
 }
 
 func (b *TransactionBuilder) clearCurrentQueryContext() {
@@ -487,7 +497,7 @@ func (b *TransactionBuilder) handleBegin(ev *model.NormalizedEvent, relation win
 	if b.current != nil && b.current.isExplicit {
 		// Explicit transaction already in-flight - this is a boundary error
 		// Do NOT mutate state - return error and let caller decide what to do
-		return fmt.Errorf("BEGIN received while explicit transaction %s is in-flight", b.current.txnKey)
+		return fmt.Errorf("BEGIN received while explicit transaction %s is in-flight", b.current.key())
 	}
 	// If there's an implicit transaction, complete it with its own end time
 	if b.current != nil {
@@ -516,7 +526,7 @@ func (b *TransactionBuilder) handleGTID(ev *model.NormalizedEvent, relation wind
 			if b.current.xaXID == "" {
 				return b.openBeginFailure(ev.Timestamp)
 			}
-			return fmt.Errorf("GTID received while explicit transaction %s is in-flight", b.current.txnKey)
+			return fmt.Errorf("GTID received while explicit transaction %s is in-flight", b.current.key())
 		} else {
 			if err := b.nextGTIDGroupError(ev); err != nil {
 				return err
@@ -631,7 +641,7 @@ func (b *TransactionBuilder) mergeProvenance(ev *model.NormalizedEvent) error {
 		return nil
 	}
 	if b.current.gtid != "" && ev.GTID != "" && b.current.gtid != ev.GTID {
-		return fmt.Errorf("conflicting GTID %q for transaction %s with canonical GTID %q", ev.GTID, b.current.txnKey, b.current.gtid)
+		return fmt.Errorf("conflicting GTID %q for transaction %s with canonical GTID %q", ev.GTID, b.current.key(), b.current.gtid)
 	}
 	if b.current.serverID == 0 {
 		b.current.serverID = ev.ServerID
@@ -690,21 +700,18 @@ func (b *TransactionBuilder) handleRowsQuery(ev *model.NormalizedEvent, relation
 }
 
 func (b *TransactionBuilder) startTransaction(isExplicit bool) {
-	tables, operations := b.scratch.tables, b.scratch.operations
+	tables, operations := b.tableScratch, b.operationScratch
+	b.tableScratch, b.operationScratch = nil, nil
 	if tables == nil {
 		tables = make(map[tableIdentity]int, 1)
 		operations = make(map[string]int, 1)
-	} else {
-		clear(tables)
-		clear(operations)
 	}
-	b.scratch = inFlightTxn{
-		txnKey:     b.generateTxnKey(),
-		isExplicit: isExplicit,
-		tables:     tables,
-		operations: operations,
-	}
+	b.txnCounter++
+	b.scratch = inFlightTxn{seq: b.txnCounter, isExplicit: isExplicit, tables: tables, operations: operations}
 	b.current = &b.scratch
+	if b.groupKeys {
+		b.current.key()
+	}
 }
 
 func (b *TransactionBuilder) accumulateInTxnEvent(ev *model.NormalizedEvent, relation windowRelation) {
@@ -824,35 +831,24 @@ func (b *TransactionBuilder) finalizeTransaction() {
 		PositionStart:     b.current.positionStart,
 		PositionEnd:       b.current.positionEnd,
 		Completeness:      b.current.completeness(),
-		Tables:            exportTxnTables(b.current.tables),
-		Operations:        maps.Clone(b.current.operations),
-		QueryContext: model.NewQueryContextFromNormalized(
-			b.current.retainedQuerySQL,
-			b.current.retainedQueryTruncated,
-			b.current.retainedQueryOriginalBytes,
-		),
-		RowImages:        b.current.rowImages,
-		RowImagesOmitted: b.current.rowImagesOmitted,
+		RowImages:         b.current.rowImages,
+		RowImagesOmitted:  b.current.rowImagesOmitted,
 	}
-	if txn.EffectiveCompleteness() != model.TransactionUnknown &&
-		b.current.fullPositionStart > 0 && b.current.fullPositionEnd > b.current.fullPositionStart &&
-		b.current.fullBinlogPathStart != "" {
-		txn.FullReplaySpan = &model.TransactionReplaySpan{
-			BinlogPathStart: b.current.fullBinlogPathStart,
-			BinlogPathEnd:   b.current.fullBinlogPathEnd,
-			PositionStart:   b.current.fullPositionStart,
-			PositionEnd:     b.current.fullPositionEnd,
-			BinlogBytes:     b.current.fullBinlogBytes,
-		}
-	}
-
 	b.finishTransaction(txn)
 	b.current = nil
 }
 
-func (b *TransactionBuilder) generateTxnKey() string {
-	id := atomic.AddUint64(&b.txnCounter, 1)
-	return "txn-" + strconv.FormatUint(id, 10)
+func txnKey(seq uint64) string {
+	return "txn-" + strconv.FormatUint(seq, 10)
+}
+
+// key is the group's transaction key. It is formatted on first use, so a
+// stream without selectors or sinks only pays for the groups a report keeps.
+func (t *inFlightTxn) key() string {
+	if t.txnKey == "" {
+		t.txnKey = txnKey(t.seq)
+	}
+	return t.txnKey
 }
 
 func (b *TransactionBuilder) updateBinlogCoverage(ev *model.NormalizedEvent) {
@@ -880,7 +876,7 @@ func (b *TransactionBuilder) observeEvent(ev *model.NormalizedEvent, relation wi
 	if b.current == nil {
 		return
 	}
-	b.lastEventTxnKey = b.current.txnKey
+	b.lastEventTxnSeq = b.current.seq
 	switch relation {
 	case beforeWindow:
 		b.current.hadBeforeWindow = true

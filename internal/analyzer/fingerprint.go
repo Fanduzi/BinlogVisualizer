@@ -81,8 +81,8 @@ type fpNormalizer struct {
 
 // FingerprintSQL normalizes Rows_query text for grouping. It replaces literals,
 // folds keywords, and preserves identifier case.
-func FingerprintSQL(sql string, memos ...fingerprintMemo) string {
-	var memo fingerprintMemo
+func FingerprintSQL(sql string, memos ...*fingerprintMemo) string {
+	var memo *fingerprintMemo
 	if len(memos) > 0 {
 		memo = memos[0]
 	}
@@ -91,18 +91,30 @@ func FingerprintSQL(sql string, memos ...fingerprintMemo) string {
 	}
 	var buf [4096]byte
 	var frames [256]fpFrame
-	return fingerprintInto(sql, buf[:], frames[:], memo)
+	p := fpNormalizer{out: buf[:], frames: frames[:]}
+	return p.normalize(sql, memo)
 }
 
-func fingerprintLongSQL(sql string, memo fingerprintMemo) string {
-	// Separators and replacement runes can expand the normalized text.
-	var buf [3 * model.MaxStoredSQLBytes]byte
-	var frames [model.MaxStoredSQLBytes]fpFrame
-	return fingerprintInto(sql, buf[:], frames[:], memo)
+// fingerprintLongSQL keeps the scratch and frame buffers on the memo, so a
+// repeated multi-row statement costs no allocation and no stack zeroing.
+func fingerprintLongSQL(sql string, memo *fingerprintMemo) string {
+	if memo == nil {
+		var buf [3 * model.MaxStoredSQLBytes]byte
+		var frames [model.MaxStoredSQLBytes]fpFrame
+		p := fpNormalizer{out: buf[:], frames: frames[:]}
+		return p.normalize(sql, nil)
+	}
+	if memo.scratch == nil {
+		memo.scratch = make([]byte, model.MaxStoredSQLBytes)
+		memo.frames = make([]fpFrame, 16)
+	}
+	p := fpNormalizer{out: memo.scratch, frames: memo.frames}
+	out := p.normalize(sql, memo)
+	memo.scratch, memo.frames = p.out, p.frames
+	return out
 }
 
-func fingerprintInto(sql string, dst []byte, frames []fpFrame, memo fingerprintMemo) string {
-	p := fpNormalizer{out: dst, frames: frames}
+func (p *fpNormalizer) normalize(sql string, memo *fingerprintMemo) string {
 	for i := 0; i < len(sql); {
 		var tok fpToken
 		tok, i = scanFingerprintToken(sql, i)
@@ -189,12 +201,31 @@ func fpWordToken(word string, function bool) fpToken {
 	const longestKeyword = len("second_microsecond")
 	if len(word) <= 3*longestKeyword {
 		var buf [9 * longestKeyword]byte
-		lower := fpAppendLower(buf[:0], word)
+		lower := buf[:len(word)]
+		if !fpLowerASCII(lower, word) {
+			lower = fpAppendLower(buf[:0], word)
+		}
 		if _, ok := fingerprintKeywords[string(lower)]; ok {
 			return fpToken{text: word, kind: fpKind{word: true, kw: true, literal: string(lower) == "null"}, lower: true}
 		}
 	}
 	return fpToken{text: word, kind: fpKind{word: true}, lower: function}
+}
+
+// fpLowerASCII lowercases ASCII letters into dst and reports whether word was
+// pure ASCII. Bytes above 0x7f need unicode.ToLower, so they take the rune path.
+func fpLowerASCII(dst []byte, word string) bool {
+	for i := 0; i < len(word); i++ {
+		c := word[i]
+		if c >= 0x80 {
+			return false
+		}
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		dst[i] = c
+	}
+	return true
 }
 
 func fpAppendLower(dst []byte, word string) []byte {
@@ -249,10 +280,7 @@ func (p *fpNormalizer) emit(tok fpToken) {
 		p.reserve(1)[0] = ' '
 	}
 	if tok.lower {
-		for _, r := range tok.text {
-			lower := unicode.ToLower(r)
-			utf8.EncodeRune(p.reserve(utf8.RuneLen(lower)), lower)
-		}
+		p.appendLower(tok.text)
 	} else {
 		copy(p.reserve(len(tok.text)), tok.text)
 	}
@@ -269,6 +297,21 @@ func (p *fpNormalizer) reserve(size int) []byte {
 		p.out = out
 	}
 	return p.out[start:p.used]
+}
+
+// appendLower folds one identifier to lowercase. ASCII stays one byte per
+// byte; a non-ASCII rune can change length, so that token restarts on the
+// rune path with the ASCII prefix discarded.
+func (p *fpNormalizer) appendLower(text string) {
+	start := p.used
+	if fpLowerASCII(p.reserve(len(text)), text) {
+		return
+	}
+	p.used = start
+	for _, r := range text {
+		lower := unicode.ToLower(r)
+		utf8.EncodeRune(p.reserve(utf8.RuneLen(lower)), lower)
+	}
 }
 
 func fpNeedsSpace(prev, cur fpKind) bool {
@@ -438,22 +481,28 @@ func fpDigitsOnly(run string, prefix byte) bool {
 	return len(run) > 0
 }
 
-// fingerprintMemo interns normalized templates within the report's tracking limit.
-type fingerprintMemo map[uint64][]string
+// fingerprintMemo interns normalized templates within the report's tracking
+// limit. Scratch and frames are reused across calls, so a long statement costs no
+// allocation once the memo has grown to fit it.
+type fingerprintMemo struct {
+	groups  map[uint64][]string
+	scratch []byte
+	frames  []fpFrame
+}
 
-func (m fingerprintMemo) intern(out []byte) string {
+func (m *fingerprintMemo) intern(out []byte) string {
 	if m == nil || len(out) == 0 {
 		return string(out)
 	}
 	hash := fpHash(out)
-	for _, key := range m[hash] {
+	for _, key := range m.groups[hash] {
 		if key == string(out) {
 			return key
 		}
 	}
 	key := string(out)
-	if len(m) < fingerprintTrackLimit {
-		m[hash] = append(m[hash], key)
+	if len(m.groups) < fingerprintTrackLimit {
+		m.groups[hash] = append(m.groups[hash], key)
 	}
 	return key
 }
@@ -468,7 +517,7 @@ func fpHash(out []byte) uint64 {
 
 func (b *TransactionBuilder) fingerprintSQL(sql string) string {
 	if b.fingerprints == nil {
-		b.fingerprints = make(fingerprintMemo)
+		b.fingerprints = &fingerprintMemo{groups: make(map[uint64][]string)}
 	}
 	return FingerprintSQL(sql, b.fingerprints)
 }
@@ -526,18 +575,19 @@ func (b *TransactionBuilder) openStatement() {
 
 func (b *TransactionBuilder) finishTransaction(txn model.Transaction) {
 	txn.RetainedStatements = b.current.stmts
+	d := b.current.details()
 	if b.streaming {
-		b.completedSources = append(b.completedSources, b.current.stmtSources)
+		b.pending = append(b.pending, d)
 	} else {
+		txn = d.materialize(txn, exportTxnTables(d.tables))
 		materializeQuerySummary(&txn)
 		for i := range txn.RetainedStatements {
-			txn.RetainedStatements[i].Sample = b.current.stmtSources[i].summary()
+			txn.RetainedStatements[i].Sample = d.sources[i].summary()
 		}
+		b.recycleTxnMaps(d)
 	}
 	b.completed = append(b.completed, txn)
-	// The next group reuses the in-flight state, while completed evidence
-	// keeps ownership of its maps, slices, and SQL until report consumption.
-	b.scratch = inFlightTxn{tables: b.current.tables, operations: b.current.operations}
+	b.scratch = inFlightTxn{}
 }
 
 func (b *TransactionBuilder) recycleCompleted() {
@@ -550,16 +600,17 @@ func (b *TransactionBuilder) recycleCompleted() {
 		if cap(stmts) > cap(b.statementScratch) {
 			b.statementScratch = stmts[:0]
 		}
-		sources := b.completedSources[i]
+		sources := b.pending[i].sources
 		clear(sources)
 		if cap(sources) > cap(b.sourceScratch) {
 			b.sourceScratch = sources[:0]
 		}
+		b.recycleTxnMaps(b.pending[i])
 	}
 	clear(b.completed)
-	clear(b.completedSources)
+	clear(b.pending)
 	b.completed = b.completed[:0]
-	b.completedSources = b.completedSources[:0]
+	b.pending = b.pending[:0]
 }
 
 // fingerprintGroup accumulates one normalized statement's workload evidence.

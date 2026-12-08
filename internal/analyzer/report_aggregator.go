@@ -2,9 +2,9 @@
 package analyzer
 
 import (
+	"maps"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -48,12 +48,12 @@ type ReportAggregator struct {
 	serverVersions      map[string]struct{}
 	serverFlavors       map[string]struct{}
 
-	topTransactions     *topN[model.Transaction]
-	incompleteEvidence  *topN[model.Transaction]
-	largest             *topN[model.Transaction]
-	longest             *topN[model.Transaction]
-	widest              *topN[model.Transaction]
-	largestBytes        *topN[model.Transaction]
+	topTransactions     *topN[txnRank]
+	incompleteEvidence  *topN[txnRank]
+	largest             *topN[txnRank]
+	longest             *topN[txnRank]
+	widest              *topN[txnRank]
+	largestBytes        *topN[txnRank]
 	durations           durationTracker
 	alertReferencedTxns map[string]model.Transaction
 	minutes             []model.MinuteBucket
@@ -63,8 +63,10 @@ type ReportAggregator struct {
 	threads             threadAggregator
 	patterns            map[uint64][]*model.PatternStats
 	patternOrder        []*model.PatternStats
-	patternRepTxns      map[string]*topN[model.Transaction]
+	patternRepTxns      map[string]*topN[txnRank]
 	patternTables       []string
+	tableNames          map[tableIdentity]string
+	tableRows           map[string]int
 	patternOps          []string
 	fingerprints        map[string]*fingerprintGroup
 	fingerprintOverflow int
@@ -111,47 +113,36 @@ func (t *txnSizeTracker) add(txn model.Transaction) {
 }
 
 type durationTracker struct {
-	order  []string
-	counts map[string]int
+	counts [4]int
 }
 
-func newDurationTracker() durationTracker {
-	return durationTracker{
-		order:  []string{"<1s", "1s-10s", "10s-30s", ">=30s"},
-		counts: map[string]int{},
-	}
-}
+var durationBuckets = [...]string{"<1s", "1s-10s", "10s-30s", ">=30s"}
 
-func durationBucketLabel(d time.Duration) string {
+// durationBucket indexes the bucket labels in ascending order.
+func durationBucket(d time.Duration) int {
 	switch {
 	case d < time.Second:
-		return "<1s"
+		return 0
 	case d < 10*time.Second:
-		return "1s-10s"
+		return 1
 	case d < 30*time.Second:
-		return "10s-30s"
+		return 2
 	default:
-		return ">=30s"
+		return 3
 	}
 }
 
 func (t *durationTracker) add(d time.Duration) {
-	if t.counts == nil {
-		t.counts = map[string]int{}
-	}
-	t.counts[durationBucketLabel(d)]++
+	t.counts[durationBucket(d)]++
 }
 
 func (t durationTracker) snapshot() []model.DurationBucket {
-	if len(t.counts) == 0 {
-		return nil
-	}
-	out := make([]model.DurationBucket, 0, len(t.order))
-	for _, label := range t.order {
-		if t.counts[label] == 0 {
+	var out []model.DurationBucket
+	for i, count := range t.counts {
+		if count == 0 {
 			continue
 		}
-		out = append(out, model.DurationBucket{Label: label, TxnCount: t.counts[label]})
+		out = append(out, model.DurationBucket{Label: durationBuckets[i], TxnCount: count})
 	}
 	return out
 }
@@ -171,9 +162,10 @@ func NewReportAggregator(opts Options) *ReportAggregator {
 	return &ReportAggregator{
 		opts:                opts,
 		patterns:            make(map[uint64][]*model.PatternStats),
-		patternRepTxns:      make(map[string]*topN[model.Transaction]),
+		patternRepTxns:      make(map[string]*topN[txnRank]),
+		tableNames:          make(map[tableIdentity]string),
+		tableRows:           make(map[string]int),
 		txnSize:             newTxnSizeTracker(),
-		durations:           newDurationTracker(),
 		operationCounts:     make(map[time.Time]*operationMinuteStats),
 		alertReferencedTxns: make(map[string]model.Transaction),
 		serverIDs:           make(map[uint32]struct{}),
@@ -229,10 +221,23 @@ func (a *ReportAggregator) consumeOperationEvent(ev *model.NormalizedEvent, minu
 	}
 }
 
-// ConsumeTransaction ingests a completed transaction into bounded report state.
+// ConsumeTransaction ingests a materialized transaction into bounded report state.
 func (a *ReportAggregator) ConsumeTransaction(txn model.Transaction, sources ...stmtSource) {
+	a.consumeTransaction(txn, nil, sources)
+}
+
+func (a *ReportAggregator) consumeTransaction(txn model.Transaction, pending *txnDetails, sources []stmtSource) {
 	if a == nil {
 		return
+	}
+	var seq uint64
+	if pending != nil {
+		seq = pending.seq
+		txn.Tables = a.borrowTableRows(pending.tables)
+		txn.Operations = pending.operations
+		if pending.query.SQL != "" {
+			txn.QueryContext = &pending.query
+		}
 	}
 	a.applyDelay.add(txn, a.opts.TopTransactions)
 	a.threads.add(txn)
@@ -245,43 +250,93 @@ func (a *ReportAggregator) ConsumeTransaction(txn model.Transaction, sources ...
 	if txn.QueryContext != nil && txn.QueryContext.Truncated {
 		a.warnings++
 	}
-	// Fold fingerprint evidence before the completeness early return: partial
-	// and unknown transactions already count their rows in totalRows, so their
-	// retained statements count here too. Clearing keeps the transient field
-	// out of every ranked copy the rest of this function stores.
+	// Partial and unknown transactions count their rows in totalRows and in fingerprints.
 	a.consumeFingerprints(&txn, sources)
 	txn.RetainedStatements = nil
 	if txn.EffectiveCompleteness() != model.TransactionComplete {
-		if txn.IsPartial() {
-			a.partialTransactions++
-		} else {
-			a.unknownTransactions++
-		}
-		alert := incompleteTransactionAlert(txn)
-		a.alerts = append(a.alerts, alert)
-		a.alertReferencedTxns[txn.TxnKey] = txn
-		addRanked(&a.incompleteEvidence, a.opts.TopTransactions, func(left, right model.Transaction) bool {
-			return naturalTxnKeyLess(left.TxnKey, right.TxnKey)
-		}, txn)
+		a.consumeIncomplete(retainTransaction(txn, pending), seq)
 		return
 	}
-	addRanked(&a.topTransactions, a.opts.TopTransactions, transactionRowsBetter, txn)
-	addRanked(&a.largest, 5, transactionRowsBetter, txn)
-	addRanked(&a.longest, 5, transactionDurationBetter, txn)
-	addRanked(&a.widest, 5, transactionWidthBetter, txn)
-	addRanked(&a.largestBytes, 3, transactionBytesBetter, txn)
 	a.durations.add(txn.Duration)
-	a.consumePattern(txn)
 	a.txnSize.add(txn)
-	newAlerts := DetectLargeTransactionAlerts([]model.Transaction{txn}, a.opts)
-	a.alerts = append(a.alerts, newAlerts...)
-	for _, alert := range newAlerts {
-		if alert.TxnKey != "" {
-			if _, exists := a.alertReferencedTxns[alert.TxnKey]; !exists {
-				a.alertReferencedTxns[alert.TxnKey] = txn
-			}
+	p := a.consumePattern(txn)
+	large := exceedsLargeTransaction(txn, a.opts)
+	rank := txnRank{txn: txn, seq: seq}
+	if large || a.acceptsTransaction(rank, p.PatternKey) {
+		rank.txn = retainTransaction(txn, pending)
+		a.recordRanked(rank, p.PatternKey)
+		if large {
+			a.recordLargeTransactionAlerts(rank.txn)
 		}
 	}
+}
+
+// borrowTableRows supplies the report's table names without allocating an owned map.
+// The next transaction overwrites it, so every retained copy must clone it.
+func (a *ReportAggregator) borrowTableRows(src map[tableIdentity]int) map[string]int {
+	clear(a.tableRows)
+	if len(src) == 0 {
+		return nil
+	}
+	for id, rows := range src {
+		name, ok := a.tableNames[id]
+		if !ok {
+			name = id.String()
+			a.tableNames[id] = name
+		}
+		a.tableRows[name] = rows
+	}
+	return a.tableRows
+}
+
+func retainTransaction(txn model.Transaction, pending *txnDetails) model.Transaction {
+	if pending != nil {
+		return pending.materialize(txn, maps.Clone(txn.Tables))
+	}
+	return txn
+}
+
+func (a *ReportAggregator) consumeIncomplete(txn model.Transaction, seq uint64) {
+	if txn.IsPartial() {
+		a.partialTransactions++
+	} else {
+		a.unknownTransactions++
+	}
+	a.alerts = append(a.alerts, incompleteTransactionAlert(txn))
+	a.alertReferencedTxns[txn.TxnKey] = txn
+	addRanked(&a.incompleteEvidence, a.opts.TopTransactions, transactionSeqBetter, txnRank{txn: txn, seq: seq})
+}
+
+func (a *ReportAggregator) acceptsTransaction(rank txnRank, patternKey string) bool {
+	return a.topTransactions.accepts(rank) || a.largest.accepts(rank) ||
+		a.longest.accepts(rank) || a.widest.accepts(rank) ||
+		a.largestBytes.accepts(rank) || a.patternRepTxns[patternKey].accepts(rank)
+}
+
+func (a *ReportAggregator) recordRanked(rank txnRank, patternKey string) {
+	addRanked(&a.topTransactions, a.opts.TopTransactions, transactionRowsBetter, rank)
+	addRanked(&a.largest, 5, transactionRowsBetter, rank)
+	addRanked(&a.longest, 5, transactionDurationBetter, rank)
+	addRanked(&a.widest, 5, transactionWidthBetter, rank)
+	addRanked(&a.largestBytes, 3, transactionBytesBetter, rank)
+	rep := a.patternRepTxns[patternKey]
+	addRanked(&rep, maxRepresentativeTxns, transactionRowsBetter, rank)
+	a.patternRepTxns[patternKey] = rep
+}
+
+func (a *ReportAggregator) recordLargeTransactionAlerts(txn model.Transaction) {
+	alerts := DetectLargeTransactionAlerts([]model.Transaction{txn}, a.opts)
+	a.alerts = append(a.alerts, alerts...)
+	if len(alerts) != 0 && txn.TxnKey != "" {
+		if _, exists := a.alertReferencedTxns[txn.TxnKey]; !exists {
+			a.alertReferencedTxns[txn.TxnKey] = txn
+		}
+	}
+}
+
+func exceedsLargeTransaction(txn model.Transaction, opts Options) bool {
+	return (opts.LargeTxnRows > 0 && txn.TotalRows > opts.LargeTxnRows) ||
+		(opts.LargeTxnDuration > 0 && txn.Duration > opts.LargeTxnDuration)
 }
 
 func (a *Analyzer) recordCompletedTransactions(kept []int) error {
@@ -289,21 +344,20 @@ func (a *Analyzer) recordCompletedTransactions(kept []int) error {
 		return nil
 	}
 	b := a.txnBuilder
-	_, discardDetails := a.store.(noopDetailStore)
-	var persisted []model.Transaction
-	if !discardDetails {
-		persisted = make([]model.Transaction, 0, len(kept))
-	}
-	for _, i := range kept {
-		txn := b.completed[i]
-		if !discardDetails {
-			materializeQuerySummary(&txn)
-			persisted = append(persisted, txn)
+	if _, discardDetails := a.store.(noopDetailStore); discardDetails {
+		for _, i := range kept {
+			d := &b.pending[i]
+			a.reportAgg.consumeTransaction(b.completed[i], d, d.sources)
 		}
-		a.reportAgg.ConsumeTransaction(txn, b.completedSources[i]...)
-	}
-	if discardDetails {
 		return nil
+	}
+	persisted := make([]model.Transaction, 0, len(kept))
+	for _, i := range kept {
+		d := &b.pending[i]
+		txn := d.materialize(b.completed[i], exportTxnTables(d.tables))
+		materializeQuerySummary(&txn)
+		persisted = append(persisted, txn)
+		a.reportAgg.ConsumeTransaction(txn, d.sources...)
 	}
 	return a.store.RecordTransactions(toPersistedTransactions(persisted))
 }
@@ -415,7 +469,7 @@ func (a *ReportAggregator) Snapshot() ReportSnapshot {
 	}
 
 	// Merge largest + alert-referenced transactions into a single evidence pool.
-	evidenceTxns := mergeEvidenceTransactions(a.largest.sorted(), a.alertReferencedTxns)
+	evidenceTxns := mergeEvidenceTransactions(rankedTransactions(a.largest), a.alertReferencedTxns)
 	drilldownTxns := mergeEvidenceTransactions(evidenceTxns, flattenPatternRepTxns(a.patternRepTxns))
 	formatTransactionSummaries(drilldownTxns)
 	fileSegments := BuildFileSegments(minutes, 5)
@@ -428,10 +482,10 @@ func (a *ReportAggregator) Snapshot() ReportSnapshot {
 		FileCoverage:            a.fileCoverage,
 		CountedEventBytes:       countedEventBytes,
 		DDLEvents:               append([]model.DDLEvent(nil), a.ddlEvents...),
-		LargestTransactions:     append([]model.Transaction(nil), a.largest.sorted()...),
-		LongestTransactions:     append([]model.Transaction(nil), a.longest.sorted()...),
-		WidestTransactions:      append([]model.Transaction(nil), a.widest.sorted()...),
-		LargestByteTransactions: append([]model.Transaction(nil), a.largestBytes.sorted()...),
+		LargestTransactions:     rankedTransactions(a.largest),
+		LongestTransactions:     rankedTransactions(a.longest),
+		WidestTransactions:      rankedTransactions(a.widest),
+		LargestByteTransactions: rankedTransactions(a.largestBytes),
 		DurationBuckets:         a.durations.snapshot(),
 		FileSegments:            fileSegments,
 		HotIntervals:            hotIntervals(minutes, a.minuteRows),
@@ -451,8 +505,8 @@ func (a *ReportAggregator) Snapshot() ReportSnapshot {
 	series := BuildTimeseries(TimeseriesBuildInput{Minutes: minutes, OperationCounts: operationCounts})
 	series.TxnSizeSeriesSummary = a.txnSize.snapshot()
 
-	transactions := append([]model.Transaction(nil), a.topTransactions.sorted()...)
-	incomplete := a.incompleteEvidence.sorted()
+	transactions := rankedTransactions(a.topTransactions)
+	incomplete := rankedTransactions(a.incompleteEvidence)
 	if a.opts.TopTransactions == 0 {
 		transactions = append(transactions, incomplete...)
 	} else if remaining := a.opts.TopTransactions - len(transactions); remaining > 0 {
@@ -528,24 +582,15 @@ func incompleteTransactionAlert(txn model.Transaction) model.Alert {
 	}
 }
 
-// addRanked adds txn to a ranked list, creating it with limit and better on
-// first use. Each add is O(log limit), or O(1) when unlimited.
-func addRanked(list **topN[model.Transaction], limit int, better func(left, right model.Transaction) bool, txn model.Transaction) {
-	if *list == nil {
-		*list = newTopN(limit, better)
-	}
-	(*list).add(txn)
-}
-
-func flattenPatternRepTxns(byPattern map[string]*topN[model.Transaction]) map[string]model.Transaction {
+func flattenPatternRepTxns(byPattern map[string]*topN[txnRank]) map[string]model.Transaction {
 	if len(byPattern) == 0 {
 		return nil
 	}
 	out := make(map[string]model.Transaction)
 	for _, txns := range byPattern {
-		for _, txn := range txns.sorted() {
-			if txn.TxnKey != "" {
-				out[txn.TxnKey] = txn
+		for _, item := range txns.sorted() {
+			if item.txn.TxnKey != "" {
+				out[item.txn.TxnKey] = item.txn
 			}
 		}
 	}
@@ -587,58 +632,6 @@ func cloneMapEnsureNonNil(src map[string]int) map[string]int {
 		dst[k] = v
 	}
 	return dst
-}
-
-func transactionRowsBetter(left, right model.Transaction) bool {
-	if left.TotalRows != right.TotalRows {
-		return left.TotalRows > right.TotalRows
-	}
-	if left.BinlogBytes != right.BinlogBytes {
-		return left.BinlogBytes > right.BinlogBytes
-	}
-	return naturalTxnKeyLess(left.TxnKey, right.TxnKey)
-}
-
-func transactionBytesBetter(left, right model.Transaction) bool {
-	if left.BinlogBytes != right.BinlogBytes {
-		return left.BinlogBytes > right.BinlogBytes
-	}
-	if left.TotalRows != right.TotalRows {
-		return left.TotalRows > right.TotalRows
-	}
-	return naturalTxnKeyLess(left.TxnKey, right.TxnKey)
-}
-
-func transactionDurationBetter(left, right model.Transaction) bool {
-	if left.Duration != right.Duration {
-		return left.Duration > right.Duration
-	}
-	if left.TotalRows != right.TotalRows {
-		return left.TotalRows > right.TotalRows
-	}
-	return naturalTxnKeyLess(left.TxnKey, right.TxnKey)
-}
-
-func transactionWidthBetter(left, right model.Transaction) bool {
-	if len(left.Tables) != len(right.Tables) {
-		return len(left.Tables) > len(right.Tables)
-	}
-	if left.TotalRows != right.TotalRows {
-		return left.TotalRows > right.TotalRows
-	}
-	return naturalTxnKeyLess(left.TxnKey, right.TxnKey)
-}
-
-func naturalTxnKeyLess(left, right string) bool {
-	const prefix = "txn-"
-	if strings.HasPrefix(left, prefix) && strings.HasPrefix(right, prefix) {
-		leftNumber, leftErr := strconv.ParseUint(left[len(prefix):], 10, 64)
-		rightNumber, rightErr := strconv.ParseUint(right[len(prefix):], 10, 64)
-		if leftErr == nil && rightErr == nil && leftNumber != rightNumber {
-			return leftNumber < rightNumber
-		}
-	}
-	return left < right
 }
 
 func (a *ReportAggregator) patternFor(txn model.Transaction) *model.PatternStats {
@@ -690,7 +683,7 @@ func appendPatternNames(dst []byte, names []string) []byte {
 	return dst
 }
 
-func (a *ReportAggregator) consumePattern(txn model.Transaction) {
+func (a *ReportAggregator) consumePattern(txn model.Transaction) *model.PatternStats {
 	p := a.patternFor(txn)
 	p.TotalRows += txn.TotalRows
 	p.TxnCount++
@@ -707,9 +700,7 @@ func (a *ReportAggregator) consumePattern(txn model.Transaction) {
 			p.SampleQuerySummary = txn.QuerySummary
 		}
 	}
-	rep := a.patternRepTxns[p.PatternKey]
-	addRanked(&rep, maxRepresentativeTxns, transactionRowsBetter, txn)
-	a.patternRepTxns[p.PatternKey] = rep
+	return p
 }
 
 func (a *ReportAggregator) snapshotPatterns() []model.PatternStats {
