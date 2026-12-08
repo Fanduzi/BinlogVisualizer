@@ -13,8 +13,8 @@ func TestMinuteAggregatorBucketsRowsByMinute(t *testing.T) {
 	base := time.Date(2026, 3, 9, 10, 2, 10, 0, time.UTC)
 
 	// Two events in the same minute (10:02)
-	agg.Consume(model.NormalizedEvent{Timestamp: base, Schema: "shop", Table: "orders", RowCount: 2, TxnKey: "t1"})
-	agg.Consume(model.NormalizedEvent{Timestamp: base.Add(30 * time.Second), Schema: "shop", Table: "orders", RowCount: 3, TxnKey: "t2"})
+	agg.Consume(evAt(model.NormalizedEvent{Timestamp: base, Schema: "shop", Table: "orders", RowCount: 2, TxnKey: "t1"}))
+	agg.Consume(evAt(model.NormalizedEvent{Timestamp: base.Add(30 * time.Second), Schema: "shop", Table: "orders", RowCount: 3, TxnKey: "t2"}))
 
 	buckets := agg.Snapshot()
 	if len(buckets) != 1 {
@@ -53,10 +53,10 @@ func TestMinuteAggregatorSeparatesDifferentMinutes(t *testing.T) {
 	base := time.Date(2026, 3, 9, 10, 0, 0, 0, time.UTC)
 
 	// Event at 10:00
-	agg.Consume(model.NormalizedEvent{Timestamp: base, Schema: "shop", Table: "orders", RowCount: 5, TxnKey: "t1"})
+	agg.Consume(evAt(model.NormalizedEvent{Timestamp: base, Schema: "shop", Table: "orders", RowCount: 5, TxnKey: "t1"}))
 
 	// Event at 10:01
-	agg.Consume(model.NormalizedEvent{Timestamp: base.Add(time.Minute), Schema: "shop", Table: "orders", RowCount: 3, TxnKey: "t2"})
+	agg.Consume(evAt(model.NormalizedEvent{Timestamp: base.Add(time.Minute), Schema: "shop", Table: "orders", RowCount: 3, TxnKey: "t2"}))
 
 	buckets := agg.Snapshot()
 	if len(buckets) != 2 {
@@ -79,11 +79,11 @@ func TestMinuteAggregatorCountsDistinctTransactions(t *testing.T) {
 	base := time.Date(2026, 3, 9, 10, 0, 0, 0, time.UTC)
 
 	// Multiple events from same transaction
-	agg.Consume(model.NormalizedEvent{Timestamp: base, Schema: "shop", Table: "orders", RowCount: 2, TxnKey: "t1"})
-	agg.Consume(model.NormalizedEvent{Timestamp: base.Add(10 * time.Second), Schema: "shop", Table: "users", RowCount: 1, TxnKey: "t1"})
+	agg.Consume(evAt(model.NormalizedEvent{Timestamp: base, Schema: "shop", Table: "orders", RowCount: 2, TxnKey: "t1"}))
+	agg.Consume(evAt(model.NormalizedEvent{Timestamp: base.Add(10 * time.Second), Schema: "shop", Table: "users", RowCount: 1, TxnKey: "t1"}))
 
 	// Event from different transaction
-	agg.Consume(model.NormalizedEvent{Timestamp: base.Add(20 * time.Second), Schema: "shop", Table: "orders", RowCount: 3, TxnKey: "t2"})
+	agg.Consume(evAt(model.NormalizedEvent{Timestamp: base.Add(20 * time.Second), Schema: "shop", Table: "orders", RowCount: 3, TxnKey: "t2"}))
 
 	buckets := agg.Snapshot()
 	if len(buckets) != 1 {
@@ -100,9 +100,9 @@ func TestMinuteAggregatorTracksPerTableRows(t *testing.T) {
 	agg := NewMinuteAggregator()
 	base := time.Date(2026, 3, 9, 10, 0, 0, 0, time.UTC)
 
-	agg.Consume(model.NormalizedEvent{Timestamp: base, Schema: "shop", Table: "orders", RowCount: 5, TxnKey: "t1"})
-	agg.Consume(model.NormalizedEvent{Timestamp: base.Add(10 * time.Second), Schema: "shop", Table: "users", RowCount: 3, TxnKey: "t1"})
-	agg.Consume(model.NormalizedEvent{Timestamp: base.Add(20 * time.Second), Schema: "shop", Table: "orders", RowCount: 2, TxnKey: "t2"})
+	agg.Consume(evAt(model.NormalizedEvent{Timestamp: base, Schema: "shop", Table: "orders", RowCount: 5, TxnKey: "t1"}))
+	agg.Consume(evAt(model.NormalizedEvent{Timestamp: base.Add(10 * time.Second), Schema: "shop", Table: "users", RowCount: 3, TxnKey: "t1"}))
+	agg.Consume(evAt(model.NormalizedEvent{Timestamp: base.Add(20 * time.Second), Schema: "shop", Table: "orders", RowCount: 2, TxnKey: "t2"}))
 
 	buckets := agg.Snapshot()
 	if len(buckets) != 1 {
@@ -125,9 +125,9 @@ func TestMinuteAggregatorSortsByTimeAscending(t *testing.T) {
 	base := time.Date(2026, 3, 9, 10, 0, 0, 0, time.UTC)
 
 	// Insert in non-chronological order
-	agg.Consume(model.NormalizedEvent{Timestamp: base.Add(2 * time.Minute), Schema: "shop", Table: "orders", RowCount: 1, TxnKey: "t3"})
-	agg.Consume(model.NormalizedEvent{Timestamp: base, Schema: "shop", Table: "orders", RowCount: 1, TxnKey: "t1"})
-	agg.Consume(model.NormalizedEvent{Timestamp: base.Add(time.Minute), Schema: "shop", Table: "orders", RowCount: 1, TxnKey: "t2"})
+	agg.Consume(evAt(model.NormalizedEvent{Timestamp: base.Add(2 * time.Minute), Schema: "shop", Table: "orders", RowCount: 1, TxnKey: "t3"}))
+	agg.Consume(evAt(model.NormalizedEvent{Timestamp: base, Schema: "shop", Table: "orders", RowCount: 1, TxnKey: "t1"}))
+	agg.Consume(evAt(model.NormalizedEvent{Timestamp: base.Add(time.Minute), Schema: "shop", Table: "orders", RowCount: 1, TxnKey: "t2"}))
 
 	buckets := agg.Snapshot()
 	if len(buckets) != 3 {
@@ -153,9 +153,9 @@ func TestMinuteAggregatorIgnoresNonRowEvents(t *testing.T) {
 	base := time.Date(2026, 3, 9, 10, 0, 0, 0, time.UTC)
 
 	// Non-row events should be ignored
-	agg.Consume(model.NormalizedEvent{Timestamp: base, EventType: "BEGIN", TxnKey: "t1"})
-	agg.Consume(model.NormalizedEvent{Timestamp: base, EventType: "TABLE_MAP", Schema: "shop", Table: "orders", TxnKey: "t1"})
-	agg.Consume(model.NormalizedEvent{Timestamp: base, EventType: "COMMIT", TxnKey: "t1"})
+	agg.Consume(evAt(model.NormalizedEvent{Timestamp: base, EventType: "BEGIN", TxnKey: "t1"}))
+	agg.Consume(evAt(model.NormalizedEvent{Timestamp: base, EventType: "TABLE_MAP", Schema: "shop", Table: "orders", TxnKey: "t1"}))
+	agg.Consume(evAt(model.NormalizedEvent{Timestamp: base, EventType: "COMMIT", TxnKey: "t1"}))
 
 	buckets := agg.Snapshot()
 	if len(buckets) != 0 {
@@ -168,8 +168,8 @@ func TestMinuteAggregatorIgnoresEventsWithoutSchemaOrTable(t *testing.T) {
 	base := time.Date(2026, 3, 9, 10, 0, 0, 0, time.UTC)
 
 	// Row events without schema/table should be ignored
-	agg.Consume(model.NormalizedEvent{Timestamp: base, Operation: "INSERT", RowCount: 5, TxnKey: "t1"})
-	agg.Consume(model.NormalizedEvent{Timestamp: base, Schema: "shop", Operation: "INSERT", RowCount: 3, TxnKey: "t2"})
+	agg.Consume(evAt(model.NormalizedEvent{Timestamp: base, Operation: "INSERT", RowCount: 5, TxnKey: "t1"}))
+	agg.Consume(evAt(model.NormalizedEvent{Timestamp: base, Schema: "shop", Operation: "INSERT", RowCount: 3, TxnKey: "t2"}))
 
 	buckets := agg.Snapshot()
 	if len(buckets) != 0 {
@@ -182,8 +182,8 @@ func TestMinuteAggregatorReturnsDefensiveCopyOfTableRows(t *testing.T) {
 	base := time.Date(2026, 3, 9, 10, 0, 0, 0, time.UTC)
 
 	// Consume some events
-	agg.Consume(model.NormalizedEvent{Timestamp: base, Schema: "shop", Table: "orders", RowCount: 5, TxnKey: "t1"})
-	agg.Consume(model.NormalizedEvent{Timestamp: base, Schema: "shop", Table: "users", RowCount: 3, TxnKey: "t1"})
+	agg.Consume(evAt(model.NormalizedEvent{Timestamp: base, Schema: "shop", Table: "orders", RowCount: 5, TxnKey: "t1"}))
+	agg.Consume(evAt(model.NormalizedEvent{Timestamp: base, Schema: "shop", Table: "users", RowCount: 3, TxnKey: "t1"}))
 
 	// Get snapshot
 	snapshot1 := agg.Snapshot()
@@ -217,7 +217,7 @@ func TestMinuteAggregatorReturnsDefensiveCopyOfTableRows(t *testing.T) {
 	}
 
 	// Consume more events after external mutation
-	agg.Consume(model.NormalizedEvent{Timestamp: base, Schema: "shop", Table: "orders", RowCount: 2, TxnKey: "t2"})
+	agg.Consume(evAt(model.NormalizedEvent{Timestamp: base, Schema: "shop", Table: "orders", RowCount: 2, TxnKey: "t2"}))
 
 	snapshot3 := agg.Snapshot()
 	// Should be 5 + 2 = 7, not affected by the 999 we set earlier
@@ -230,7 +230,7 @@ func TestMinuteAggregatorTracksEventCountAndBinlogBytes(t *testing.T) {
 	agg := NewMinuteAggregator()
 	base := time.Date(2026, 3, 9, 10, 0, 10, 0, time.UTC)
 
-	agg.Consume(model.NormalizedEvent{
+	agg.Consume(evAt(model.NormalizedEvent{
 		Timestamp:   base,
 		Schema:      "shop",
 		Table:       "orders",
@@ -238,8 +238,8 @@ func TestMinuteAggregatorTracksEventCountAndBinlogBytes(t *testing.T) {
 		RowCount:    2,
 		BinlogBytes: 10,
 		TxnKey:      "t1",
-	})
-	agg.Consume(model.NormalizedEvent{
+	}))
+	agg.Consume(evAt(model.NormalizedEvent{
 		Timestamp:   base.Add(15 * time.Second),
 		Schema:      "shop",
 		Table:       "orders",
@@ -247,7 +247,7 @@ func TestMinuteAggregatorTracksEventCountAndBinlogBytes(t *testing.T) {
 		RowCount:    3,
 		BinlogBytes: 15,
 		TxnKey:      "t2",
-	})
+	}))
 
 	buckets := agg.Snapshot()
 	if len(buckets) != 1 {
@@ -269,7 +269,7 @@ func TestMinuteAggregatorCountsDDLEventsWithoutChangingRowTotals(t *testing.T) {
 	agg := NewMinuteAggregator()
 	base := time.Date(2026, 3, 9, 10, 0, 10, 0, time.UTC)
 
-	agg.Consume(model.NormalizedEvent{
+	agg.Consume(evAt(model.NormalizedEvent{
 		Timestamp:   base,
 		Schema:      "shop",
 		Table:       "orders",
@@ -277,8 +277,8 @@ func TestMinuteAggregatorCountsDDLEventsWithoutChangingRowTotals(t *testing.T) {
 		RowCount:    5,
 		BinlogBytes: 50,
 		TxnKey:      "t1",
-	})
-	agg.Consume(model.NormalizedEvent{
+	}))
+	agg.Consume(evAt(model.NormalizedEvent{
 		Timestamp:   base.Add(20 * time.Second),
 		EventType:   "DDL",
 		Schema:      "shop",
@@ -286,7 +286,7 @@ func TestMinuteAggregatorCountsDDLEventsWithoutChangingRowTotals(t *testing.T) {
 		Operation:   "ALTER",
 		BinlogBytes: 25,
 		TxnKey:      "ddl-only",
-	})
+	}))
 
 	buckets := agg.Snapshot()
 	if len(buckets) != 1 {
@@ -317,9 +317,9 @@ func TestMinuteAggregatorDrainBeforeReturnsSortedBucketsAndKeepsFutureBuckets(t 
 	agg := NewMinuteAggregator()
 	base := time.Date(2026, 3, 9, 10, 0, 0, 0, time.UTC)
 
-	agg.Consume(model.NormalizedEvent{Timestamp: base.Add(2 * time.Minute), Schema: "shop", Table: "orders", RowCount: 2, TxnKey: "t3"})
-	agg.Consume(model.NormalizedEvent{Timestamp: base, Schema: "shop", Table: "orders", RowCount: 5, TxnKey: "t1"})
-	agg.Consume(model.NormalizedEvent{Timestamp: base.Add(time.Minute), Schema: "shop", Table: "users", RowCount: 3, TxnKey: "t2"})
+	agg.Consume(evAt(model.NormalizedEvent{Timestamp: base.Add(2 * time.Minute), Schema: "shop", Table: "orders", RowCount: 2, TxnKey: "t3"}))
+	agg.Consume(evAt(model.NormalizedEvent{Timestamp: base, Schema: "shop", Table: "orders", RowCount: 5, TxnKey: "t1"}))
+	agg.Consume(evAt(model.NormalizedEvent{Timestamp: base.Add(time.Minute), Schema: "shop", Table: "users", RowCount: 3, TxnKey: "t2"}))
 
 	drained := agg.DrainBefore(base.Add(2 * time.Minute))
 	if len(drained) != 2 {
@@ -358,13 +358,13 @@ func BenchmarkMinuteAggregatorDrainBefore(b *testing.B) {
 		b.StopTimer()
 		agg := NewMinuteAggregator()
 		for minute := 0; minute < 120; minute++ {
-			agg.Consume(model.NormalizedEvent{
+			agg.Consume(evAt(model.NormalizedEvent{
 				Timestamp: base.Add(time.Duration(minute) * time.Minute),
 				Schema:    "shop",
 				Table:     "orders",
 				RowCount:  1,
 				TxnKey:    "txn",
-			})
+			}))
 		}
 		cutoff := base.Add(90 * time.Minute)
 		b.StartTimer()
@@ -382,13 +382,13 @@ func BenchmarkMinuteAggregatorDrainBeforeNoReadyBuckets(b *testing.B) {
 
 	agg := NewMinuteAggregator()
 	for offset := 0; offset < 5; offset++ {
-		agg.Consume(model.NormalizedEvent{
+		agg.Consume(evAt(model.NormalizedEvent{
 			Timestamp: base.Add(time.Duration(offset) * time.Minute),
 			Schema:    "shop",
 			Table:     "orders",
 			RowCount:  1,
 			TxnKey:    "txn",
-		})
+		}))
 	}
 	b.ResetTimer()
 

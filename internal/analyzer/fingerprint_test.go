@@ -55,6 +55,11 @@ func TestFingerprintSQLNormalizesStatements(t *testing.T) {
 		{"between stays two literals", "DELETE FROM t WHERE n BETWEEN 1 AND 10", "delete from t where n between ? and ?"},
 		{"is null stays", "UPDATE t SET a = 1 WHERE b IS NULL", "update t set a=? where b is null"},
 		{"cast function", "UPDATE t SET a = CAST(1 AS UNSIGNED)", "update t set a=cast(? as UNSIGNED)"},
+		{"quoted group punctuation", "SELECT `(?), (?)`, `null`, `(`1`)`", "select (?), (?), null, (?)"},
+		{"unicode function and keyword", "SELECT ÅBC(10) WHERE id İN (20)", "select åbc (?) where id in (?)"},
+		{"long function name", "SELECT " + strings.Repeat("F", 80) + "(1)", "select " + strings.Repeat("f", 80) + " (?)"},
+		{"deep literal list", strings.Repeat("(", 500) + "1" + strings.Repeat(")", 500), "(?)"},
+		{"beyond the stack buffer", strings.Repeat("F", 13000) + "(1)", strings.Repeat("f", 13000) + " (?)"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -296,5 +301,90 @@ func TestReportAggregatorFingerprintOverflowCapsGroups(t *testing.T) {
 		if txn.RetainedStatements != nil {
 			t.Fatal("RetainedStatements leaked into a listed transaction")
 		}
+	}
+}
+
+func TestFingerprintBuilderMemoAllocatesNothingOnRepeat(t *testing.T) {
+	builder := NewTransactionBuilder()
+	sql := "UPDATE orders SET status = 'done', note = 'a longer literal to normalize' WHERE id = 42 AND tenant = 7"
+	if got := builder.fingerprintSQL(sql); got != FingerprintSQL(sql) {
+		t.Fatalf("memoized fingerprint = %q, want %q", got, FingerprintSQL(sql))
+	}
+	if allocs := testing.AllocsPerRun(100, func() {
+		if builder.fingerprintSQL("update orders set status='pending',note='another literal' where id=9 and tenant=3") == "" {
+			t.Fatal("empty fingerprint")
+		}
+	}); allocs != 0 {
+		t.Fatalf("repeated template allocated %v times", allocs)
+	}
+	for _, input := range []string{strings.Repeat("(", 2000) + "1" + strings.Repeat(")", 2000), strings.Repeat("*", 4096)} {
+		builder.fingerprintSQL(input)
+		if allocs := testing.AllocsPerRun(100, func() { builder.fingerprintSQL(input) }); allocs != 0 {
+			t.Fatalf("repeat fingerprint for %d-byte query allocated %v times", len(input), allocs)
+		}
+	}
+}
+
+func TestFingerprintMemoComparesFullTemplate(t *testing.T) {
+	query := "SELECT 1"
+	key := FingerprintSQL(query)
+	hash := fpHash([]byte(key))
+	memo := fingerprintMemo{hash: {"select x"}}
+	if got := FingerprintSQL(query, memo); got != key {
+		t.Fatalf("colliding fingerprint = %q, want %q", got, key)
+	}
+}
+
+func BenchmarkFingerprintSQL(b *testing.B) {
+	sql := "UPDATE orders SET status = 'done', note = 'packed' WHERE id = 42 AND tenant = 7"
+	b.ReportAllocs()
+	for b.Loop() {
+		if FingerprintSQL(sql) == "" {
+			b.Fatal("empty fingerprint")
+		}
+	}
+}
+
+func BenchmarkFingerprintMemo(b *testing.B) {
+	builder := NewTransactionBuilder()
+	sql := "UPDATE orders SET status = 'done', note = 'packed' WHERE id = 42 AND tenant = 7"
+	b.ReportAllocs()
+	for b.Loop() {
+		if builder.fingerprintSQL(sql) == "" {
+			b.Fatal("empty fingerprint")
+		}
+	}
+}
+
+func TestQuerySummariesFollowRankedTransactionsAndPersistedDetails(t *testing.T) {
+	base := time.Date(2026, 3, 9, 10, 0, 0, 0, time.UTC)
+	first := "UPDATE orders SET status = 'first'"
+	second := "UPDATE orders SET status = 'second'"
+	events := fpTxn(base, "txn-1", first, "shop", "orders", "UPDATE", 3)
+	events = append(events, fpTxn(base.Add(time.Minute), "txn-2", second, "shop", "orders", "UPDATE", 5)...)
+
+	opts := DefaultOptions()
+	opts.TopTransactions = 1
+	opts.DetailStoreMode = DetailStoreDuckDB
+	a := New(opts)
+	result, err := a.Analyze(events)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := result.Transactions; len(got) != 1 || got[0].QuerySummary != second {
+		t.Fatalf("top transactions = %+v", got)
+	}
+	if got := result.Patterns; len(got) != 1 || got[0].SampleQuerySummary != first {
+		t.Fatalf("patterns = %+v", got)
+	}
+	if got := result.StatementFingerprints; len(got) != 1 || got[0].Sample != first {
+		t.Fatalf("fingerprints = %+v", got)
+	}
+	stored, err := a.store.(*inMemoryStore).QueryAllTransactions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stored) != 2 || stored[0].QuerySummary != first || stored[1].QuerySummary != second {
+		t.Fatalf("persisted details = %+v", stored)
 	}
 }

@@ -2,6 +2,7 @@ package analyzer
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -308,6 +309,39 @@ func TestDDLEventUsesEventDialect(t *testing.T) {
 	}
 	if len(tables) != 2 || tables[0] != "a" || tables[1] != "t2" {
 		t.Fatalf("versioned drop tables = %v", tables)
+	}
+}
+
+func TestDDLEventUsesServerVersionAndPerEventSQLMode(t *testing.T) {
+	cases := []struct {
+		version string
+		flavor  string
+		mode    uint64
+		sql     string
+		tables  []string
+	}{
+		{"8.0.36", "mysql", 0, "DROP TABLE a /*!80000 , b */", []string{"a", "b"}},
+		{"5.7.44", "mysql", 0, "DROP TABLE a /*!80000 , b */", []string{"a"}},
+		{"8.0.36", "mysql", 0, "DROP TABLE a /*M!80000 , b */", []string{"a"}},
+		{"8.0.36", "mariadb", 0, "DROP TABLE a /*M!80000 , b */", []string{"a", "b"}},
+		{"8.0.36", "mysql", 0, `DROP TABLE "ansi"`, []string{""}},
+		{"8.0.36", "mysql", 4, `DROP TABLE "ansi"`, []string{"ansi"}},
+	}
+	agg := NewDDLAggregator()
+	var want []string
+	for _, tc := range cases {
+		agg.ConsumeEvent(&model.NormalizedEvent{
+			EventType: "DDL", Schema: "qa", QuerySQL: tc.sql,
+			ServerVersion: tc.version, ServerFlavor: tc.flavor, SQLMode: tc.mode,
+		})
+		want = append(want, tc.tables...)
+	}
+	var got []string
+	for _, ev := range agg.Snapshot() {
+		got = append(got, ev.Table)
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("DDL tables = %q, want %q", got, want)
 	}
 }
 

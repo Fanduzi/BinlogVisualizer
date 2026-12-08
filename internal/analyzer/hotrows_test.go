@@ -12,7 +12,7 @@ func TestHotRowCountsDistinctTransactionsAndSkipsUnknownKeys(t *testing.T) {
 	agg := newHotRowAggregator(8)
 	base := time.Date(2026, 10, 6, 14, 0, 1, 0, time.UTC)
 	touch := func(op, key, txn string, at time.Time, gtid string, pos int64) {
-		agg.Consume(model.NormalizedEvent{
+		agg.Consume(evPtr(model.NormalizedEvent{
 			Timestamp:    at,
 			Schema:       "shop",
 			Table:        "counters",
@@ -23,21 +23,21 @@ func TestHotRowCountsDistinctTransactionsAndSkipsUnknownKeys(t *testing.T) {
 			TxnGTID:      gtid,
 			TxnStartPath: "mysql-bin.000001",
 			TxnStartPos:  pos,
-		})
+		}))
 	}
 	touch("UPDATE", "id=7", "t1", base, "sid:1", 100)
 	touch("UPDATE", "id=7", "t1", base, "sid:1", 100)
 	touch("UPDATE", "id=7", "t2", base.Add(time.Second), "sid:2", 200)
 	touch("INSERT", "id=4", "t3", base.Add(2*time.Second), "sid:3", 300)
 	touch("DELETE", "id=9", "t4", base.Add(3*time.Second), "sid:4", 400)
-	agg.Consume(model.NormalizedEvent{
+	agg.Consume(evPtr(model.NormalizedEvent{
 		Schema: "shop", Table: "heap", Operation: "UPDATE",
 		KeyStatus: model.KeyStatusNoPK, RowKeys: []string{"id=1"}, RowCount: 12,
-	})
-	agg.Consume(model.NormalizedEvent{
+	}))
+	agg.Consume(evPtr(model.NormalizedEvent{
 		Schema: "shop", Table: "orders", Operation: "UPDATE",
 		KeyStatus: model.KeyStatusUnknown, RowKeys: []string{"@1=1"},
-	})
+	}))
 
 	report := agg.Snapshot()
 	if len(report.Rows) != 2 || report.Rows[0].PrimaryKey != "id=7" || report.Rows[0].Touches != 3 || report.Rows[0].Transactions != 2 {
@@ -67,10 +67,10 @@ func TestHotRowTrackLimitStaysBounded(t *testing.T) {
 	agg := newHotRowAggregator(limit)
 	base := time.Date(2026, 10, 6, 14, 0, 0, 0, time.UTC)
 	for i := 0; i < 10; i++ {
-		agg.Consume(hotEvent("id=7", fmt.Sprintf("hot-%d", i), base.Add(time.Duration(i)*time.Second), int64(1000+i)))
+		agg.Consume(evPtr(hotEvent("id=7", fmt.Sprintf("hot-%d", i), base.Add(time.Duration(i)*time.Second), int64(1000+i))))
 	}
 	for i := 0; i < 3; i++ {
-		agg.Consume(hotEvent(fmt.Sprintf("id=%d", 100+i), fmt.Sprintf("cold-%d", i), base, int64(2000+i)))
+		agg.Consume(evPtr(hotEvent(fmt.Sprintf("id=%d", 100+i), fmt.Sprintf("cold-%d", i), base, int64(2000+i))))
 	}
 	report := agg.Snapshot()
 	if !report.Overflow || report.TrackLimit != limit || len(report.Rows) != limit {

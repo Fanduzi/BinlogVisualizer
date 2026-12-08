@@ -16,7 +16,7 @@ func TestHotRowsUseSchemaFileKeys(t *testing.T) {
 	}
 
 	a := newHotRowAggregator(10)
-	a.Consume(ev)
+	a.Consume(evPtr(ev))
 	snap := a.Snapshot()
 	if len(snap.Rows) != 0 || len(snap.Unavailable) != 1 || snap.KeySource != "" {
 		t.Fatalf("without the flag the table stays unavailable: %+v", snap)
@@ -24,7 +24,7 @@ func TestHotRowsUseSchemaFileKeys(t *testing.T) {
 
 	ev.RowKeysFromSchema = true
 	a = newHotRowAggregator(10)
-	a.Consume(ev)
+	a.Consume(evPtr(ev))
 	snap = a.Snapshot()
 	if len(snap.Rows) != 2 || len(snap.Unavailable) != 0 {
 		t.Fatalf("definition keys must rank: %+v", snap)
@@ -46,8 +46,8 @@ func TestHotRowsUseSchemaFileKeys(t *testing.T) {
 		KeyStatus: model.KeyStatusHasPK, RowKeys: []string{"id=1"},
 	}
 	a = newHotRowAggregator(10)
-	a.Consume(ev)
-	a.Consume(full)
+	a.Consume(evPtr(ev))
+	a.Consume(evPtr(full))
 	mixed := a.Snapshot()
 	if mixed.KeySource != "" {
 		t.Fatalf("a mixed window must not claim one source: %q", mixed.KeySource)
@@ -63,11 +63,11 @@ func TestHotRowsUseSchemaFileKeys(t *testing.T) {
 	// A key the binlog also answered is not marked: the definition did not
 	// supply that key's identity for every image (ADR 0032).
 	a = newHotRowAggregator(10)
-	a.Consume(ev)
-	a.Consume(model.NormalizedEvent{
+	a.Consume(evPtr(ev))
+	a.Consume(evPtr(model.NormalizedEvent{
 		Operation: "DELETE", Schema: "shop", Table: "t",
 		KeyStatus: model.KeyStatusHasPK, RowKeys: []string{"id=7"},
-	})
+	}))
 	overlap := a.Snapshot()
 	if overlap.KeySource != "" {
 		t.Fatalf("an overlapping key must not be claimed: %q", overlap.KeySource)
@@ -90,7 +90,7 @@ func TestHotRowsUseSchemaFileKeys(t *testing.T) {
 	noPK := ev
 	noPK.KeyStatus = model.KeyStatusNoPK
 	a = newHotRowAggregator(10)
-	a.Consume(noPK)
+	a.Consume(evPtr(noPK))
 	if snap := a.Snapshot(); len(snap.Rows) != 0 {
 		t.Fatalf("a binlog-declared no-key table stays out: %+v", snap)
 	}

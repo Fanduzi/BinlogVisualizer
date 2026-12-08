@@ -42,7 +42,7 @@ type Analyzer struct {
 	// group the current event closed, by transaction key. A group's GTID is
 	// fixed by its GTID event, which opens it, so the decision is known before
 	// any of its retained events arrive and they stream straight through
-	// (#376, docs/engineering/gtid-filter-streaming.md). Entries leave at drain.
+	// (docs/engineering/gtid-filter-streaming.md). Entries leave at drain.
 	gtidGroups      map[string]*gtidGroup
 	inputGTIDFlavor string
 	matchedGTIDs    *matchedGTIDSet
@@ -111,12 +111,12 @@ func (a *Analyzer) Consume(ev model.NormalizedEvent) error {
 	if a.finalized {
 		return errors.New("analyzer already finalized")
 	}
-	relation, err := a.eventWindowRelation(ev)
+	relation, err := a.eventWindowRelation(&ev)
 	if err != nil {
 		a.err = err
 		return err
 	}
-	if err := a.consume(ev, relation); err != nil {
+	if err := a.consume(&ev, relation); err != nil {
 		a.err = err
 		return err
 	}
@@ -205,7 +205,7 @@ func (a *Analyzer) windowRelation(ts time.Time) windowRelation {
 	return insideWindow
 }
 
-func (a *Analyzer) eventWindowRelation(ev model.NormalizedEvent) (windowRelation, error) {
+func (a *Analyzer) eventWindowRelation(ev *model.NormalizedEvent) (windowRelation, error) {
 	relation := a.windowRelation(ev.Timestamp)
 	before := relation == beforeWindow
 	after := relation == afterWindow
@@ -241,7 +241,7 @@ func (a *Analyzer) eventWindowRelation(ev model.NormalizedEvent) (windowRelation
 	}
 }
 
-func (a *Analyzer) observeGTIDFlavor(ev model.NormalizedEvent) error {
+func (a *Analyzer) observeGTIDFlavor(ev *model.NormalizedEvent) error {
 	if !a.opts.HasGTIDSelectors() {
 		return nil
 	}
@@ -275,21 +275,22 @@ func (a *Analyzer) observeGTIDFlavor(ev model.NormalizedEvent) error {
 // consume passes a single event to all sub-aggregators.
 // If TransactionBuilder returns an error (e.g., boundary violation),
 // fan-out to other aggregators is stopped to prevent inconsistent state.
-func (a *Analyzer) consume(ev model.NormalizedEvent, relation windowRelation) error {
-	ev = enrichDDLEvent(ev)
-	a.observeSink(ev)
+func (a *Analyzer) consume(ev *model.NormalizedEvent, relation windowRelation) error {
+	a.ddlAgg.syntax.enrich(ev)
+	if a.opts.EventSink != nil {
+		a.observeSink(*ev)
+	}
 	if err := a.observeGTIDFlavor(ev); err != nil {
 		return err
 	}
-	workloadEv, isWorkload := filteredWorkloadEvent(ev)
-	if relation == insideWindow && a.opts.HasObjectFilters() && isWorkload && !a.filter.Allow(workloadEv.Schema, workloadEv.Table) {
-		a.noteSinkSkipped(ev)
+	if relation == insideWindow && a.opts.HasObjectFilters() && a.rejectsWorkload(ev) {
+		a.noteSinkSkipped(*ev)
 		a.txnBuilder.clearCurrentQueryContext()
 		if ev.EventType == "DDL" {
 			if err := a.txnBuilder.consumeWindowed(ev, relation); err != nil {
 				return err
 			}
-			if err := a.noteFilteredDDL(ev); err != nil {
+			if err := a.noteFilteredDDL(*ev); err != nil {
 				return err
 			}
 			return a.persistCompletedTransactions()
@@ -297,7 +298,7 @@ func (a *Analyzer) consume(ev model.NormalizedEvent, relation windowRelation) er
 		return nil
 	}
 	if relation == insideWindow && ev.EventType == "ROWS" && !a.filter.AllowOperation(ev.Operation) {
-		a.noteSinkSkipped(ev)
+		a.noteSinkSkipped(*ev)
 		a.txnBuilder.clearCurrentQueryContext()
 		return nil
 	}
@@ -307,12 +308,12 @@ func (a *Analyzer) consume(ev model.NormalizedEvent, relation windowRelation) er
 	if err := a.txnBuilder.consumeWindowed(ev, relation); err != nil {
 		return err
 	}
-	ev = a.withDDLHold(ev)
+	a.withDDLHold(ev)
 	// The transaction builder already copied the bounded images it keeps.
 	// Drop them here so GTID buffering and later aggregators do not retain cell values.
 	ev.RowImages = nil
-	ev = a.withCurrentTxnKey(ev)
-	ev = a.withTxnLocation(ev)
+	a.withCurrentTxnKey(ev)
+	a.withTxnLocation(ev)
 	if a.opts.HasGTIDSelectors() || a.opts.HasThreadIDSelector() {
 		if relation != insideWindow || ev.TxnKey == "" {
 			return a.persistCompletedTransactions()
@@ -322,7 +323,7 @@ func (a *Analyzer) consume(ev model.NormalizedEvent, relation windowRelation) er
 		// group after any group this event closed. That is the order the
 		// old per-group buffer replayed them in.
 		if ev.TxnKey != a.txnBuilder.CurrentTxnKey() {
-			if err := a.retainSelectedGroupEvent(ev); err != nil {
+			if err := a.retainSelectedGroupEvent(*ev); err != nil {
 				return err
 			}
 			return a.persistCompletedTransactions()
@@ -330,14 +331,12 @@ func (a *Analyzer) consume(ev model.NormalizedEvent, relation windowRelation) er
 		if err := a.persistCompletedTransactions(); err != nil {
 			return err
 		}
-		return a.retainSelectedGroupEvent(ev)
+		return a.retainSelectedGroupEvent(*ev)
 	}
 	if relation != insideWindow {
 		return a.persistCompletedTransactions()
 	}
-	if err := a.aggregateRetainedEvent(ev); err != nil {
-		return err
-	}
+	a.aggregateRetainedEventAt(ev, truncateToMinute(ev.Timestamp))
 	return a.persistCompletedTransactions()
 }
 
@@ -350,9 +349,9 @@ func (a *Analyzer) noteFilteredDDL(ev model.NormalizedEvent) error {
 	if !ok {
 		return nil
 	}
-	ev = a.withDDLHold(ev)
+	a.withDDLHold(&ev)
 	ev.RowImages = nil
-	ev = a.withCurrentTxnKey(ev)
+	a.withCurrentTxnKey(&ev)
 	if a.opts.HasGTIDSelectors() {
 		if group := a.gtidGroupFor(ev.TxnKey); group == nil || !group.matched {
 			return nil
@@ -369,15 +368,24 @@ func (a *Analyzer) noteFilteredDDL(ev model.NormalizedEvent) error {
 }
 
 func (a *Analyzer) aggregateRetainedEvent(ev model.NormalizedEvent) error {
-	a.noteSinkRetained(ev)
-	a.recordEffectivePosition(ev)
-	workloadEv, isWorkload := filteredWorkloadEvent(ev)
-	if isWorkload {
-		workloadEv.TxnKey = ev.TxnKey
+	a.aggregateRetainedEventAt(&ev, truncateToMinute(ev.Timestamp))
+	return nil
+}
+
+func (a *Analyzer) aggregateRetainedEventAt(ev *model.NormalizedEvent, minute time.Time) {
+	if a.opts.EventSink != nil {
+		a.noteSinkRetained(*ev)
 	}
-	aggregationEv := ev
-	if a.opts.HasObjectFilters() && isWorkload {
-		aggregationEv = workloadEv
+	a.recordEffectivePosition(ev)
+	stmt, d, isDDL := a.ddlAgg.syntax.parse(ev)
+	isWorkload := ev.EventType == "ROWS" || ev.EventType == "DDL"
+	if isDDL && (ev.EventType == "QUERY" || ev.EventType == "ROWS_QUERY") {
+		isWorkload = true
+		if a.opts.HasObjectFilters() {
+			copy := *ev
+			applyDDLIdentity(&copy, stmt)
+			ev = &copy
+		}
 	}
 
 	// Track event count and time bounds only after transaction state accepted the event.
@@ -392,82 +400,52 @@ func (a *Analyzer) aggregateRetainedEvent(ev model.NormalizedEvent) error {
 	// Only fan out to other aggregators if transaction processing succeeded.
 	// A DML kind filter counts workload events only, matching an object filter:
 	// boundaries of a dropped INSERT group are not summary events or bytes.
-	if a.filter.Allow(aggregationEv.Schema, aggregationEv.Table) && (!a.opts.HasDMLFilter() || isWorkload) {
-		a.reportAgg.ConsumeOperationEvent(aggregationEv)
-		a.tableAgg.Consume(aggregationEv)
-		a.hotRows.Consume(aggregationEv)
-		a.minuteAgg.Consume(aggregationEv)
-		a.ddlAgg.ConsumeEvent(aggregationEv)
+	if a.filter.Allow(ev.Schema, ev.Table) && (!a.opts.HasDMLFilter() || isWorkload) {
+		a.reportAgg.consumeOperationEvent(ev, minute, isDDL)
+		drops := ddlDropTargets(ev, stmt, d, isDDL)
+		if isDDL {
+			a.ddlAgg.consume(ev, stmt, d, drops)
+		}
+		a.tableAgg.consume(ev, minute, drops)
+		a.hotRows.Consume(ev)
+		a.minuteAgg.Consume(ev, minute)
 	}
 	if (!a.opts.HasObjectFilters() && !a.opts.HasDMLFilter()) || isWorkload {
-		a.reportAgg.ConsumeEvent(aggregationEv)
+		a.reportAgg.ConsumeEvent(ev)
 	}
 
 	// The minute map is the bucket. Event timestamps are not a high-water
 	// mark: a transaction can carry its start time after later commits are
 	// already in the stream. Draining here would drop that minute and the
 	// late events would open a second one. Finalize drains the map once.
-	return nil
 }
 
-func (a *Analyzer) withDDLHold(ev model.NormalizedEvent) model.NormalizedEvent {
+func (a *Analyzer) withDDLHold(ev *model.NormalizedEvent) {
 	gtid, path, pos, ok := a.txnBuilder.takeDDLHold()
 	if !ok {
-		return ev
+		return
 	}
 	ev.HoldingGTID = gtid
 	ev.HoldingStartPath = path
 	ev.HoldingStartPos = pos
-	return ev
 }
 
-func (a *Analyzer) withTxnLocation(ev model.NormalizedEvent) model.NormalizedEvent {
+func (a *Analyzer) withTxnLocation(ev *model.NormalizedEvent) {
 	gtid, path, pos := a.txnBuilder.touchLocation()
 	ev.TxnGTID = gtid
 	ev.TxnStartPath = path
 	ev.TxnStartPos = pos
-	return ev
 }
 
-func (a *Analyzer) withCurrentTxnKey(ev model.NormalizedEvent) model.NormalizedEvent {
+func (a *Analyzer) withCurrentTxnKey(ev *model.NormalizedEvent) {
 	if ev.TxnKey != "" {
-		return ev
+		return
 	}
 	if txnKey := a.txnBuilder.LastEventTxnKey(); txnKey != "" {
 		ev.TxnKey = txnKey
 	} else if txnKey := a.txnBuilder.CurrentTxnKey(); txnKey != "" {
 		ev.TxnKey = txnKey
 	}
-	return ev
-}
-
-func enrichDDLEvent(ev model.NormalizedEvent) model.NormalizedEvent {
-	if ev.EventType != "DDL" && ev.EventType != "QUERY" {
-		return ev
-	}
-	next, _ := withDDLIdentity(ev)
-	return next
-}
-
-// withDDLIdentity copies a parsed statement's schema and table onto the event.
-// A qualified name wins over the session schema carried on the query event.
-func withDDLIdentity(ev model.NormalizedEvent) (model.NormalizedEvent, bool) {
-	ddl, ok := DDLEventFromNormalizedEvent(ev)
-	if !ok {
-		return ev, false
-	}
-	ev.EventType = "DDL"
-	if ev.QuerySchema == "" {
-		ev.QuerySchema = ev.Schema
-	}
-	if ddl.Schema != "" {
-		ev.Schema = ddl.Schema
-	}
-	// An account is not a table; USER DDL stays out of table aggregation.
-	if ddl.Table != "" && ddl.Object != "user" {
-		ev.Table = ddl.Table
-	}
-	return ev, true
 }
 
 // reset clears all internal state for a fresh analysis run.
@@ -477,6 +455,7 @@ func (a *Analyzer) reset() {
 	}
 	a.err = nil
 	a.txnBuilder = NewTransactionBuilder()
+	a.txnBuilder.streaming = true
 	a.activity = newActivityStore()
 	a.tableAgg = NewTableAggregator()
 	a.tableAgg.series = a.activity
@@ -585,7 +564,7 @@ func (a *Analyzer) assembleResult() (*model.AnalysisResult, error) {
 	return result, nil
 }
 
-func (a *Analyzer) recordEffectivePosition(ev model.NormalizedEvent) {
+func (a *Analyzer) recordEffectivePosition(ev *model.NormalizedEvent) {
 	if !a.opts.HasPositionSelectors() || ev.PositionStart <= 0 || ev.PositionEnd <= ev.PositionStart {
 		return
 	}
@@ -635,12 +614,14 @@ func (a *Analyzer) attachTopTransactionSQL(transactions []model.Transaction) err
 }
 
 func (a *Analyzer) persistCompletedTransactions() error {
-	drained := a.txnBuilder.DrainCompleted()
-	if len(drained) == 0 {
+	b := a.txnBuilder
+	if len(b.completed) == 0 {
 		return nil
 	}
-	persisted := make([]model.Transaction, 0, len(drained))
-	for _, txn := range drained {
+	defer b.recycleCompleted()
+	var inline [2]int
+	kept := inline[:0]
+	for i, txn := range b.completed {
 		var tGroup *threadGroup
 		if a.opts.HasThreadIDSelector() {
 			tGroup = a.threadGroups[txn.TxnKey]
@@ -664,13 +645,13 @@ func (a *Analyzer) persistCompletedTransactions() error {
 			added := false
 			if txn.GTID != "" && a.opts.GTIDSelector.Flavor() == "mariadb" {
 				// Every MariaDB GTID read, matched or not, tells the matched
-				// set whether a domain's sequence numbers repeat (#381 QA F1).
+				// set whether a domain's sequence numbers repeat.
 				identity, err := a.opts.GTIDSelector.canonicalIdentity(txn.GTID)
 				if err != nil {
 					return err
 				}
 				// A matched one is added in the same step, so a limit error
-				// counts it (#384 QA F2).
+				// counts it.
 				keep := matched && group != nil && group.retained
 				if err := a.matchedGTIDs.read(identity, keep); err != nil {
 					return err
@@ -700,26 +681,25 @@ func (a *Analyzer) persistCompletedTransactions() error {
 			}
 		}
 		if retainCompletedTransaction(txn) {
-			persisted = append(persisted, txn)
+			kept = append(kept, i)
 		}
 	}
-	if len(persisted) == 0 {
-		return nil
-	}
-	for _, txn := range persisted {
-		a.reportAgg.ConsumeTransaction(txn)
-	}
-	return a.store.RecordTransactions(toPersistedTransactions(persisted))
+	return a.recordCompletedTransactions(kept)
 }
 
-func filteredWorkloadEvent(ev model.NormalizedEvent) (model.NormalizedEvent, bool) {
-	if ev.EventType == "ROWS" || ev.EventType == "DDL" {
-		return ev, true
+func (a *Analyzer) rejectsWorkload(ev *model.NormalizedEvent) bool {
+	switch ev.EventType {
+	case "ROWS", "DDL":
+		return !a.filter.Allow(ev.Schema, ev.Table)
+	case "QUERY", "ROWS_QUERY":
+		stmt, _, ok := a.ddlAgg.syntax.parse(ev)
+		if ok {
+			workload := *ev
+			applyDDLIdentity(&workload, stmt)
+			return !a.filter.Allow(workload.Schema, workload.Table)
+		}
 	}
-	if ev.EventType != "QUERY" && ev.EventType != "ROWS_QUERY" {
-		return ev, false
-	}
-	return withDDLIdentity(ev)
+	return false
 }
 
 func (a *Analyzer) persistMinuteBuckets(buckets []model.MinuteBucket) error {

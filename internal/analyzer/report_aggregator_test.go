@@ -442,11 +442,11 @@ func TestReportAggregatorOperationTimeseries(t *testing.T) {
 	base := time.Date(2026, 4, 19, 10, 0, 0, 0, time.UTC)
 	agg := NewReportAggregator(DefaultOptions())
 
-	agg.ConsumeEvent(model.NormalizedEvent{Timestamp: base, Operation: "INSERT"})
-	agg.ConsumeOperationEvent(model.NormalizedEvent{Timestamp: base, Operation: "INSERT"})
-	agg.ConsumeOperationEvent(model.NormalizedEvent{Timestamp: base.Add(time.Second), Operation: "INSERT"})
-	agg.ConsumeOperationEvent(model.NormalizedEvent{Timestamp: base.Add(2 * time.Second), Operation: "UPDATE"})
-	agg.ConsumeOperationEvent(model.NormalizedEvent{Timestamp: base.Add(time.Minute), Operation: "DELETE"})
+	agg.ConsumeEvent(evPtr(model.NormalizedEvent{Timestamp: base, Operation: "INSERT"}))
+	agg.ConsumeOperationEvent(evAt(model.NormalizedEvent{Timestamp: base, Operation: "INSERT"}))
+	agg.ConsumeOperationEvent(evAt(model.NormalizedEvent{Timestamp: base.Add(time.Second), Operation: "INSERT"}))
+	agg.ConsumeOperationEvent(evAt(model.NormalizedEvent{Timestamp: base.Add(2 * time.Second), Operation: "UPDATE"}))
+	agg.ConsumeOperationEvent(evAt(model.NormalizedEvent{Timestamp: base.Add(time.Minute), Operation: "DELETE"}))
 
 	agg.ConsumeMinuteBucket(model.MinuteBucket{Minute: base, TotalRows: 10, TxnCount: 1})
 	agg.ConsumeMinuteBucket(model.MinuteBucket{Minute: base.Add(time.Minute), TotalRows: 5, TxnCount: 1})
@@ -471,13 +471,13 @@ func TestReportAggregatorOperationTimeseries(t *testing.T) {
 
 func TestReportAggregatorPreservesEventOnlyProvenance(t *testing.T) {
 	agg := NewReportAggregator(DefaultOptions())
-	agg.ConsumeEvent(model.NormalizedEvent{
+	agg.ConsumeEvent(evPtr(model.NormalizedEvent{
 		Timestamp:     time.Date(2026, 8, 30, 10, 0, 0, 0, time.UTC),
 		EventType:     "DDL",
 		ServerID:      9,
 		ServerVersion: "8.4.6",
 		ServerFlavor:  "mysql",
-	})
+	}))
 
 	want := model.ReportProvenance{
 		ServerIDs:      []uint32{9},

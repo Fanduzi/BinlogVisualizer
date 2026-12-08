@@ -4,6 +4,7 @@ package analyzer
 import (
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"binlogviz/internal/model"
@@ -25,6 +26,68 @@ type DDLStatement struct {
 // DDLAggregator collects DDL events for later diagnostics and reporting.
 type DDLAggregator struct {
 	events []model.DDLEvent
+	syntax ddlSyntax
+}
+
+type ddlSyntax struct {
+	sql       string
+	dialect   mysqlexpr.Dialect
+	statement DDLStatement
+	ok        bool
+}
+
+// The version comes from a format-description event. SQL mode and explicitly
+// identified flavor can vary between queries carrying the same version.
+var ddlVersions sync.Map
+
+func ddlDialectFor(ev *model.NormalizedEvent) mysqlexpr.Dialect {
+	get, ok := ddlVersions.Load(ev.ServerVersion)
+	if !ok {
+		version := ev.ServerVersion
+		get, _ = ddlVersions.LoadOrStore(version, sync.OnceValue(func() mysqlexpr.Dialect {
+			return mysqlexpr.EventDialect(version, "", 0)
+		}))
+	}
+	d := get.(func() mysqlexpr.Dialect)()
+	d.MariaDB = d.MariaDB || ev.ServerFlavor == "mariadb"
+	d.ANSIQuotes = ev.SQLMode&mysqlexpr.ModeANSIQuotes != 0
+	return d
+}
+
+func (c *ddlSyntax) parse(ev *model.NormalizedEvent) (DDLStatement, mysqlexpr.Dialect, bool) {
+	sql := strings.TrimSpace(ev.QuerySQL)
+	if sql == "" || !hasSupportedDDLPrefix(sql) {
+		return DDLStatement{}, mysqlexpr.Dialect{}, false
+	}
+	d := ddlDialectFor(ev)
+	if c.sql != sql || c.dialect != d {
+		c.sql, c.dialect = sql, d
+		c.statement, c.ok = parseSupportedDDL(sql, d)
+	}
+	return c.statement, d, c.ok
+}
+
+func (c *ddlSyntax) enrich(ev *model.NormalizedEvent) {
+	if ev.EventType == "DDL" || ev.EventType == "QUERY" {
+		if stmt, _, ok := c.parse(ev); ok {
+			applyDDLIdentity(ev, stmt)
+		}
+	}
+}
+
+// A qualified name wins over the session schema carried on the query event.
+func applyDDLIdentity(ev *model.NormalizedEvent, stmt DDLStatement) {
+	ev.EventType = "DDL"
+	if ev.QuerySchema == "" {
+		ev.QuerySchema = ev.Schema
+	}
+	if stmt.Schema != "" {
+		ev.Schema = stmt.Schema
+	}
+	// An account is global and stays out of table aggregation.
+	if stmt.Table != "" && stmt.Object != "user" {
+		ev.Table = stmt.Table
+	}
 }
 
 // NewDDLAggregator creates an empty DDLAggregator.
@@ -32,12 +95,7 @@ func NewDDLAggregator() *DDLAggregator {
 	return &DDLAggregator{}
 }
 
-func parseDDLStatement(sql string, d mysqlexpr.Dialect) (DDLStatement, bool) {
-	trimmed := strings.TrimSpace(sql)
-	if trimmed == "" || !hasSupportedDDLPrefix(trimmed) {
-		return DDLStatement{}, false
-	}
-
+func parseSupportedDDL(trimmed string, d mysqlexpr.Dialect) (DDLStatement, bool) {
 	normalized := strings.Join(strings.Fields(redact.Display(redact.Credentials(trimmed))), " ")
 	stored, truncated, originalBytes := boundDDLStatement(normalized)
 	// A readable DROP TABLE is classified here. strings.Fields splits a
@@ -125,20 +183,19 @@ func hasWordPrefixFold(sql, word string) bool {
 }
 
 // ConsumeEvent extracts a DDL event from a normalized event when possible.
-func (a *DDLAggregator) ConsumeEvent(ev model.NormalizedEvent) {
-	a.events = append(a.events, ddlEventsFor(ev)...)
+func (a *DDLAggregator) ConsumeEvent(ev *model.NormalizedEvent) {
+	if stmt, d, ok := a.syntax.parse(ev); ok {
+		a.consume(ev, stmt, d, ddlDropTargets(ev, stmt, d, ok))
+	}
 }
 
-// ddlEventsFor is one timeline row per DROP TABLE target, one row per
-// RENAME TABLE pair (named by its old table, so --table keeps matching),
-// one row per DROP USER account or RENAME USER pair, and one row for every
-// other statement. Statement order is kept.
-func ddlEventsFor(ev model.NormalizedEvent) []model.DDLEvent {
-	one, ok := DDLEventFromNormalizedEvent(ev)
-	if !ok {
-		return nil
-	}
-	ids := parsedDropTables(ev)
+// consume emits one row per target of multi-name statements, in source order.
+func (a *DDLAggregator) consume(ev *model.NormalizedEvent, stmt DDLStatement, d mysqlexpr.Dialect, ids []tableIdentity) {
+	one := ddlEventFromStatement(stmt, ev)
+	a.events = append(a.events, ddlEventsFor(ev, one, d, ids)...)
+}
+
+func ddlEventsFor(ev *model.NormalizedEvent, one model.DDLEvent, d mysqlexpr.Dialect, ids []tableIdentity) []model.DDLEvent {
 	if len(ids) > 1 {
 		out := make([]model.DDLEvent, len(ids))
 		for i, id := range ids {
@@ -148,7 +205,7 @@ func ddlEventsFor(ev model.NormalizedEvent) []model.DDLEvent {
 		}
 		return out
 	}
-	pairs := parsedRenameTables(ev)
+	pairs := parsedRenameTables(ev, d)
 	if len(pairs) > 1 {
 		out := make([]model.DDLEvent, len(pairs))
 		for i, pair := range pairs {
@@ -161,7 +218,7 @@ func ddlEventsFor(ev model.NormalizedEvent) []model.DDLEvent {
 	if one.Object != "user" {
 		return []model.DDLEvent{one}
 	}
-	targets := parsedUserTargets(ev)
+	targets := parsedUserTargets(ev, d)
 	if len(targets) == 0 {
 		return []model.DDLEvent{one}
 	}
@@ -173,11 +230,22 @@ func ddlEventsFor(ev model.NormalizedEvent) []model.DDLEvent {
 	return out
 }
 
+// An explicitly classified DDL can have comments before DROP TABLE. Keep
+// counting all of its table targets even if it has no timeline statement.
+func ddlDropTargets(ev *model.NormalizedEvent, stmt DDLStatement, d mysqlexpr.Dialect, parsed bool) []tableIdentity {
+	if parsed && stmt.Operation == "DROP TABLE" {
+		return parsedDropTables(ev, d)
+	}
+	if !parsed && ev.EventType == "DDL" && ev.QuerySQL != "" {
+		return parsedDropTables(ev, ddlDialectFor(ev))
+	}
+	return nil
+}
+
 // parsedDropTables reads a DROP TABLE list. Schema is the name's schema, or
 // the session schema when the name is unqualified. Nil when sql is not a
 // readable DROP TABLE.
-func parsedDropTables(ev model.NormalizedEvent) []tableIdentity {
-	d := mysqlexpr.EventDialect(ev.ServerVersion, ev.ServerFlavor, ev.SQLMode)
+func parsedDropTables(ev *model.NormalizedEvent, d mysqlexpr.Dialect) []tableIdentity {
 	names, isDrop, ok := mysqlexpr.ParseDropTable(ev.QuerySQL, d)
 	if !isDrop || !ok || len(names) == 0 {
 		return nil
@@ -194,8 +262,10 @@ func parsedDropTables(ev model.NormalizedEvent) []tableIdentity {
 // reads a DROP TABLE list, keeping each pair's old name so the row names
 // the table that existed before the statement ran. Nil when sql is not a
 // readable RENAME TABLE.
-func parsedRenameTables(ev model.NormalizedEvent) []tableIdentity {
-	d := mysqlexpr.EventDialect(ev.ServerVersion, ev.ServerFlavor, ev.SQLMode)
+func parsedRenameTables(ev *model.NormalizedEvent, d mysqlexpr.Dialect) []tableIdentity {
+	if !hasWordPrefixFold(strings.TrimSpace(ev.QuerySQL), "RENAME") {
+		return nil
+	}
 	pairs, isRename, ok := mysqlexpr.ParseRenameTable(ev.QuerySQL, d)
 	if !isRename || !ok || len(pairs) == 0 {
 		return nil
@@ -217,8 +287,11 @@ func parsedRenameTables(ev model.NormalizedEvent) []tableIdentity {
 // account, RENAME USER names each "old TO new" pair. A CREATE or ALTER USER
 // list stays one row because auth options sit between the accounts. Nil when
 // the statement is not a readable DROP or RENAME USER.
-func parsedUserTargets(ev model.NormalizedEvent) []string {
-	d := mysqlexpr.EventDialect(ev.ServerVersion, ev.ServerFlavor, ev.SQLMode)
+func parsedUserTargets(ev *model.NormalizedEvent, d mysqlexpr.Dialect) []string {
+	trimmed := strings.TrimSpace(ev.QuerySQL)
+	if !hasWordPrefixFold(trimmed, "DROP") && !hasWordPrefixFold(trimmed, "RENAME") {
+		return nil
+	}
 	if accounts, isDrop, ok := mysqlexpr.ParseDropUser(ev.QuerySQL, d); isDrop {
 		if !ok {
 			return nil
@@ -234,14 +307,14 @@ func parsedUserTargets(ev model.NormalizedEvent) []string {
 
 // ConsumeStatement appends a parsed DDL statement directly.
 func (a *DDLAggregator) ConsumeStatement(ts time.Time, binlogPath string, positionStart, positionEnd, binlogBytes int64, sql string) {
-	a.events = append(a.events, ddlEventsFor(model.NormalizedEvent{
+	a.ConsumeEvent(&model.NormalizedEvent{
 		Timestamp:     ts,
 		BinlogPath:    binlogPath,
 		PositionStart: positionStart,
 		PositionEnd:   positionEnd,
 		BinlogBytes:   binlogBytes,
 		QuerySQL:      sql,
-	})...)
+	})
 }
 
 // Snapshot returns collected DDL events sorted by timestamp and source position.
@@ -268,11 +341,15 @@ func (a *DDLAggregator) Snapshot() []model.DDLEvent {
 
 // DDLEventFromNormalizedEvent converts a normalized query event into a model.DDLEvent when the SQL is DDL.
 func DDLEventFromNormalizedEvent(ev model.NormalizedEvent) (model.DDLEvent, bool) {
-	stmt, ok := parseDDLStatement(ev.QuerySQL, mysqlexpr.EventDialect(ev.ServerVersion, ev.ServerFlavor, ev.SQLMode))
+	var syntax ddlSyntax
+	stmt, _, ok := syntax.parse(&ev)
 	if !ok {
 		return model.DDLEvent{}, false
 	}
+	return ddlEventFromStatement(stmt, &ev), true
+}
 
+func ddlEventFromStatement(stmt DDLStatement, ev *model.NormalizedEvent) model.DDLEvent {
 	schema := stmt.Schema
 	// An account is global, not a session-schema object.
 	if schema == "" && stmt.Object != "user" {
@@ -309,7 +386,7 @@ func DDLEventFromNormalizedEvent(ev model.NormalizedEvent) (model.DDLEvent, bool
 		ThreadID:               ev.ThreadID,
 		ActorUser:              ev.ActorUser,
 		ActorHost:              ev.ActorHost,
-	}, true
+	}
 }
 
 func classifyDDL(tokens []string) (operation string, object string, identifierIndex int, ok bool) {

@@ -2,6 +2,7 @@
 package analyzer
 
 import (
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -60,13 +61,18 @@ type ReportAggregator struct {
 	ddlEvents           []model.DDLEvent
 	fileCoverage        model.FileCoverage
 	threads             threadAggregator
-	patterns            map[string]*model.PatternStats
-	patternOrder        []string
+	patterns            map[uint64][]*model.PatternStats
+	patternOrder        []*model.PatternStats
 	patternRepTxns      map[string]*topN[model.Transaction]
+	patternTables       []string
+	patternOps          []string
 	fingerprints        map[string]*fingerprintGroup
 	fingerprintOverflow int
 	txnSize             txnSizeTracker
-	operationCounts     map[time.Time]operationMinuteStats
+	operationCounts     map[time.Time]*operationMinuteStats
+	lastOperationMinute time.Time
+	lastOperationStats  *operationMinuteStats
+	ddlSyntax           ddlSyntax
 	applyDelay          applyDelayTracker
 	// minuteRows is set when per-table minute rows were spilled. Spike
 	// detection and the top hot intervals read it instead of TableRows.
@@ -164,11 +170,11 @@ func (t *txnSizeTracker) snapshot() model.TxnSizeSeriesSummary {
 func NewReportAggregator(opts Options) *ReportAggregator {
 	return &ReportAggregator{
 		opts:                opts,
-		patterns:            make(map[string]*model.PatternStats),
+		patterns:            make(map[uint64][]*model.PatternStats),
 		patternRepTxns:      make(map[string]*topN[model.Transaction]),
 		txnSize:             newTxnSizeTracker(),
 		durations:           newDurationTracker(),
-		operationCounts:     make(map[time.Time]operationMinuteStats),
+		operationCounts:     make(map[time.Time]*operationMinuteStats),
 		alertReferencedTxns: make(map[string]model.Transaction),
 		serverIDs:           make(map[uint32]struct{}),
 		serverVersions:      make(map[string]struct{}),
@@ -177,7 +183,7 @@ func NewReportAggregator(opts Options) *ReportAggregator {
 }
 
 // ConsumeEvent updates aggregate counters from a normalized event.
-func (a *ReportAggregator) ConsumeEvent(ev model.NormalizedEvent) {
+func (a *ReportAggregator) ConsumeEvent(ev *model.NormalizedEvent) {
 	if a == nil {
 		return
 	}
@@ -192,12 +198,24 @@ func (a *ReportAggregator) ConsumeEvent(ev model.NormalizedEvent) {
 }
 
 // ConsumeOperationEvent records operation-level counts for chart series.
-func (a *ReportAggregator) ConsumeOperationEvent(ev model.NormalizedEvent) {
+func (a *ReportAggregator) ConsumeOperationEvent(ev *model.NormalizedEvent, minute time.Time) {
 	if a == nil {
 		return
 	}
-	minute := truncateToMinute(ev.Timestamp)
-	stats := a.operationCounts[minute]
+	_, _, isDDL := a.ddlSyntax.parse(ev)
+	a.consumeOperationEvent(ev, minute, isDDL)
+}
+
+func (a *ReportAggregator) consumeOperationEvent(ev *model.NormalizedEvent, minute time.Time, isDDL bool) {
+	stats := a.lastOperationStats
+	if stats == nil || minute != a.lastOperationMinute {
+		stats = a.operationCounts[minute]
+		if stats == nil {
+			stats = &operationMinuteStats{}
+			a.operationCounts[minute] = stats
+		}
+		a.lastOperationMinute, a.lastOperationStats = minute, stats
+	}
 	switch ev.Operation {
 	case "INSERT":
 		stats.insertEvents++
@@ -206,14 +224,13 @@ func (a *ReportAggregator) ConsumeOperationEvent(ev model.NormalizedEvent) {
 	case "DELETE":
 		stats.deleteEvents++
 	}
-	if ddlEvent, ok := DDLEventFromNormalizedEvent(ev); ok && ddlEvent.Operation != "" {
+	if isDDL {
 		stats.ddlEvents++
 	}
-	a.operationCounts[minute] = stats
 }
 
 // ConsumeTransaction ingests a completed transaction into bounded report state.
-func (a *ReportAggregator) ConsumeTransaction(txn model.Transaction) {
+func (a *ReportAggregator) ConsumeTransaction(txn model.Transaction, sources ...stmtSource) {
 	if a == nil {
 		return
 	}
@@ -232,7 +249,7 @@ func (a *ReportAggregator) ConsumeTransaction(txn model.Transaction) {
 	// and unknown transactions already count their rows in totalRows, so their
 	// retained statements count here too. Clearing keeps the transient field
 	// out of every ranked copy the rest of this function stores.
-	a.consumeFingerprints(txn)
+	a.consumeFingerprints(&txn, sources)
 	txn.RetainedStatements = nil
 	if txn.EffectiveCompleteness() != model.TransactionComplete {
 		if txn.IsPartial() {
@@ -264,6 +281,42 @@ func (a *ReportAggregator) ConsumeTransaction(txn model.Transaction) {
 				a.alertReferencedTxns[alert.TxnKey] = txn
 			}
 		}
+	}
+}
+
+func (a *Analyzer) recordCompletedTransactions(kept []int) error {
+	if len(kept) == 0 {
+		return nil
+	}
+	b := a.txnBuilder
+	_, discardDetails := a.store.(noopDetailStore)
+	var persisted []model.Transaction
+	if !discardDetails {
+		persisted = make([]model.Transaction, 0, len(kept))
+	}
+	for _, i := range kept {
+		txn := b.completed[i]
+		if !discardDetails {
+			materializeQuerySummary(&txn)
+			persisted = append(persisted, txn)
+		}
+		a.reportAgg.ConsumeTransaction(txn, b.completedSources[i]...)
+	}
+	if discardDetails {
+		return nil
+	}
+	return a.store.RecordTransactions(toPersistedTransactions(persisted))
+}
+
+func materializeQuerySummary(txn *model.Transaction) {
+	if txn.QuerySummary == "" && txn.QueryContext != nil {
+		txn.QuerySummary = model.FormatQuerySummary(txn.QueryContext.SQL, txn.QueryContext.OriginalBytes)
+	}
+}
+
+func formatTransactionSummaries(transactions []model.Transaction) {
+	for i := range transactions {
+		materializeQuerySummary(&transactions[i])
 	}
 }
 
@@ -364,6 +417,7 @@ func (a *ReportAggregator) Snapshot() ReportSnapshot {
 	// Merge largest + alert-referenced transactions into a single evidence pool.
 	evidenceTxns := mergeEvidenceTransactions(a.largest.sorted(), a.alertReferencedTxns)
 	drilldownTxns := mergeEvidenceTransactions(evidenceTxns, flattenPatternRepTxns(a.patternRepTxns))
+	formatTransactionSummaries(drilldownTxns)
 	fileSegments := BuildFileSegments(minutes, 5)
 	var countedEventBytes int64
 	for _, minute := range minutes {
@@ -385,10 +439,16 @@ func (a *ReportAggregator) Snapshot() ReportSnapshot {
 		ApplyDelay:              a.applyDelay.snapshot(),
 	}
 
-	series := BuildTimeseries(TimeseriesBuildInput{
-		Minutes:         minutes,
-		OperationCounts: a.operationCounts,
-	})
+	formatTransactionSummaries(diagnostics.LargestTransactions)
+	formatTransactionSummaries(diagnostics.LongestTransactions)
+	formatTransactionSummaries(diagnostics.WidestTransactions)
+	formatTransactionSummaries(diagnostics.LargestByteTransactions)
+
+	operationCounts := make(map[time.Time]operationMinuteStats, len(a.operationCounts))
+	for minute, stats := range a.operationCounts {
+		operationCounts[minute] = *stats
+	}
+	series := BuildTimeseries(TimeseriesBuildInput{Minutes: minutes, OperationCounts: operationCounts})
 	series.TxnSizeSeriesSummary = a.txnSize.snapshot()
 
 	transactions := append([]model.Transaction(nil), a.topTransactions.sorted()...)
@@ -401,6 +461,7 @@ func (a *ReportAggregator) Snapshot() ReportSnapshot {
 		}
 		transactions = append(transactions, incomplete[:remaining]...)
 	}
+	formatTransactionSummaries(transactions)
 	return ReportSnapshot{
 		Summary:               summary,
 		Provenance:            a.snapshotProvenance(),
@@ -468,7 +529,7 @@ func incompleteTransactionAlert(txn model.Transaction) model.Alert {
 }
 
 // addRanked adds txn to a ranked list, creating it with limit and better on
-// first use. Each add is O(log limit), or O(1) when unlimited (#252).
+// first use. Each add is O(log limit), or O(1) when unlimited.
 func addRanked(list **topN[model.Transaction], limit int, better func(left, right model.Transaction) bool, txn model.Transaction) {
 	if *list == nil {
 		*list = newTopN(limit, better)
@@ -580,19 +641,57 @@ func naturalTxnKeyLess(left, right string) bool {
 	return left < right
 }
 
-func (a *ReportAggregator) consumePattern(txn model.Transaction) {
-	key, label := patternIdentity(txn)
-	p := a.patterns[key]
-	if p == nil {
-		p = &model.PatternStats{
-			PatternKey: key,
-			Label:      label,
-			Tables:     make(map[string]int),
-			Operations: make(map[string]int),
+func (a *ReportAggregator) patternFor(txn model.Transaction) *model.PatternStats {
+	a.patternTables = sortPatternNames(a.patternTables, txn.Tables)
+	a.patternOps = sortPatternNames(a.patternOps, txn.Operations)
+	shape := rowsPerEventBucket(txn.TotalRows, txn.EventCount)
+	var buf [4096]byte
+	key := append(buf[:0], "tables="...)
+	key = appendPatternNames(key, a.patternTables)
+	key = append(key, "|ops="...)
+	key = appendPatternNames(key, a.patternOps)
+	key = append(key, "|shape="...)
+	key = append(key, shape...)
+	hash := fpHash(key)
+	for _, p := range a.patterns[hash] {
+		if p.PatternKey == string(key) {
+			return p
 		}
-		a.patterns[key] = p
-		a.patternOrder = append(a.patternOrder, key)
 	}
+	patternKey, label := patternIdentity(txn)
+	p := &model.PatternStats{
+		PatternKey: patternKey,
+		Label:      label,
+		Tables:     make(map[string]int),
+		Operations: make(map[string]int),
+	}
+	a.patterns[hash] = append(a.patterns[hash], p)
+	a.patternOrder = append(a.patternOrder, p)
+	return p
+}
+
+func sortPatternNames(names []string, values map[string]int) []string {
+	clear(names)
+	names = names[:0]
+	for name := range values {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	return names
+}
+
+func appendPatternNames(dst []byte, names []string) []byte {
+	for i, name := range names {
+		if i > 0 {
+			dst = append(dst, '+')
+		}
+		dst = append(dst, name...)
+	}
+	return dst
+}
+
+func (a *ReportAggregator) consumePattern(txn model.Transaction) {
+	p := a.patternFor(txn)
 	p.TotalRows += txn.TotalRows
 	p.TxnCount++
 	p.EventCount += txn.EventCount
@@ -602,22 +701,24 @@ func (a *ReportAggregator) consumePattern(txn model.Transaction) {
 	for k, v := range txn.Operations {
 		p.Operations[k] += v
 	}
-	if p.SampleQuerySummary == "" && strings.TrimSpace(txn.QuerySummary) != "" {
-		p.SampleQuerySummary = txn.QuerySummary
+	if p.SampleQuerySummary == "" {
+		materializeQuerySummary(&txn)
+		if strings.TrimSpace(txn.QuerySummary) != "" {
+			p.SampleQuerySummary = txn.QuerySummary
+		}
 	}
-	rep := a.patternRepTxns[key]
+	rep := a.patternRepTxns[p.PatternKey]
 	addRanked(&rep, maxRepresentativeTxns, transactionRowsBetter, txn)
-	a.patternRepTxns[key] = rep
+	a.patternRepTxns[p.PatternKey] = rep
 }
 
 func (a *ReportAggregator) snapshotPatterns() []model.PatternStats {
-	if len(a.patterns) == 0 {
+	if len(a.patternOrder) == 0 {
 		return []model.PatternStats{}
 	}
-	out := make([]model.PatternStats, 0, len(a.patterns))
-	for _, key := range a.patternOrder {
-		p := a.patterns[key]
-		if p == nil || p.TxnCount == 0 {
+	out := make([]model.PatternStats, 0, len(a.patternOrder))
+	for _, p := range a.patternOrder {
+		if p.TxnCount == 0 {
 			continue
 		}
 		cp := *p

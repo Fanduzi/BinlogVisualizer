@@ -14,6 +14,7 @@ type MinuteAggregator struct {
 	buckets     map[time.Time]*minuteBucket // key: truncated minute
 	series      *activityStore
 	includeRows bool
+	last        *minuteBucket
 }
 
 type minuteBucket struct {
@@ -43,21 +44,24 @@ func NewMinuteAggregator() *MinuteAggregator {
 // Only events with Schema, Table, AND RowCount > 0 are counted as row events.
 // Non-row events (BEGIN, COMMIT, XID) don't have schema/table.
 // TABLE_MAP events have schema/table but RowCount is 0, so they're filtered out.
-func (a *MinuteAggregator) Consume(ev model.NormalizedEvent) {
+func (a *MinuteAggregator) Consume(ev *model.NormalizedEvent, minute time.Time) {
 	isDDL := ev.EventType == "DDL"
 	isRowEvent := ev.Schema != "" && ev.Table != "" && ev.RowCount > 0
 	if !isDDL && !isRowEvent {
 		return
 	}
 
-	minute := truncateToMinute(ev.Timestamp)
-	bucket, exists := a.buckets[minute]
-	if !exists {
-		bucket = &minuteBucket{minute: minute}
-		if a.series == nil {
-			bucket.tableRows = make(map[tableIdentity]int)
+	bucket := a.last
+	if bucket == nil || bucket.minute != minute {
+		bucket = a.buckets[minute]
+		if bucket == nil {
+			bucket = &minuteBucket{minute: minute}
+			if a.series == nil {
+				bucket.tableRows = make(map[tableIdentity]int)
+			}
+			a.buckets[minute] = bucket
 		}
-		a.buckets[minute] = bucket
+		a.last = bucket
 	}
 
 	bucket.eventCount++
@@ -116,6 +120,9 @@ func (a *MinuteAggregator) Snapshot() []model.MinuteBucket {
 // high-water mark: a later event can belong to an earlier minute, and
 // dropping that minute would open a second bucket for it.
 func (a *MinuteAggregator) DrainBefore(cutoffMinute time.Time) []model.MinuteBucket {
+	if a.last != nil && a.last.minute.Before(cutoffMinute) {
+		a.last = nil
+	}
 	if len(a.buckets) == 0 {
 		return nil
 	}
@@ -140,6 +147,7 @@ func (a *MinuteAggregator) DrainBefore(cutoffMinute time.Time) []model.MinuteBuc
 
 // DrainAll returns and clears all remaining minute buckets.
 func (a *MinuteAggregator) DrainAll() []model.MinuteBucket {
+	a.last = nil
 	if len(a.buckets) == 0 {
 		return nil
 	}
@@ -211,4 +219,33 @@ func (a *MinuteAggregator) OperationCounts() map[time.Time]operationMinuteStats 
 		}
 	}
 	return result
+}
+
+// repeatedFileSpan records a file range that more than one event shared.
+// Expanded transaction-payload inners all carry the wrapper's [start, end).
+type repeatedFileSpan struct {
+	start int64
+	end   int64
+	hits  int
+}
+
+func (s *repeatedFileSpan) note(evStart, evEnd int64) {
+	if evStart <= 0 || evEnd <= evStart {
+		return
+	}
+	if s.hits > 0 && s.start == evStart && s.end == evEnd {
+		s.hits++
+		return
+	}
+	if s.hits >= 2 {
+		return
+	}
+	s.start, s.end, s.hits = evStart, evEnd, 1
+}
+
+func (s repeatedFileSpan) shared() (start, end int64, ok bool) {
+	if s.hits < 2 || s.start <= 0 || s.end <= s.start {
+		return 0, 0, false
+	}
+	return s.start, s.end, true
 }

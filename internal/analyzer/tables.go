@@ -13,6 +13,10 @@ type TableAggregator struct {
 	tables       map[tableIdentity]*tableStats
 	series       *activityStore
 	fillActivity bool
+	// Consecutive events usually touch one table; keep its lookup for them.
+	lastKey   tableIdentity
+	lastStats *tableStats
+	dialect   ddlSyntax
 }
 
 type tableStats struct {
@@ -62,41 +66,42 @@ func NewTableAggregator() *TableAggregator {
 // Only row mutation events (INSERT, UPDATE, DELETE) are counted.
 // Non-row events like TABLE_MAP, BEGIN, COMMIT are ignored.
 // A multi-table DROP TABLE is charged to each named table.
-func (a *TableAggregator) Consume(ev model.NormalizedEvent) {
-	if ev.EventType == "DDL" {
-		if ids := parsedDropTables(ev); len(ids) > 1 {
-			for _, id := range ids {
-				if id.schema == "" || id.table == "" {
-					continue
-				}
-				one := ev
-				one.Schema = id.schema
-				one.Table = id.table
-				one.QuerySQL = ""
-				a.Consume(one)
+func (a *TableAggregator) Consume(ev *model.NormalizedEvent, minute time.Time) {
+	var drops []tableIdentity
+	if ev.EventType == "DDL" && ev.QuerySQL != "" {
+		stmt, d, ok := a.dialect.parse(ev)
+		drops = ddlDropTargets(ev, stmt, d, ok)
+	}
+	a.consume(ev, minute, drops)
+}
+
+func (a *TableAggregator) consume(ev *model.NormalizedEvent, minute time.Time, drops []tableIdentity) {
+	isDDL := ev.EventType == "DDL"
+	if isDDL && len(drops) > 1 {
+		for _, id := range drops {
+			if id.schema != "" && id.table != "" {
+				a.add(ev, id, minute, isDDL)
 			}
-			return
 		}
-	}
-	if ev.Schema == "" || ev.Table == "" {
 		return
 	}
-
-	if !isRowMutation(ev.Operation) && ev.EventType != "DDL" {
-		return
+	if ev.Schema != "" && ev.Table != "" && (isDDL || isRowMutation(ev.Operation)) {
+		a.add(ev, newTableIdentity(ev.Schema, ev.Table), minute, isDDL)
 	}
+}
 
-	key := newTableIdentity(ev.Schema, ev.Table)
-	ts, exists := a.tables[key]
-	if !exists {
-		ts = &tableStats{
-			schema: ev.Schema,
-			table:  ev.Table,
+func (a *TableAggregator) add(ev *model.NormalizedEvent, key tableIdentity, minute time.Time, isDDL bool) {
+	ts := a.lastStats
+	if ts == nil || a.lastKey != key {
+		ts = a.tables[key]
+		if ts == nil {
+			ts = &tableStats{schema: key.schema, table: key.table}
+			if a.series == nil {
+				ts.activity = make(map[time.Time]*tableActivityPoint)
+			}
+			a.tables[key] = ts
 		}
-		if a.series == nil {
-			ts.activity = make(map[time.Time]*tableActivityPoint)
-		}
-		a.tables[key] = ts
+		a.lastKey, a.lastStats = key, ts
 	}
 
 	ts.eventCount++
@@ -105,7 +110,7 @@ func (a *TableAggregator) Consume(ev model.NormalizedEvent) {
 		ts.lastChangedAt = ev.Timestamp
 	}
 
-	if ev.EventType == "DDL" {
+	if isDDL {
 		ts.ddlCount++
 	} else {
 		ts.totalRows += ev.RowCount
@@ -125,9 +130,8 @@ func (a *TableAggregator) Consume(ev model.NormalizedEvent) {
 		}
 	}
 
-	minute := truncateToMinute(ev.Timestamp)
 	if a.series != nil {
-		a.series.addTable(key, minute, ev, ev.EventType == "DDL")
+		a.series.addTable(key, minute, *ev, isDDL)
 		return
 	}
 	point, exists := ts.activity[minute]
@@ -137,7 +141,7 @@ func (a *TableAggregator) Consume(ev model.NormalizedEvent) {
 	}
 	point.eventCount++
 	point.binlogBytes += ev.BinlogBytes
-	if ev.EventType == "DDL" {
+	if isDDL {
 		point.ddlCount++
 	} else {
 		point.rows += ev.RowCount
@@ -220,7 +224,7 @@ func (a *TableAggregator) activityFor(ts *tableStats) []model.TableActivityPoint
 	return activity
 }
 
-func (ts *tableStats) observeKeyStatus(ev model.NormalizedEvent) {
+func (ts *tableStats) observeKeyStatus(ev *model.NormalizedEvent) {
 	status := ev.KeyStatus
 	if status == "" {
 		status = model.KeyStatusUnknown
@@ -247,6 +251,17 @@ func mergeKeyStatus(current, next string) string {
 		return model.KeyStatusNoPK
 	}
 	return model.KeyStatusUnknown
+}
+
+func exportTxnTables(src map[tableIdentity]int) map[string]int {
+	if len(src) == 0 {
+		return nil
+	}
+	dst := make(map[string]int, len(src))
+	for key, rows := range src {
+		dst[key.String()] = rows
+	}
+	return dst
 }
 
 // isRowMutation returns true if the operation represents a row mutation.

@@ -8,9 +8,17 @@ import (
 	"binlogviz/internal/binlog"
 )
 
-const analyzeParseEventBuffer = 256
+const (
+	analyzeParseBatchSize     = 256
+	analyzeParseProgressBytes = 1 << 20
+)
 
-var errParallelParseStopped = errors.New("parallel parse stopped")
+var (
+	errParallelParseStopped = errors.New("parallel parse stopped")
+	parseBatchPool          = sync.Pool{New: func() any {
+		return new(orderedParseBatch)
+	}}
+)
 
 type orderedParseItem struct {
 	raw         binlog.RawEvent
@@ -18,6 +26,17 @@ type orderedParseItem struct {
 	err         error
 	hasRaw      bool
 	hasProgress bool
+}
+
+type orderedParseBatch struct {
+	items [analyzeParseBatchSize]orderedParseItem
+	used  int
+}
+
+func (b *orderedParseBatch) release() {
+	clear(b.items[:b.used])
+	b.used = 0
+	parseBatchPool.Put(b)
 }
 
 func parseFilesWithProgressParallelOrdered(paths []string, parser binlog.ProgressParser, workerCount int, onProgress func(binlog.ParseProgress), handler func(binlog.RawEvent) error) error {
@@ -31,27 +50,29 @@ func parseFilesWithProgressParallelOrdered(paths []string, parser binlog.Progres
 		workerCount = len(paths)
 	}
 
-	channels := make([]chan orderedParseItem, len(paths))
+	channels := make([]chan *orderedParseBatch, len(paths))
 	for index := range paths {
-		channels[index] = make(chan orderedParseItem, analyzeParseEventBuffer)
+		channels[index] = make(chan *orderedParseBatch, 1)
 	}
 
 	jobs := make(chan int, len(paths))
 	done := make(chan struct{})
-	var stopOnce sync.Once
-	stop := func() {
-		stopOnce.Do(func() {
-			close(done)
-		})
-	}
-
 	var wg sync.WaitGroup
+	defer func() {
+		close(done)
+		wg.Wait()
+	}()
 	for worker := 0; worker < workerCount; worker++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			for index := range jobs {
-				parseSingleFileOrdered(paths, index, parser, channels[index], done)
+				select {
+				case <-done:
+					return
+				default:
+				}
+				parseSingleFileOrdered(paths[index], index, parser, channels[index], done)
 			}
 		}()
 	}
@@ -60,57 +81,93 @@ func parseFilesWithProgressParallelOrdered(paths []string, parser binlog.Progres
 	}
 	close(jobs)
 
-	var resultErr error
-	for index := range paths {
-		for item := range channels[index] {
-			if item.err != nil {
-				resultErr = item.err
-				stop()
-				wg.Wait()
-				return resultErr
-			}
-			if item.hasProgress && onProgress != nil {
-				onProgress(item.progress)
-			}
-			if item.hasRaw {
-				if err := handler(item.raw); err != nil {
-					resultErr = err
-					stop()
-					wg.Wait()
-					return resultErr
-				}
+	for _, batches := range channels {
+		for batch := range batches {
+			err := deliverParseBatch(batch.items[:batch.used], onProgress, handler)
+			batch.release()
+			if err != nil {
+				return err
 			}
 		}
 	}
-	stop()
-	wg.Wait()
 	return nil
 }
 
-func parseSingleFileOrdered(paths []string, index int, parser binlog.ProgressParser, out chan<- orderedParseItem, done <-chan struct{}) {
-	defer close(out)
-
-	path := paths[index]
-	err := parser.ParseFilesWithProgress([]string{path}, func(progress binlog.ParseProgress) {
-		progress.Path = path
-		progress.Index = index
-		_ = sendOrderedParseItem(out, done, orderedParseItem{progress: progress, hasProgress: true})
-	}, func(raw binlog.RawEvent) error {
-		if err := sendOrderedParseItem(out, done, orderedParseItem{raw: raw, hasRaw: true}); err != nil {
-			return err
+func deliverParseBatch(batch []orderedParseItem, onProgress func(binlog.ParseProgress), handler func(binlog.RawEvent) error) error {
+	for i := range batch {
+		if batch[i].err != nil {
+			return batch[i].err
 		}
-		return nil
-	})
-	if err != nil && !errors.Is(err, errParallelParseStopped) {
-		_ = sendOrderedParseItem(out, done, orderedParseItem{err: err})
+		if batch[i].hasProgress && onProgress != nil {
+			onProgress(batch[i].progress)
+		}
+		if batch[i].hasRaw {
+			if err := handler(batch[i].raw); err != nil {
+				return err
+			}
+		}
 	}
+	return nil
 }
 
-func sendOrderedParseItem(out chan<- orderedParseItem, done <-chan struct{}, item orderedParseItem) error {
-	select {
-	case <-done:
-		return errParallelParseStopped
-	case out <- item:
+func parseSingleFileOrdered(path string, index int, parser binlog.ProgressParser, out chan<- *orderedParseBatch, done <-chan struct{}) {
+	defer close(out)
+
+	var batch *orderedParseBatch
+	defer func() {
+		if batch != nil {
+			batch.release()
+		}
+	}()
+	flush := func() error {
+		select {
+		case <-done:
+			return errParallelParseStopped
+		case out <- batch:
+			batch = nil
+			return nil
+		}
+	}
+	appendItem := func(item orderedParseItem) error {
+		if batch == nil {
+			batch = parseBatchPool.Get().(*orderedParseBatch)
+		}
+		batch.items[batch.used] = item
+		batch.used++
+		if batch.used == analyzeParseBatchSize {
+			return flush()
+		}
 		return nil
+	}
+	var stopped error
+	var lastProgress int64
+	err := parser.ParseFilesWithProgress([]string{path}, func(progress binlog.ParseProgress) {
+		if stopped == nil {
+			progress.Path = path
+			progress.Index = index
+			stopped = appendItem(orderedParseItem{progress: progress, hasProgress: true})
+			if stopped == nil && progress.Offset-lastProgress >= analyzeParseProgressBytes {
+				lastProgress = progress.Offset
+				if batch != nil {
+					stopped = flush()
+				}
+			}
+		}
+	}, func(raw binlog.RawEvent) error {
+		if stopped != nil {
+			return stopped
+		}
+		return appendItem(orderedParseItem{raw: raw, hasRaw: true})
+	})
+	switch {
+	case stopped != nil, errors.Is(err, errParallelParseStopped):
+		return
+	case err != nil:
+		if appendItem(orderedParseItem{err: err}) != nil {
+			return
+		}
+	}
+	if batch != nil {
+		_ = flush()
 	}
 }

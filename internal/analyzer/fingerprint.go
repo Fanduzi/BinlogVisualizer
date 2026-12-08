@@ -5,6 +5,8 @@ package analyzer
 import (
 	"sort"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"binlogviz/internal/model"
 )
@@ -50,214 +52,238 @@ var fingerprintKeywords = map[string]struct{}{
 }
 
 type fpToken struct {
-	text string
-	// word marks identifiers, literals, keywords, collapsed groups, and '*' —
-	// tokens that get a separating space when adjacent to another word.
-	word bool
-	// kw marks words folded from the keyword set (not function names): a
-	// keyword keeps a space before '(', so "where (a,b)" and "where(a,b)"
-	// group identically while function calls stay tight.
-	kw bool
+	text  string
+	kind  fpKind
+	lower bool
 }
 
-// FingerprintSQL normalizes a Rows_query statement into its grouping key:
-// comments stripped, literals replaced by ?, whitespace folded, parenthesized
-// literal lists collapsed to (?), a curated keyword set case-folded, and
-// identifiers preserved (backticks stripped, case kept). pt-query-digest-style
-// deviations are documented in ADR 0026: identifier case is preserved, (?) is
-// emitted once per list instead of ?+ notation, and the input is the stored
-// <=4096-byte statement text.
-func FingerprintSQL(sql string) string {
-	toks := fingerprintTokens(sql)
-	toks = collapseParenGroups(toks)
-	toks = collapseGroupRuns(toks)
-	return joinFingerprintTokens(toks)
+type fpKind struct {
+	punct           byte
+	word, kw        bool
+	group, literal  bool
+	commaAfterGroup bool
 }
 
-func fingerprintTokens(sql string) []fpToken {
-	toks := make([]fpToken, 0, 48)
-	i := 0
-	for i < len(sql) {
-		c := sql[i]
-		switch {
-		case isFPSpace(c):
-			i++
-		case c == ';':
-			// A mid-statement separator never appears in Rows_query text; a
-			// trailing one is dropped. Skip silently either way.
-			i++
-		case c == '-' && i+1 < len(sql) && sql[i+1] == '-' && (i+2 >= len(sql) || isFPSpace(sql[i+2])):
-			i = fpSkipToNewline(sql, i+2)
-		case c == '#':
-			i = fpSkipToNewline(sql, i+1)
-		case c == '/' && i+1 < len(sql) && sql[i+1] == '*':
-			i = fpSkipBlockComment(sql, i+2)
-		case c == '\'' || c == '"':
-			i = fpSkipQuoted(sql, i, c)
-			toks = append(toks, fpToken{text: fpLiteral, word: true})
-		case c == '`':
-			ident, end := fpScanBacktick(sql, i)
-			toks = append(toks, fpToken{text: ident, word: true})
-			i = end
-		case c == '?':
-			toks = append(toks, fpToken{text: fpLiteral, word: true})
-			i++
-		case c == '*':
-			// '*' is word-ish: "select *" stays spaced and "a*b" normalizes to
-			// "a * b" so spacing variants group together.
-			toks = append(toks, fpToken{text: "*", word: true})
-			i++
-		case c == '%' && i+1 < len(sql) && sql[i+1] == 's':
-			toks = append(toks, fpToken{text: fpLiteral, word: true})
-			i += 2
-		case c == ':' && i+1 < len(sql) && isFPIdentStart(sql[i+1]):
-			i++
-			for i < len(sql) && isFPIdentPart(sql[i]) {
-				i++
-			}
-			toks = append(toks, fpToken{text: fpLiteral, word: true})
-		case isFPLiteralPrefix(sql, i):
-			i = fpSkipQuoted(sql, i+1, '\'')
-			toks = append(toks, fpToken{text: fpLiteral, word: true})
-		case isFPDigit(c) || (c == '.' && i+1 < len(sql) && isFPDigit(sql[i+1])):
-			end, ident := fpScanNumber(sql, i)
-			if ident {
-				toks = append(toks, fpToken{text: sql[i:end], word: true})
-			} else {
-				toks = append(toks, fpToken{text: fpLiteral, word: true})
-			}
-			i = end
-		case isFPIdentStart(c):
-			var tok fpToken
-			tok, i = fpScanWord(sql, i)
-			toks = append(toks, tok)
+type fpFrame struct {
+	start       int
+	prev        fpKind
+	content     bool
+	collapsible bool
+}
+
+type fpNormalizer struct {
+	out    []byte
+	frames []fpFrame
+	used   int
+	depth  int
+	prev   fpKind
+}
+
+// FingerprintSQL normalizes Rows_query text for grouping. It replaces literals,
+// folds keywords, and preserves identifier case.
+func FingerprintSQL(sql string, memos ...fingerprintMemo) string {
+	var memo fingerprintMemo
+	if len(memos) > 0 {
+		memo = memos[0]
+	}
+	if len(sql) > 256 {
+		return fingerprintLongSQL(sql, memo)
+	}
+	var buf [4096]byte
+	var frames [256]fpFrame
+	return fingerprintInto(sql, buf[:], frames[:], memo)
+}
+
+func fingerprintLongSQL(sql string, memo fingerprintMemo) string {
+	// Separators and replacement runes can expand the normalized text.
+	var buf [3 * model.MaxStoredSQLBytes]byte
+	var frames [model.MaxStoredSQLBytes]fpFrame
+	return fingerprintInto(sql, buf[:], frames[:], memo)
+}
+
+func fingerprintInto(sql string, dst []byte, frames []fpFrame, memo fingerprintMemo) string {
+	p := fpNormalizer{out: dst, frames: frames}
+	for i := 0; i < len(sql); {
+		var tok fpToken
+		tok, i = scanFingerprintToken(sql, i)
+		switch tok.kind.punct {
+		case '(':
+			p.openParen(tok)
+		case ')':
+			p.closeParen(tok)
 		default:
-			toks = append(toks, fpToken{text: string(c), word: false})
-			i++
+			if tok.text != "" || tok.kind.word {
+				p.noteContent(tok.kind.literal)
+				p.emit(tok)
+			}
 		}
 	}
-	return toks
+	return memo.intern(p.out[:p.used])
 }
 
-// isFPLiteralPrefix reports a literal prefix run like x'..', b'..', n'..'.
-func isFPLiteralPrefix(sql string, i int) bool {
+func scanFingerprintToken(sql string, i int) (fpToken, int) {
 	c := sql[i]
-	return (c == 'x' || c == 'X' || c == 'b' || c == 'B' || c == 'n' || c == 'N') && i+1 < len(sql) && sql[i+1] == '\''
-}
-
-// fpScanWord consumes one identifier or keyword. A word immediately followed
-// by '(' is a function name and folds like a keyword; other words fold only
-// from the curated set. The kw flag marks folded keywords so the joiner can
-// keep a space before '(' while function calls stay tight.
-func fpScanWord(sql string, i int) (fpToken, int) {
-	j := i + 1
-	for j < len(sql) && isFPIdentPart(sql[j]) {
-		j++
-	}
-	word := sql[i:j]
-	lower := strings.ToLower(word)
-	_, isKeyword := fingerprintKeywords[lower]
-	if isKeyword || (j < len(sql) && sql[j] == '(') {
-		word = lower
-	}
-	return fpToken{text: word, word: true, kw: isKeyword}, j
-}
-
-// collapseParenGroups folds every parenthesized group whose content is only
-// literal placeholders, commas, null, or already-collapsed groups into (?).
-// Innermost groups collapse first, so IN ((?),(?)) becomes IN (?) in one pass.
-func collapseParenGroups(toks []fpToken) []fpToken {
-	out := make([]fpToken, 0, len(toks))
-	var stack []int
-	for _, tok := range toks {
-		out = append(out, tok)
-		switch tok.text {
-		case "(":
-			stack = append(stack, len(out)-1)
-		case ")":
-			if len(stack) == 0 {
-				continue
-			}
-			open := stack[len(stack)-1]
-			stack = stack[:len(stack)-1]
-			if fpParenContentCollapsible(out[open+1 : len(out)-1]) {
-				out = append(out[:open], fpToken{text: fpGroup, word: true})
-			}
+	literal := fpToken{text: fpLiteral, kind: fpKind{word: true, literal: true}}
+	switch {
+	case isFPSpace(c) || c == ';':
+		return fpToken{}, i + 1
+	case c == '-' && i+1 < len(sql) && sql[i+1] == '-' && (i+2 >= len(sql) || isFPSpace(sql[i+2])):
+		return fpToken{}, fpSkipToNewline(sql, i+2)
+	case c == '#':
+		return fpToken{}, fpSkipToNewline(sql, i+1)
+	case c == '/' && i+1 < len(sql) && sql[i+1] == '*':
+		return fpToken{}, fpSkipBlockComment(sql, i+2)
+	case c == '\'' || c == '"':
+		return literal, fpSkipQuoted(sql, i, c)
+	case c == '`':
+		ident, end := fpScanBacktick(sql, i)
+		return fpTextToken(ident, true), end
+	case c == '?':
+		return literal, i + 1
+	case c == '*':
+		return fpTextToken("*", true), i + 1
+	case c == '%' && i+1 < len(sql) && sql[i+1] == 's':
+		return literal, i + 2
+	case c == ':' && i+1 < len(sql) && isFPIdentStart(sql[i+1]):
+		return literal, fpIdentEnd(sql, i+2)
+	case isFPLiteralPrefix(sql, i):
+		return literal, fpSkipQuoted(sql, i+1, '\'')
+	case isFPDigit(c) || (c == '.' && i+1 < len(sql) && isFPDigit(sql[i+1])):
+		end, ident := fpScanNumber(sql, i)
+		if ident {
+			return fpTextToken(sql[i:end], true), end
 		}
+		return literal, end
+	case isFPIdentStart(c):
+		end := fpIdentEnd(sql, i+1)
+		return fpWordToken(sql[i:end], end < len(sql) && sql[end] == '('), end
+	default:
+		return fpTextToken(sql[i:i+1], false), i + 1
 	}
-	return out
 }
 
-func fpParenContentCollapsible(content []fpToken) bool {
-	// An empty group is a zero-argument call — now() — not a literal list.
-	if len(content) == 0 {
-		return false
-	}
-	for _, t := range content {
-		// '-' and '+' stay in the stream as literal signs: (1, -2) collapses
-		// just like (1, 2).
-		switch t.text {
-		case fpLiteral, ",", "null", fpGroup, "-", "+":
-		default:
-			return false
-		}
-	}
-	return true
-}
-
-// collapseGroupRuns folds a run of (?) groups joined by commas into one (?),
-// so VALUES (...), (...) ends as values (?).
-func collapseGroupRuns(toks []fpToken) []fpToken {
-	out := toks[:0]
-	for i := 0; i < len(toks); {
-		if toks[i].text == fpGroup {
-			j := i + 1
-			for j+1 < len(toks) && toks[j].text == "," && toks[j+1].text == fpGroup {
-				j += 2
-			}
-			out = append(out, toks[i])
-			i = j
-			continue
-		}
-		out = append(out, toks[i])
+func fpIdentEnd(sql string, i int) int {
+	for i < len(sql) && isFPIdentPart(sql[i]) {
 		i++
 	}
-	return out
+	return i
 }
 
-// joinFingerprintTokens emits the normalized string. Spacing is fully
-// normalized: a single space separates adjacent word tokens (including after
-// ",", ")", or ";"); punctuation otherwise attaches tight. Style variants like
-// "a = 1" vs "a=1" and "in (1)" vs "in(1)" group identically.
-func joinFingerprintTokens(toks []fpToken) string {
-	var b strings.Builder
-	var prev fpToken
-	for i, tok := range toks {
-		if i > 0 && fpSpaceBefore(prev, tok) {
-			b.WriteByte(' ')
+func fpTextToken(text string, word bool) fpToken {
+	kind := fpKind{word: word, group: text == fpGroup}
+	if len(text) == 1 {
+		kind.punct = text[0]
+	}
+	switch text {
+	case fpLiteral, fpGroup, "null", ",", "-", "+":
+		kind.literal = true
+	}
+	return fpToken{text: text, kind: kind}
+}
+
+func fpWordToken(word string, function bool) fpToken {
+	if _, ok := fingerprintKeywords[word]; ok {
+		return fpToken{text: word, kind: fpKind{word: true, kw: true, literal: word == "null"}}
+	}
+	// Each rune can occupy up to three times as many bytes before case folding.
+	const longestKeyword = len("second_microsecond")
+	if len(word) <= 3*longestKeyword {
+		var buf [9 * longestKeyword]byte
+		lower := fpAppendLower(buf[:0], word)
+		if _, ok := fingerprintKeywords[string(lower)]; ok {
+			return fpToken{text: word, kind: fpKind{word: true, kw: true, literal: string(lower) == "null"}, lower: true}
 		}
-		b.WriteString(tok.text)
-		prev = tok
 	}
-	return b.String()
+	return fpToken{text: word, kind: fpKind{word: true}, lower: function}
 }
 
-func fpSpaceBefore(prev, cur fpToken) bool {
-	switch cur.text {
-	case ",", ")", ".", ":":
+func fpAppendLower(dst []byte, word string) []byte {
+	for _, r := range word {
+		dst = utf8.AppendRune(dst, unicode.ToLower(r))
+	}
+	return dst
+}
+
+func (p *fpNormalizer) openParen(tok fpToken) {
+	if p.depth == len(p.frames) {
+		frames := make([]fpFrame, 2*len(p.frames))
+		copy(frames, p.frames)
+		p.frames = frames
+	}
+	p.frames[p.depth] = fpFrame{start: p.used, prev: p.prev, collapsible: true}
+	p.depth++
+	p.emit(tok)
+}
+
+func (p *fpNormalizer) closeParen(tok fpToken) {
+	if p.depth == 0 {
+		p.emit(tok)
+		return
+	}
+	p.depth--
+	frame := p.frames[p.depth]
+	p.noteContent(frame.collapsible && frame.content)
+	if frame.collapsible && frame.content {
+		p.used, p.prev = frame.start, frame.prev
+		tok = fpTextToken(fpGroup, true)
+	}
+	p.emit(tok)
+}
+
+func (p *fpNormalizer) noteContent(literal bool) {
+	if p.depth != 0 {
+		frame := &p.frames[p.depth-1]
+		frame.content = true
+		frame.collapsible = frame.collapsible && literal
+	}
+}
+
+func (p *fpNormalizer) emit(tok fpToken) {
+	if tok.kind.group && p.prev.commaAfterGroup {
+		// Commas have a one-byte representation, including a quoted comma.
+		p.used--
+		p.prev = fpKind{word: true, group: true, literal: true}
+		return
+	}
+	if fpNeedsSpace(p.prev, tok.kind) {
+		p.reserve(1)[0] = ' '
+	}
+	if tok.lower {
+		for _, r := range tok.text {
+			lower := unicode.ToLower(r)
+			utf8.EncodeRune(p.reserve(utf8.RuneLen(lower)), lower)
+		}
+	} else {
+		copy(p.reserve(len(tok.text)), tok.text)
+	}
+	tok.kind.commaAfterGroup = tok.kind.punct == ',' && p.prev.group
+	p.prev = tok.kind
+}
+
+func (p *fpNormalizer) reserve(size int) []byte {
+	start := p.used
+	p.used += size
+	if p.used > len(p.out) {
+		out := make([]byte, max(2*len(p.out), p.used))
+		copy(out, p.out[:start])
+		p.out = out
+	}
+	return p.out[start:p.used]
+}
+
+func fpNeedsSpace(prev, cur fpKind) bool {
+	switch cur.punct {
+	case ',', ')', '.', ':':
 		return false
 	}
-	switch prev.text {
-	case "(", ".", ":", "-", "+", "~", "/", "=", "<", ">", "!", "|", "&", "^", "%":
+	switch prev.punct {
+	case '(', '.', ':', '-', '+', '~', '/', '=', '<', '>', '!', '|', '&', '^', '%':
 		return false
 	}
-	if cur.text == "(" {
+	if cur.punct == '(' {
 		return prev.kw
 	}
-	if !cur.word {
-		return false
-	}
-	return prev.word || prev.text == ")" || prev.text == ","
+	return cur.word && (prev.word || prev.punct == ')' || prev.punct == ',')
 }
 
 func isFPSpace(c byte) bool {
@@ -282,6 +308,12 @@ func isFPIdentStart(c byte) bool {
 
 func isFPIdentPart(c byte) bool {
 	return isFPIdentStart(c) || isFPDigit(c)
+}
+
+// isFPLiteralPrefix reports a literal prefix run like x'..', b'..', n'..'.
+func isFPLiteralPrefix(sql string, i int) bool {
+	c := sql[i]
+	return (c == 'x' || c == 'X' || c == 'b' || c == 'B' || c == 'n' || c == 'N') && i+1 < len(sql) && sql[i+1] == '\''
 }
 
 func fpSkipToNewline(sql string, i int) int {
@@ -406,6 +438,41 @@ func fpDigitsOnly(run string, prefix byte) bool {
 	return len(run) > 0
 }
 
+// fingerprintMemo interns normalized templates within the report's tracking limit.
+type fingerprintMemo map[uint64][]string
+
+func (m fingerprintMemo) intern(out []byte) string {
+	if m == nil || len(out) == 0 {
+		return string(out)
+	}
+	hash := fpHash(out)
+	for _, key := range m[hash] {
+		if key == string(out) {
+			return key
+		}
+	}
+	key := string(out)
+	if len(m) < fingerprintTrackLimit {
+		m[hash] = append(m[hash], key)
+	}
+	return key
+}
+
+func fpHash(out []byte) uint64 {
+	hash := uint64(14695981039346656037)
+	for _, c := range out {
+		hash = (hash ^ uint64(c)) * 1099511628211
+	}
+	return hash
+}
+
+func (b *TransactionBuilder) fingerprintSQL(sql string) string {
+	if b.fingerprints == nil {
+		b.fingerprints = make(fingerprintMemo)
+	}
+	return FingerprintSQL(sql, b.fingerprints)
+}
+
 // recordStatementOccurrence folds the retained Rows_query statement into
 // per-transaction fingerprint evidence. The same scoping rules as
 // retainedQuerySQL apply: only inside-window retained row events merge, and a
@@ -413,16 +480,12 @@ func fpDigitsOnly(run string, prefix byte) bool {
 // RetainedStatement is created per statement sequence — identical SQL under
 // separate ROWS_QUERY events still counts as separate occurrences — then each
 // row event attributes rows and tables to the latest occurrence.
-func (b *TransactionBuilder) recordStatementOccurrence(ev model.NormalizedEvent) {
+func (b *TransactionBuilder) recordStatementOccurrence(ev *model.NormalizedEvent) {
 	if b.current.querySQL == "" {
 		return
 	}
 	if b.current.emittedStmtSeq != b.current.stmtSeq {
-		b.current.stmts = append(b.current.stmts, model.RetainedStatement{
-			Fingerprint: FingerprintSQL(b.current.querySQL),
-			Sample:      model.FormatQuerySummary(b.current.querySQL, b.current.queryOriginalBytes),
-			Tables:      make(map[string]int, 1),
-		})
+		b.openStatement()
 		b.current.emittedStmtSeq = b.current.stmtSeq
 	}
 	st := &b.current.stmts[len(b.current.stmts)-1]
@@ -430,6 +493,73 @@ func (b *TransactionBuilder) recordStatementOccurrence(ev model.NormalizedEvent)
 		st.Tables[ev.Schema+"."+ev.Table] += ev.RowCount
 	}
 	st.Rows += ev.RowCount
+}
+
+// stmtSource keeps the bounded SQL a statement sample is formatted from.
+type stmtSource struct {
+	sql           string
+	originalBytes int
+}
+
+func (s stmtSource) summary() string {
+	return model.FormatQuerySummary(s.sql, s.originalBytes)
+}
+
+func (b *TransactionBuilder) openStatement() {
+	t := b.current
+	if t.stmts == nil {
+		t.stmts, b.statementScratch = b.statementScratch, nil
+		t.stmtSources, b.sourceScratch = b.sourceScratch, nil
+	}
+	i := len(t.stmts)
+	if i == cap(t.stmts) {
+		t.stmts = append(t.stmts, model.RetainedStatement{})
+	} else {
+		t.stmts = t.stmts[:i+1]
+	}
+	if t.stmts[i].Tables == nil {
+		t.stmts[i].Tables = make(map[string]int, 1)
+	}
+	t.stmts[i].Fingerprint = b.fingerprintSQL(t.querySQL)
+	t.stmtSources = append(t.stmtSources, stmtSource{t.querySQL, t.queryOriginalBytes})
+}
+
+func (b *TransactionBuilder) finishTransaction(txn model.Transaction) {
+	txn.RetainedStatements = b.current.stmts
+	if b.streaming {
+		b.completedSources = append(b.completedSources, b.current.stmtSources)
+	} else {
+		materializeQuerySummary(&txn)
+		for i := range txn.RetainedStatements {
+			txn.RetainedStatements[i].Sample = b.current.stmtSources[i].summary()
+		}
+	}
+	b.completed = append(b.completed, txn)
+	// The next group reuses the in-flight state, while completed evidence
+	// keeps ownership of its maps, slices, and SQL until report consumption.
+	b.scratch = inFlightTxn{tables: b.current.tables, operations: b.current.operations}
+}
+
+func (b *TransactionBuilder) recycleCompleted() {
+	for i := range b.completed {
+		stmts := b.completed[i].RetainedStatements
+		for j := range stmts {
+			clear(stmts[j].Tables)
+			stmts[j].Fingerprint, stmts[j].Rows = "", 0
+		}
+		if cap(stmts) > cap(b.statementScratch) {
+			b.statementScratch = stmts[:0]
+		}
+		sources := b.completedSources[i]
+		clear(sources)
+		if cap(sources) > cap(b.sourceScratch) {
+			b.sourceScratch = sources[:0]
+		}
+	}
+	clear(b.completed)
+	clear(b.completedSources)
+	b.completed = b.completed[:0]
+	b.completedSources = b.completedSources[:0]
 }
 
 // fingerprintGroup accumulates one normalized statement's workload evidence.
@@ -445,7 +575,7 @@ type fingerprintGroup struct {
 // including partial and unknown ones — because their rows already count in
 // the workload total. A new fingerprint past the group cap increments the
 // overflow counter instead of opening a group.
-func (a *ReportAggregator) consumeFingerprints(txn model.Transaction) {
+func (a *ReportAggregator) consumeFingerprints(txn *model.Transaction, sources []stmtSource) {
 	if len(txn.RetainedStatements) == 0 {
 		return
 	}
@@ -453,7 +583,7 @@ func (a *ReportAggregator) consumeFingerprints(txn model.Transaction) {
 		a.fingerprints = make(map[string]*fingerprintGroup)
 	}
 	for i := range txn.RetainedStatements {
-		st := txn.RetainedStatements[i]
+		st := &txn.RetainedStatements[i]
 		g := a.fingerprints[st.Fingerprint]
 		if g == nil {
 			if len(a.fingerprints) >= fingerprintTrackLimit {
@@ -466,7 +596,11 @@ func (a *ReportAggregator) consumeFingerprints(txn model.Transaction) {
 		g.statements++
 		g.rows += st.Rows
 		if g.sample == "" {
-			g.sample = st.Sample
+			if len(sources) > 0 {
+				g.sample = sources[i].summary()
+			} else {
+				g.sample = st.Sample
+			}
 		}
 		for t, n := range st.Tables {
 			g.tables[t] += n

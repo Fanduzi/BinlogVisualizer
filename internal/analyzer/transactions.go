@@ -3,6 +3,7 @@ package analyzer
 
 import (
 	"fmt"
+	"maps"
 	"sort"
 	"strconv"
 	"strings"
@@ -23,6 +24,12 @@ type TransactionBuilder struct {
 	openDML            []model.OpenDMLGroup
 	ddlHold            ddlHold
 	ddlHoldSet         bool
+	scratch            inFlightTxn
+	streaming          bool
+	completedSources   [][]stmtSource
+	statementScratch   []model.RetainedStatement
+	sourceScratch      []stmtSource
+	fingerprints       fingerprintMemo
 }
 
 // ddlHold is the transaction identity of one DDL event: its GTID (empty when
@@ -82,6 +89,7 @@ type inFlightTxn struct {
 	stmtSeq              uint64
 	emittedStmtSeq       uint64
 	stmts                []model.RetainedStatement
+	stmtSources          []stmtSource
 	unclassifiedPrefix   string
 	sawIgnoredQuery      bool
 	sawSavepointRollback bool
@@ -111,10 +119,10 @@ func NewTransactionBuilder() *TransactionBuilder {
 
 // Consume processes a normalized event and updates transaction state.
 func (b *TransactionBuilder) Consume(ev model.NormalizedEvent) error {
-	return b.consumeWindowed(ev, insideWindow)
+	return b.consumeWindowed(&ev, insideWindow)
 }
 
-func (b *TransactionBuilder) consumeWindowed(ev model.NormalizedEvent, relation windowRelation) error {
+func (b *TransactionBuilder) consumeWindowed(ev *model.NormalizedEvent, relation windowRelation) error {
 	b.lastEventTxnKey = ""
 	b.ddlHoldSet = false
 	switch ev.EventType {
@@ -469,7 +477,7 @@ func (b *TransactionBuilder) clearCurrentQueryContext() {
 	b.current.queryOriginalBytes = 0
 }
 
-func (b *TransactionBuilder) handleBegin(ev model.NormalizedEvent, relation windowRelation) error {
+func (b *TransactionBuilder) handleBegin(ev *model.NormalizedEvent, relation windowRelation) error {
 	if b.current != nil && b.current.startedByGTID && !b.current.isExplicit {
 		b.current.isExplicit = true
 		b.current.hasStartBoundary = true
@@ -492,7 +500,7 @@ func (b *TransactionBuilder) handleBegin(ev model.NormalizedEvent, relation wind
 	return nil
 }
 
-func (b *TransactionBuilder) handleGTID(ev model.NormalizedEvent, relation windowRelation) error {
+func (b *TransactionBuilder) handleGTID(ev *model.NormalizedEvent, relation windowRelation) error {
 	if b.current != nil {
 		if b.current.gtid != "" && ev.GTID != "" && ev.GTID != b.current.gtid && b.current.unclassifiedOnly() {
 			return unclassifiedQueryError(b.current.unclassifiedPrefix)
@@ -531,7 +539,7 @@ func (b *TransactionBuilder) handleGTID(ev model.NormalizedEvent, relation windo
 
 // noteCommitTimestamps keeps the first GTID event's commit timestamps and the
 // byte where that event starts. A later event in the same group does not replace them.
-func (b *TransactionBuilder) noteCommitTimestamps(ev model.NormalizedEvent) {
+func (b *TransactionBuilder) noteCommitTimestamps(ev *model.NormalizedEvent) {
 	if b.current == nil {
 		return
 	}
@@ -568,7 +576,7 @@ func txnStartPos(t *inFlightTxn) int64 {
 // noteDDLHold records the open group's GTID and the byte where that group
 // starts, before a GTID-started DDL finalizes the group. With no group, the
 // DDL event itself is the start and the GTID stays empty.
-func (b *TransactionBuilder) noteDDLHold(ev model.NormalizedEvent) {
+func (b *TransactionBuilder) noteDDLHold(ev *model.NormalizedEvent) {
 	hold := ddlHold{path: ev.BinlogPath, pos: ev.PositionStart}
 	if b.current != nil {
 		hold.gtid = b.current.gtid
@@ -594,7 +602,7 @@ func (b *TransactionBuilder) takeDDLHold() (gtid, path string, pos int64, ok boo
 	return hold.gtid, hold.path, hold.pos, true
 }
 
-func (b *TransactionBuilder) nextGTIDGroupError(ev model.NormalizedEvent) error {
+func (b *TransactionBuilder) nextGTIDGroupError(ev *model.NormalizedEvent) error {
 	if b.current == nil || b.current.gtid == "" || ev.GTID == "" || ev.GTID == b.current.gtid {
 		return nil
 	}
@@ -607,7 +615,7 @@ func (b *TransactionBuilder) nextGTIDGroupError(ev model.NormalizedEvent) error 
 	return nil
 }
 
-func (b *TransactionBuilder) releasesOnGTID(ev model.NormalizedEvent) bool {
+func (b *TransactionBuilder) releasesOnGTID(ev *model.NormalizedEvent) bool {
 	if b.current == nil {
 		return false
 	}
@@ -618,7 +626,7 @@ func (b *TransactionBuilder) releasesOnGTID(ev model.NormalizedEvent) bool {
 	return b.current.gtid == "" && !b.current.isExplicit
 }
 
-func (b *TransactionBuilder) mergeProvenance(ev model.NormalizedEvent) error {
+func (b *TransactionBuilder) mergeProvenance(ev *model.NormalizedEvent) error {
 	if b.current == nil {
 		return nil
 	}
@@ -655,7 +663,7 @@ func (b *TransactionBuilder) mergeProvenance(ev model.NormalizedEvent) error {
 	return nil
 }
 
-func (b *TransactionBuilder) handleCommit(ev model.NormalizedEvent, relation windowRelation) {
+func (b *TransactionBuilder) handleCommit(ev *model.NormalizedEvent, relation windowRelation) {
 	if b.current == nil {
 		return
 	}
@@ -666,7 +674,7 @@ func (b *TransactionBuilder) handleCommit(ev model.NormalizedEvent, relation win
 
 // handleRowsQuery captures SQL context from ROWS_QUERY event.
 // The SQL has already been bounded by the normalization layer.
-func (b *TransactionBuilder) handleRowsQuery(ev model.NormalizedEvent, relation windowRelation) {
+func (b *TransactionBuilder) handleRowsQuery(ev *model.NormalizedEvent, relation windowRelation) {
 	// If no transaction in flight, start an implicit one
 	if b.current == nil {
 		b.startTransaction(false)
@@ -682,22 +690,31 @@ func (b *TransactionBuilder) handleRowsQuery(ev model.NormalizedEvent, relation 
 }
 
 func (b *TransactionBuilder) startTransaction(isExplicit bool) {
-	b.current = &inFlightTxn{
+	tables, operations := b.scratch.tables, b.scratch.operations
+	if tables == nil {
+		tables = make(map[tableIdentity]int, 1)
+		operations = make(map[string]int, 1)
+	} else {
+		clear(tables)
+		clear(operations)
+	}
+	b.scratch = inFlightTxn{
 		txnKey:     b.generateTxnKey(),
 		isExplicit: isExplicit,
-		tables:     make(map[tableIdentity]int, 1),
-		operations: make(map[string]int, 1),
+		tables:     tables,
+		operations: operations,
 	}
+	b.current = &b.scratch
 }
 
-func (b *TransactionBuilder) accumulateInTxnEvent(ev model.NormalizedEvent, relation windowRelation) {
+func (b *TransactionBuilder) accumulateInTxnEvent(ev *model.NormalizedEvent, relation windowRelation) {
 	if b.current == nil {
 		return
 	}
 	b.observeEvent(ev, relation)
 }
 
-func (b *TransactionBuilder) accumulateRowEvent(ev model.NormalizedEvent, relation windowRelation) {
+func (b *TransactionBuilder) accumulateRowEvent(ev *model.NormalizedEvent, relation windowRelation) {
 	// If no transaction in flight, start an implicit one
 	if b.current == nil {
 		b.startTransaction(false)
@@ -734,7 +751,7 @@ func (b *TransactionBuilder) accumulateRowEvent(ev model.NormalizedEvent, relati
 // appendRowImages keeps at most MaxRowImagesPerTxn cell images on the open
 // transaction: one capped slice per in-flight transaction. Evicting to a side
 // store would only matter for --top-transactions 0 on a huge file.
-func (b *TransactionBuilder) appendRowImages(ev model.NormalizedEvent) {
+func (b *TransactionBuilder) appendRowImages(ev *model.NormalizedEvent) {
 	if b.current == nil || (len(ev.RowImages) == 0 && ev.RowImagesOmitted == 0) {
 		return
 	}
@@ -808,16 +825,14 @@ func (b *TransactionBuilder) finalizeTransaction() {
 		PositionEnd:       b.current.positionEnd,
 		Completeness:      b.current.completeness(),
 		Tables:            exportTxnTables(b.current.tables),
-		Operations:        b.current.operations,
-		QuerySummary:      model.FormatQuerySummary(b.current.retainedQuerySQL, b.current.retainedQueryOriginalBytes),
+		Operations:        maps.Clone(b.current.operations),
 		QueryContext: model.NewQueryContextFromNormalized(
 			b.current.retainedQuerySQL,
 			b.current.retainedQueryTruncated,
 			b.current.retainedQueryOriginalBytes,
 		),
-		RowImages:          b.current.rowImages,
-		RowImagesOmitted:   b.current.rowImagesOmitted,
-		RetainedStatements: b.current.stmts,
+		RowImages:        b.current.rowImages,
+		RowImagesOmitted: b.current.rowImagesOmitted,
 	}
 	if txn.EffectiveCompleteness() != model.TransactionUnknown &&
 		b.current.fullPositionStart > 0 && b.current.fullPositionEnd > b.current.fullPositionStart &&
@@ -831,19 +846,8 @@ func (b *TransactionBuilder) finalizeTransaction() {
 		}
 	}
 
-	b.completed = append(b.completed, txn)
+	b.finishTransaction(txn)
 	b.current = nil
-}
-
-func exportTxnTables(src map[tableIdentity]int) map[string]int {
-	if len(src) == 0 {
-		return nil
-	}
-	dst := make(map[string]int, len(src))
-	for key, rows := range src {
-		dst[key.String()] = rows
-	}
-	return dst
 }
 
 func (b *TransactionBuilder) generateTxnKey() string {
@@ -851,7 +855,7 @@ func (b *TransactionBuilder) generateTxnKey() string {
 	return "txn-" + strconv.FormatUint(id, 10)
 }
 
-func (b *TransactionBuilder) updateBinlogCoverage(ev model.NormalizedEvent) {
+func (b *TransactionBuilder) updateBinlogCoverage(ev *model.NormalizedEvent) {
 	if b.current == nil {
 		return
 	}
@@ -872,7 +876,7 @@ func (b *TransactionBuilder) updateBinlogCoverage(ev model.NormalizedEvent) {
 	b.current.windowFileSpan.note(ev.PositionStart, ev.PositionEnd)
 }
 
-func (b *TransactionBuilder) observeEvent(ev model.NormalizedEvent, relation windowRelation) {
+func (b *TransactionBuilder) observeEvent(ev *model.NormalizedEvent, relation windowRelation) {
 	if b.current == nil {
 		return
 	}
@@ -912,35 +916,6 @@ func (b *TransactionBuilder) observeEvent(ev model.NormalizedEvent, relation win
 		b.current.fullPositionEnd = ev.PositionEnd
 	}
 	b.current.fullFileSpan.note(ev.PositionStart, ev.PositionEnd)
-}
-
-// repeatedFileSpan records a file range that more than one event shared.
-// Expanded transaction-payload inners all carry the wrapper's [start, end).
-type repeatedFileSpan struct {
-	start int64
-	end   int64
-	hits  int
-}
-
-func (s *repeatedFileSpan) note(evStart, evEnd int64) {
-	if evStart <= 0 || evEnd <= evStart {
-		return
-	}
-	if s.hits > 0 && s.start == evStart && s.end == evEnd {
-		s.hits++
-		return
-	}
-	if s.hits >= 2 {
-		return
-	}
-	s.start, s.end, s.hits = evStart, evEnd, 1
-}
-
-func (s repeatedFileSpan) shared() (start, end int64, ok bool) {
-	if s.hits < 2 || s.start <= 0 || s.end <= s.start {
-		return 0, 0, false
-	}
-	return s.start, s.end, true
 }
 
 func (t *inFlightTxn) completeness() model.TransactionCompleteness {
