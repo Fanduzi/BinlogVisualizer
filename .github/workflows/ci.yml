@@ -313,7 +313,10 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Install MySQL client
-        run: sudo apt-get update && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y mysql-client
+        run: |
+          if ! command -v mysql >/dev/null 2>&1; then
+            sudo apt-get update && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y mysql-client-core
+          fi
       - name: Enable ROW binlogs on the MySQL services
         run: |
           set -euo pipefail
