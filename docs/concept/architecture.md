@@ -1,14 +1,42 @@
 # Product Architecture
 
-BinlogViz analyzes local MySQL ROW binlog files with a single-pass streaming pipeline. The command path is designed to move forward through the input once, keep live in-memory state bounded, and assemble the final report only after parsing is complete.
+BinlogViz reads MySQL ROW binlog input from local files, a stdin pipe, or a live server, and turns it into analysis reports, comparisons, and recovery SQL. The engine is two-tier: a native fast path carries ordinary `analyze` runs, and the exact `go-mysql` decoder handles literal capture modes and rare wire types. Local files above the parallel threshold are analyzed with a transaction-boundary Map-Reduce, so one input is read once and the final report is assembled after parsing.
 
 ## High-Level Flow
 
 ```text
-binlog files -> parser -> normalize -> analyzer -> finalize -> renderer -> output
+binlog input -> transaction-boundary index -> chunk workers -> ordered reduce -> renderer -> output
 ```
 
-At the command level, `binlogviz analyze` resolves input paths, validates them, builds analyzer options, then runs the streaming parse-to-report pipeline.
+For inputs that cannot be indexed ahead of time, the same pipeline runs as a single streaming pass:
+
+```text
+binlog input -> parser -> normalize -> analyzer -> finalize -> renderer -> output
+```
+
+At the command level, `binlogviz analyze` resolves input paths, validates them, builds analyzer options, then runs the parse-to-report pipeline.
+
+## Two-Tier Hybrid Engine
+
+The engine's design contract is [ADR 0033](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/adr/0033-high-throughput-analyze-engine.md).
+
+- **Tier 1** carries the ordinary `analyze` path, roughly 99.5% of bytes. It reads 19-byte event headers and row images directly from the wire without building `[][]any` cells, validates binary JSON offsets and nesting depth inline with no allocation or reflection, extracts only primary-key bytes for UPDATE and DELETE images, and decompresses a `TRANSACTION_PAYLOAD_EVENT` once with a pooled zstd decoder, committing the inner events only after the whole payload validates. Its fused chunk worker accumulates into dense arrays indexed by dense table and minute IDs instead of hashing strings per event.
+- **Tier 2** is `go-mysql`'s exact decoder, kept for `flashback`, `redo`, `--show-rows`, MariaDB compressed row events, partial JSON updates, and any unrecognized column type or event flag. A declarative wire-width table keyed by column type decides the tier; an unknown type falls back instead of guessing.
+
+For local regular files of at least 2 MiB (excluding stdin, `--show-rows`, and `--detail-store duckdb`), `internal/binlog` maps the file read-only and Stage 0 walks its event headers to find transaction-closed cut points, valid for GTID and non-GTID streams and respecting XA and DDL boundaries. Each cut point snapshots the active `tableID -> TABLE_MAP` references, and chunks stream to workers as soon as they close. Workers own their memory, verify hardware CRC32, and share nothing until the Reduce.
+
+The ordered Reduce keeps the parallel result identical to a single-stream run:
+
+- transaction keys are rebased with per-chunk prefix sums, so numbering stays `txn-1..N`
+- the error at the smallest `(file, offset)` wins, matching where a serial read would fail
+- table, minute, thread, fingerprint, pattern, DDL, apply-delay, and alert state merge associatively, and human-readable strings are materialized at `Finalize()` only for retained Top-N items
+- Hot Rows is exact up to its 8192-key capacity; past that the merge keeps the standard Space-Saving error bound
+
+Guardrails keep correctness ahead of speed. A chunk that ends inside an open group, a merge that needs serial state, or a selector that needs global ordering replays the run through the streaming path. Pipes, remote streams, and files below the threshold never take the parallel path.
+
+### Predicate pushdown
+
+Recovery commands still need exact column literals, so `flashback`, `redo`, and `analyze --show-rows` decode matched rows through Tier 2. The schema and table filters are pushed into row capture: an excluded table's `TABLE_MAP` compiles to a skip plan, and its `ROWS_EVENT` frames are dropped before `go-mysql` allocates a cell. Time windows narrow the input earlier, where file probes outside `--start`/`--end` are skipped and each remaining event is checked against the window before it reaches the planner. In a selective single-table recovery, skipping an unrelated `ROWS_EVENT` costs only a header jump.
 
 ## Pipeline Stages
 
@@ -51,7 +79,7 @@ The command path is intentionally streaming:
 7. Call `Finalize()` once parsing is complete.
 8. Render the final report to `stdout`.
 
-This design lets BinlogViz handle ordered binlog ranges without first building a large in-memory event buffer.
+This design lets BinlogViz handle ordered binlog ranges without first building a large in-memory event buffer. Local regular files of at least 2 MiB with the plain analyze options take the parallel path above instead, and both paths end in the same `Finalize()` and render steps.
 
 ## Aggregate Progress Behavior
 

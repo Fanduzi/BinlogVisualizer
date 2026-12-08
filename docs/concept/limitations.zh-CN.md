@@ -4,45 +4,48 @@
 
 ## 支持的 Binlog 格式
 
-BinlogViz 面向本地 MySQL `ROW` 格式 binlog 文件。
+BinlogViz 面向 MySQL `ROW` 格式 binlog，可从本地文件、stdin 管道或存活服务器读取。
 
 这个边界非常重要，因为分析器的设计前提是消费规范化后的行级事件，并从行级写入活动中推导负载统计。如果你的运维问题依赖 statement-based replay 语义，那么应该选择另一类工具链。
 
 MIXED 文件会少计：只统计 ROW image，没有行镜像的 Query-DML 会被忽略。不要把 MIXED / STATEMENT 报告当成全量写入。分析会在 stderr 警告 `binlog appears STATEMENT or MIXED; only ROW images are counted`；文件完全没有 row image 时以非 0 退出。
 
-换句话说，当你的输入是本地 `ROW` 格式 binlog 序列，并且目标是做负载分析而不是逻辑回放时，BinlogViz 才是合适的工具。
+换句话说，当你的输入是 `ROW` 格式 binlog 序列，并且目标是做负载分析而不是逻辑回放时，BinlogViz 才是合适的工具。
 
 ## 输入范围
 
-BinlogViz 只分析本地文件。
-
-命令只接受两种输入方式之一：
+BinlogViz 可以从本地文件集、stdin 管道，或通过复制协议从存活的 MySQL/MariaDB 服务器读取 binlog。命令接受以下输入方式：
 
 - 显式位置参数 binlog 路径
-- 使用 `--from-dir` 加 `--prefix` 的 discovery 模式
+- 使用 `--from-dir` 加 `--prefix` 的 discovery 模式：扫描单个目录，按前缀加纯数字后缀过滤
+- 使用 `--from-dir` 加 `--index-file` 的 discovery 模式：按服务器 `binlog.index` 清单列出的顺序读取
+- 通过 `analyze -` 读取 stdin：把管道复制到临时文件，命令结束时删除
+- 通过 `--host` 读取存活服务器：执行只读复制转储（类似 `mysqlbinlog -R`），范围以连接时 `SHOW BINARY LOGS` 的清单为界
 
-它不会帮你拉取远程 binlog，也不会连接在线 MySQL 实例，更不会替你管理复制位点。discovery 模式本身也被刻意限定为窄契约：扫描单个目录、按前缀加纯数字后缀过滤，再把结果排序后送去分析。
+远程读取绝不向服务器写入。账号需要 `REPLICATION SLAVE` 和 `REPLICATION CLIENT`，密码来自 `--password` 或 `BINLOGVIZ_MYSQL_PASSWORD`。BinlogViz 仍然不管理复制位点、不推进副本位点，也不作为持续 tail binlog 的守护进程；远程连接中途断开属于 `input` 失败，不会产出截短的报告。远程参数契约见 [CLI 参考](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/reference/cli.zh-CN.md)。
 
-这种设计让输入契约保持可预测，但也意味着运维人员需要先把本地文件集准备好。
+这让输入契约保持可预测，但不开 stdin 或服务器读取时，仍需要运维人员自行准备本地文件。
 
-## 运行时模型
+## 运行模型
 
-BinlogViz 采用单次流式命令路径：
+本地普通文件超过并行阈值时，BinlogViz 会使用双层引擎和事务边界 Map-Reduce：
 
 ```text
-parse -> normalize -> consume -> finalize -> render
+resolve -> Stage 0 事务边界索引 -> 并行分片 Worker -> 有序归约 -> render
 ```
 
-这个设计让运行过程中的常驻内存状态保持有界，但并不意味着分析在命令末尾没有成本。
+- 2 MiB 及以上的本地普通文件通过 64 位只读 `mmap` 读取；更小的输入使用带缓冲的顺序读取器。
+- Stage 0 索引出事务闭合的切分点，各 Worker 无共享状态地扫描一段互不重叠的字节区间，最后由 Reduce 按输入顺序合并，因此事务编号、错误和报告条目保持确定。
+- 同一份 binlog 字节总产生同一份报告：并行结果与单流结果一致。
 
-几个重要的运行时影响：
+其他输入走精确的单遍流式路径（`parse -> normalize -> consume -> finalize -> render`），内存占用有界：
 
-- 解析阶段是流式的
-- 最终报告组装仍然发生在解析完成之后
-- 使用 `--detail-store duckdb` 时每次命令都会创建一个临时 DuckDB 存储（默认：none）
-- 输入越大，finalize 阶段越可能表现出明显耗时和临时磁盘占用
+- stdin 管道、`--host` 远程流，以及小于阈值的文件
+- `--show-rows`，需要保留行镜像交给 `go-mysql` 解码
+- `--detail-store duckdb`，每次命令都会创建临时存储
+- 分片边界处有未闭合事务时，该次分析回退到流式路径重新执行
 
-因此，这个产品优化的是有界流式分析，而不是零磁盘、也不是完全增量式的交互探索。
+两条路径都在解析完成后组装最终报告。输入较大时仍可能出现明显的收尾耗时，`--detail-store duckdb` 还会带来临时磁盘占用。这个产品优化的是有界分析，而不是零磁盘、也不是完全增量式的交互探索。
 
 ## SQL 上下文边界
 
@@ -208,10 +211,11 @@ BinlogViz 聚焦于负载分析，而不是完整的数据库运维控制面。
 
 为了保持产品聚焦，以下内容是当前文档范围内的明确非目标：
 
-- 管理或修改 MySQL 服务器状态
-- 在分析过程中直接连接远程 MySQL 实例读取数据
+- 管理或修改 MySQL 服务器状态，包括在远程读取时向服务器写入
+- 充当复制管理器，推进或修复复制位点
+- 作为持续 tail binlog 或向远程采集器转发 binlog 流的守护进程
 - 在报告中无限制保存原始 SQL 文本
 - 将进度输出并入机器可读报告流
 - 替代更深入的复制、取证或可观测性系统
 
-当你需要的是本地 `ROW` binlog 工作负载的快速运维总结，或撤销一组选定行变更的 SQL 时，使用 BinlogViz。若你需要远程采集、重放原始语句，或更广泛的数据库运维平台，则应该选择其他工具。
+当你需要的是本地文件、stdin 管道或只读在线服务器转储中 ROW binlog 工作负载的快速运维总结，或撤销一组选定行变更的 SQL 时，使用 BinlogViz。若你需要托管的复制、持续采集、重放原始语句，或更广泛的数据库运维平台，则应该选择其他工具。
