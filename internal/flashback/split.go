@@ -226,7 +226,7 @@ func (a *Planner) WriteSplit(sink *splitout.Sink, spec splitout.Spec) (int64, er
 					}
 					return fn(&fg)
 				})
-			}, append(append([]string(nil), u.notes...), a.keySourceNotes()...), u.cols, a.postImageGuard())
+			}, append(append([]string(nil), u.notes...), a.keySourceNotes()...), u.cols, a.postImageGuard(), a.dialect())
 		})
 		if err != nil {
 			var rowErr *generatedRowRefusal

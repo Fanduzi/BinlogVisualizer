@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"binlogviz/internal/guard"
 	"binlogviz/internal/model"
 )
 
@@ -37,7 +38,7 @@ func TestSchemaKeySourceIsAnnounced(t *testing.T) {
 	}
 
 	var script strings.Builder
-	if err := writeFlashbackScript(&script, func(fn func(*flashGroup) error) error { return nil }, notes, nil, false); err != nil {
+	if err := writeFlashbackScript(&script, func(fn func(*flashGroup) error) error { return nil }, notes, nil, false, guard.DialectMySQL); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(script.String(), "primary key from --schema-file for shop.orders") {

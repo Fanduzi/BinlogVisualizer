@@ -13,19 +13,94 @@ type Col struct {
 	Column string
 }
 
-// Guard is the apply guard of one script. The zero value is no guard:
-// every method then returns "" or its input unchanged.
+// Dialect is the server family a sealed script applies on. It selects the
+// finish procedure, the per-piece check lines, and the piece that stops a
+// script fed to the other family. The seal, the digest, the trailer, the
+// client-visible messages, and the per-invocation procedure rename are the
+// same in both (ADR 0034).
+type Dialect int
+
+const (
+	// DialectMySQL is a script rendered from a MySQL binlog. Its bytes are the
+	// ADR 0014 protocol and do not change with this file.
+	DialectMySQL Dialect = iota
+	// DialectMariaDB is a script rendered from a MariaDB binlog: same guarantee
+	// and same messages, MariaDB finish procedure and check lines.
+	DialectMariaDB
+)
+
+// Guard builds the apply protocol for one script. The zero value uses the
+// MySQL dialect and skips the generated-column checks.
 type Guard struct {
-	header string
+	header  string
+	dialect Dialect
 }
 
-// New builds the guard for the omitted generated columns, in order.
+// New builds the MySQL-dialect guard for the omitted generated columns.
 func New(cols []Col) Guard {
-	return Guard{header: renderGeneratedGuard(cols)}
+	return Guard{header: renderGuard(cols, guardHeaderMySQL)}
+}
+
+// NewMariaDB builds the MariaDB-dialect guard for the omitted generated
+// columns. Its header is the MySQL header with the dialect's requirements
+// named (ADR 0034).
+func NewMariaDB(cols []Col) Guard {
+	return Guard{header: renderGuard(cols, guardHeaderMariaDB), dialect: DialectMariaDB}
 }
 
 // Header is the SQL printed once after the session SET lines.
 func (g Guard) Header() string { return g.header }
+
+// Dialect is the server family this guard's script applies on.
+func (g Guard) Dialect() Dialect { return g.dialect }
+
+// StopSQL is the piece that stops a script fed to the other server family
+// before any undo runs.
+func (g Guard) StopSQL() string {
+	if g.dialect == DialectMariaDB {
+		return MySQLStopSQL()
+	}
+	return MariaDBStopSQL()
+}
+
+// ProcedureSQL creates the finish procedure this dialect runs.
+func (g Guard) ProcedureSQL() string {
+	if g.dialect == DialectMariaDB {
+		return ProcedureSQLMariaDB()
+	}
+	return ProcedureSQL()
+}
+
+// UndoOpenSQL opens the one undo transaction through that procedure.
+func (g Guard) UndoOpenSQL() string {
+	if g.dialect == DialectMariaDB {
+		return undoOpenSQL(g.recordSQL())
+	}
+	return UndoOpenSQL()
+}
+
+// checkLines returns the wrapper after a raw piece or an undo CALL. On
+// MySQL 5.7 an undo that sets sql_mode may emit a deprecation warning.
+func (d Dialect) checkLines(raw bool, stmt string) []string {
+	if d == DialectMariaDB {
+		return []string{execCheckSQL}
+	}
+	if raw || strings.Contains(stmt, "@binlogviz_next_mode") {
+		return []string{clientDiagSQL, clientFlagSQL, appliedCheckSQL}
+	}
+	return []string{execCheckSQL}
+}
+
+// recordSQL is the check after a raw section. On MariaDB the client cannot
+// read the condition area (GET DIAGNOSTICS with no condition reports 1758 or
+// leaves a count), so it reads the previous statement's @@error_count, the
+// same sticky flag (ADR 0034).
+func (g Guard) recordSQL() string {
+	if g.dialect == DialectMariaDB {
+		return execCheckSQL + "\n"
+	}
+	return appliedRecordSQL()
+}
 
 // BlockGate is the per-block read-only gate. It does not COMMIT. A block that
 // is inside this script's transaction and holds the token runs DO 0, so the
@@ -124,13 +199,16 @@ func guardSafeLabel(name string) string {
 	return strings.ReplaceAll(name, ",", ";")
 }
 
-// renderGeneratedGuard fails the apply before any transaction when a column
-// this script omitted is not GENERATED on the target. One check lists every
-// mismatch. The session is always switched to read-only first; a match on a
-// supported server switches it back, so sql_mode and the read-only flag end
-// unchanged. A mismatch, an unsupported server, or a guard step that failed
-// prints the reason, stays read-only, then fails SET sql_mode.
-func renderGeneratedGuard(cols []Col) string {
+// guardHeaderMySQL is the comment the ADR 0014 guard SQL has always carried.
+// Its bytes are part of a sealed MySQL script.
+const guardHeaderMySQL = "-- Guard: every generated column omitted below must be GENERATED on the target. Apply stops here when the schema file does not match. A client that continues is left read-only, so later writes fail. Apply requires MySQL 5.7 or newer; on MariaDB the script stops before this guard. Each transaction below is read-only unless this guard ran in the same session and matched.\n"
+
+// guardHeaderMariaDB says what a MariaDB-dialect script does. It reaches this
+// guard, so it does not repeat the MySQL stop sentence (ADR 0034).
+const guardHeaderMariaDB = "-- Guard: every generated column omitted below must be GENERATED on the target. Apply stops here when the schema file does not match. A client that continues is left read-only, so later writes fail. Apply on a supported MariaDB server. Each transaction below is read-only unless this guard ran in the same session and matched.\n"
+
+// renderGuard renders the header checks over the omitted generated columns.
+func renderGuard(cols []Col, comment string) string {
 	if len(cols) == 0 {
 		return ""
 	}
@@ -144,7 +222,7 @@ func renderGeneratedGuard(cols []Col) string {
 	}
 	lead := sqlQuote(guardMismatchLead)
 	var b strings.Builder
-	b.WriteString("-- Guard: every generated column omitted below must be GENERATED on the target. Apply stops here when the schema file does not match. A client that continues is left read-only, so later writes fail. Apply requires MySQL 5.7 or newer; on MariaDB the script stops before this guard. Each transaction below is read-only unless this guard ran in the same session and matched.\n")
+	b.WriteString(comment)
 	b.WriteString("SET @binlogviz_checked = 0;\n")
 	b.WriteString("SET @binlogviz_group_concat_max_len = @@SESSION.group_concat_max_len;\n")
 	b.WriteString("SET SESSION group_concat_max_len = 1048576;\n")

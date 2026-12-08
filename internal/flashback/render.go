@@ -17,8 +17,11 @@ import (
 // choose the session token, once to seal the digest. Nothing reaches w when
 // a statement cannot be rendered. The published script does not commit
 // (ADR 0013, ADR 0014).
-func writeFlashbackScript(w io.Writer, backward func(func(*flashGroup) error) error, notes []string, cols []guard.Col, postImage bool) error {
+func writeFlashbackScript(w io.Writer, backward func(func(*flashGroup) error) error, notes []string, cols []guard.Col, postImage bool, dialect guard.Dialect) error {
 	g := guard.New(cols)
+	if dialect == guard.DialectMariaDB {
+		g = guard.NewMariaDB(cols)
+	}
 	return g.Write(w, func(emit func(guard.Piece) error) error {
 		return renderFlashbackTo(emit, backward, notes, g, postImage)
 	})
@@ -29,7 +32,11 @@ func renderFlashbackTo(emit func(guard.Piece) error, backward func(func(*flashGr
 	b.WriteString("-- flashback reverses the selected row changes, last transaction first.\n")
 	b.WriteString("-- TIMESTAMP literals are the UTC wall clock of the stored instant. Review this script before applying it.\n")
 	b.WriteString("-- This file does not commit. Apply it with: binlogviz flashback verify <file> | mysql --default-character-set=utf8mb4\n")
-	b.WriteString("-- The undo is one XA transaction. BEGIN, START TRANSACTION, and DDL while it is open error and do not commit. Apply needs CREATE, CREATE ROUTINE, and the ALTER-ROUTINE privilege on binlogviz.*, SELECT, INSERT, UPDATE, DELETE on the tables the undo changes, and the stock mysql client (DELIMITER).\n")
+	if g.Dialect() == guard.DialectMariaDB {
+		b.WriteString("-- The undo is one XA transaction. BEGIN, START TRANSACTION, and DDL while it is open error and do not commit. Apply on MariaDB needs CREATE, CREATE ROUTINE, and the ALTER-ROUTINE privilege on binlogviz.*, SELECT, INSERT, UPDATE, DELETE on the tables the undo changes, and the stock mariadb or mysql client (DELIMITER).\n")
+	} else {
+		b.WriteString("-- The undo is one XA transaction. BEGIN, START TRANSACTION, and DDL while it is open error and do not commit. Apply needs CREATE, CREATE ROUTINE, and the ALTER-ROUTINE privilege on binlogviz.*, SELECT, INSERT, UPDATE, DELETE on the tables the undo changes, and the stock mysql client (DELIMITER).\n")
+	}
 	b.WriteString("-- verify names the finish procedure for that run and drops it at the end. Drop leftover helpers with DROP DATABASE binlogviz.\n")
 	for _, note := range notes {
 		b.WriteString(note)
@@ -70,7 +77,7 @@ func renderFlashbackTo(emit func(guard.Piece) error, backward func(func(*flashGr
 		}
 		if i == 0 {
 			// Right after the mode strip, so its quoting can use backslashes.
-			if err := emit(guard.Piece{Kind: guard.PieceRaw, Text: guard.MariaDBStopSQL()}); err != nil {
+			if err := emit(guard.Piece{Kind: guard.PieceRaw, Text: g.StopSQL()}); err != nil {
 				return err
 			}
 		}
@@ -83,10 +90,10 @@ func renderFlashbackTo(emit func(guard.Piece) error, backward func(func(*flashGr
 	// One XA transaction for the whole undo (ADR 0014). XA START and the
 	// finish procedure cannot be prepared. A later BEGIN, START TRANSACTION,
 	// or DDL errors inside the XA and does not commit it.
-	if err := emit(guard.Piece{Kind: guard.PieceRaw, Text: guard.ProcedureSQL()}); err != nil {
+	if err := emit(guard.Piece{Kind: guard.PieceRaw, Text: g.ProcedureSQL()}); err != nil {
 		return err
 	}
-	if err := emit(guard.Piece{Kind: guard.PieceRaw, Text: guard.UndoOpenSQL()}); err != nil {
+	if err := emit(guard.Piece{Kind: guard.PieceRaw, Text: g.UndoOpenSQL()}); err != nil {
 		return err
 	}
 	if err := emit(guard.Piece{Kind: guard.PieceStmt, Text: "SET @binlogviz_txn = 1"}); err != nil {
