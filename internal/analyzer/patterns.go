@@ -36,23 +36,27 @@ func sortedMapKeys(m map[string]int) []string {
 }
 
 func rowsPerEventBucket(totalRows, eventCount int) string {
+	return [...]string{"tiny", "small", "medium", "large"}[rowsPerEventShape(totalRows, eventCount)]
+}
+
+func rowsPerEventShape(totalRows, eventCount int) int {
 	if eventCount <= 0 {
 		if totalRows <= 0 {
-			return "tiny"
+			return 0
 		}
-		return "large"
+		return 3
 	}
 
 	rowsPerEvent := float64(totalRows) / float64(eventCount)
 	switch {
 	case rowsPerEvent < 2:
-		return "tiny"
+		return 0
 	case rowsPerEvent <= 5:
-		return "small"
+		return 1
 	case rowsPerEvent <= 20:
-		return "medium"
+		return 2
 	default:
-		return "large"
+		return 3
 	}
 }
 

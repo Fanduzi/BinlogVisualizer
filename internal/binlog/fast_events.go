@@ -136,9 +136,11 @@ func (f *fastAnalyze) gtid(eventType replication.EventType, body []byte, raw *Ra
 		return false
 	}
 	raw.EventType = canonicalEventType(eventType)
-	if !readGTIDTimestamps(raw, body[fixed:]) {
+	original, immediate, ok := readGTIDTimestamps(body[fixed:])
+	if !ok {
 		return false
 	}
+	setCommitTimestamps(raw, original, immediate)
 	if eventType != replication.GTID_EVENT {
 		return true
 	}
@@ -173,19 +175,19 @@ func formatSID(sid [16]byte) string {
 	return string(buf[:])
 }
 
-func readGTIDTimestamps(raw *RawEvent, ext []byte) bool {
+func readGTIDTimestamps(ext []byte) (original, immediate uint64, ok bool) {
 	const logical = 1 + 2*replication.PartLogicalTimestampLength
 	const timestampWidth = 7
 	if len(ext) < logical+timestampWidth || ext[0] != replication.LogicalTimestampTypeCode {
-		return true
+		return 0, 0, true
 	}
-	immediate := mysql.FixedLengthInt(ext[logical : logical+timestampWidth])
+	immediate = mysql.FixedLengthInt(ext[logical : logical+timestampWidth])
 	ext = ext[logical+timestampWidth:]
 	const originalFlag = uint64(1) << 55
-	original := immediate
+	original = immediate
 	if immediate&originalFlag != 0 {
 		if len(ext) < timestampWidth {
-			return false
+			return 0, 0, false
 		}
 		immediate &^= originalFlag
 		original = mysql.FixedLengthInt(ext[:timestampWidth])
@@ -196,15 +198,17 @@ func readGTIDTimestamps(raw *RawEvent, ext []byte) bool {
 	if len(ext) > 0 {
 		_, width, ok := boundedLengthInt(ext)
 		if !ok {
-			return false
+			return 0, 0, false
 		}
 		ext = ext[width:]
 		if len(ext) >= 4 && binary.LittleEndian.Uint32(ext)&(1<<31) != 0 && len(ext) < 8 {
-			return false
+			return 0, 0, false
 		}
 	}
-	setCommitTimestamps(raw, original, immediate)
-	return true
+	if original == 0 || immediate == 0 {
+		return 0, 0, true
+	}
+	return original, immediate, true
 }
 
 func fastQuery(body []byte, raw *RawEvent) bool {

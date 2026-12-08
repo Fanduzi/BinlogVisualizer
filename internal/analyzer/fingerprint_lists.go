@@ -62,11 +62,11 @@ func scanLiteralTuple(sql string, i int) (int, bool) {
 	depth, sawLiteral := 1, false
 	for j := i + 1; j < len(sql); {
 		c := sql[j]
-		switch {
-		case c == '\'' || c == '"':
+		switch cls := fpByteClasses[c]; {
+		case cls == fpClassQuote:
 			sawLiteral = true
 			j = fpSkipQuoted(sql, j, c)
-		case isFPDigit(c) || (c == '.' && j+1 < len(sql) && isFPDigit(sql[j+1])):
+		case cls == fpClassDigit || (c == '.' && j+1 < len(sql) && fpByteClasses[sql[j+1]] == fpClassDigit):
 			end, ident := fpScanNumber(sql, j)
 			if ident {
 				return 0, false

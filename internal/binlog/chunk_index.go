@@ -76,6 +76,9 @@ func (mf *MappedFile) readFormat() error {
 	return err
 }
 
+// Path is the file this mapping was opened from.
+func (mf *MappedFile) Path() string { return mf.path }
+
 // Close unmaps the bytes and closes the file after all chunk reads finish.
 func (mf *MappedFile) Close() error {
 	err := errors.Join(mf.unmap(), mf.file.Close())

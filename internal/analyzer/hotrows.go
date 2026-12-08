@@ -258,37 +258,43 @@ func (a *hotRowAggregator) observeKeys(ev *model.NormalizedEvent, txn txnIdentit
 }
 
 func (a *hotRowAggregator) observe(ev *model.NormalizedEvent, key hotKey, txn txnIdentity) {
+	cand := hotTouch{at: ev.Timestamp, gtid: ev.TxnGTID, sid: ev.TxnGTIDSID, gno: ev.TxnGTIDGNO,
+		file: ev.TxnStartPath, pos: ev.TxnStartPos, txn: txn, fromSchema: ev.RowKeysFromSchema}
+	a.observeTouch(key, cand)
+}
+
+type hotTouch struct {
+	at              time.Time
+	gtid, sid, file string
+	gno, pos        int64
+	txn             txnIdentity
+	fromSchema      bool
+}
+
+func (a *hotRowAggregator) observeTouch(key hotKey, ev hotTouch) {
 	if acc, ok := a.byKey[key]; ok {
-		if ev.RowKeysFromSchema {
+		if ev.fromSchema {
 			acc.schemaTouches++
 		}
 		acc.touches++
-		if txn == (txnIdentity{}) || !txn.equal(acc.lastTxn) {
+		if ev.txn == (txnIdentity{}) || !ev.txn.equal(acc.lastTxn) {
 			acc.txns++
-			acc.lastTxn = txn
+			acc.lastTxn = ev.txn
 		}
-		acc.lastAt = ev.Timestamp
-		acc.lastGTID, acc.lastGTIDSID, acc.lastGTIDGNO = ev.TxnGTID, ev.TxnGTIDSID, ev.TxnGTIDGNO
-		acc.lastFile = ev.TxnStartPath
-		acc.lastPos = ev.TxnStartPos
+		acc.lastAt = ev.at
+		acc.lastGTID, acc.lastGTIDSID, acc.lastGTIDGNO = ev.gtid, ev.sid, ev.gno
+		acc.lastFile, acc.lastPos = ev.file, ev.pos
 		heap.Fix(&a.items, acc.heapIdx)
 		return
 	}
 	acc := &hotAcc{
-		key:       key,
-		touches:   1,
-		txns:      1,
-		lastTxn:   txn,
-		firstAt:   ev.Timestamp,
-		lastAt:    ev.Timestamp,
-		firstGTID: ev.TxnGTID, firstGTIDSID: ev.TxnGTIDSID, firstGTIDGNO: ev.TxnGTIDGNO,
-		lastGTID: ev.TxnGTID, lastGTIDSID: ev.TxnGTIDSID, lastGTIDGNO: ev.TxnGTIDGNO,
-		firstFile: ev.TxnStartPath,
-		lastFile:  ev.TxnStartPath,
-		firstPos:  ev.TxnStartPos,
-		lastPos:   ev.TxnStartPos,
+		key: key, touches: 1, txns: 1, lastTxn: ev.txn,
+		firstAt: ev.at, lastAt: ev.at,
+		firstGTID: ev.gtid, firstGTIDSID: ev.sid, firstGTIDGNO: ev.gno,
+		lastGTID: ev.gtid, lastGTIDSID: ev.sid, lastGTIDGNO: ev.gno,
+		firstFile: ev.file, lastFile: ev.file, firstPos: ev.pos, lastPos: ev.pos,
 	}
-	if ev.RowKeysFromSchema {
+	if ev.fromSchema {
 		acc.schemaTouches = 1
 	}
 	if len(a.byKey) < a.limit {

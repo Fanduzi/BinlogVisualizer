@@ -1,0 +1,517 @@
+package analyzer
+
+import (
+	"math"
+	"slices"
+	"time"
+
+	"binlogviz/internal/model"
+)
+
+// FastChunk accumulates one mapped chunk for the ordered analyzer merge.
+// Table IDs and transaction state are local to the worker that owns it.
+type FastChunk struct {
+	path   string
+	a      *Analyzer
+	server serverProvenance
+
+	tableIDs        map[tableIdentity]uint16
+	tables          []denseTable
+	minutes         []denseMinute
+	minutePages     [maxDenseMinutes / minutePageSize]uint16
+	minuteIndex     [][minutePageSize]uint32
+	overflowMinutes map[int64]uint32
+	baseMin         int64
+	lastMinute      uint32
+
+	cells     []actRec
+	cellIndex []uint32
+	lastCell  uint32
+
+	seq                  uint64
+	cur                  fusedTxn
+	extraTables          map[uint16]int
+	sids                 []string
+	sidIdx               uint16
+	query, retainedQuery []byte
+	stmts                []denseStatement
+	stmtTables           []tableCount
+	fp                   fingerprintMemo
+
+	threads       []denseThread
+	threadIDs     map[sessionKey]int
+	lastThread    int
+	threadSchemas []threadSchema
+	threadCells   map[threadTable]int
+	patterns      []densePattern
+	otherPatterns map[densePatternKey]*densePattern
+	floors        topNFloors
+	delayFloor    delayRankFloor
+	hot           denseHot
+
+	eventCount     int
+	startTS, endTS uint32
+	replay         bool
+}
+
+type denseTable struct {
+	id                               tableIdentity
+	name, threadSchema, keyStatus    string
+	rows, events, updateEvents, txns int
+	opRows, noPKRows                 [3]int
+	bytes                            int64
+	lastTxn                          uint64
+	lastTS                           uint32
+	ranked                           bool
+	gap                              string
+}
+
+type denseMinute struct {
+	minute, bytes      int64
+	rows, events, txns int
+	opEvents           [3]int
+	lastTxn            uint64
+}
+
+// The current transaction contains only scalars. Variable-width state lives
+// in worker scratch and is reused when a group closes.
+type fusedTxn struct {
+	startPos, endPos, bytes               int64
+	startTS, endTS                        uint32
+	serverID, threadID                    uint32
+	gno                                   int64
+	original, immediate, xid              uint64
+	sid                                   uint16
+	rows, events, tableCount              int
+	tables                                [2]tableCount
+	opRows                                [3]int
+	opMask                                uint8
+	open, startBoundary, pendingStatement bool
+}
+
+type tableCount struct {
+	id   uint16
+	rows int
+}
+
+type denseStatement struct {
+	sql         []byte
+	start, rows int
+}
+
+type denseThread struct {
+	serverID, threadID uint32
+	rows, events, txns int
+	bytes              int64
+}
+
+type threadTable struct {
+	thread  int
+	tableID uint16
+}
+
+type threadSchema struct {
+	threadTable
+	rows int
+}
+
+// NewFastChunk creates a worker for plain analyze options.
+func NewFastChunk(opts Options, binlogPath string) *FastChunk {
+	return &FastChunk{path: binlogPath, a: New(opts), tableIDs: make(map[tableIdentity]uint16), lastThread: -1}
+}
+
+// RegisterTable assigns one dense ID to a table, even if its metadata changes
+// later in the file. Each row event carries its own metadata verdict.
+func (f *FastChunk) RegisterTable(schema, table, _ string) uint16 {
+	key := newTableIdentity(schema, table)
+	if id, ok := f.tableIDs[key]; ok {
+		return id
+	}
+	if len(f.tables) == math.MaxUint16 {
+		return math.MaxUint16
+	}
+	id := uint16(len(f.tables))
+	name := key.String()
+	f.tableIDs[key] = id
+	f.tables = append(f.tables, denseTable{id: key, name: name, threadSchema: schemaOfTableKey(name)})
+	return id
+}
+
+// SetServer records the provenance of the next retained event.
+func (f *FastChunk) SetServer(id uint32, version, flavor string) {
+	f.server = serverProvenance{id, version, flavor}
+	f.a.reportAgg.consumeProvenance(id, version, flavor)
+}
+
+// OnGTID opens a group named by an untagged MySQL GTID.
+func (f *FastChunk) OnGTID(ts uint32, start, end, size int64, sid string, gno int64, original, immediate uint64) {
+	f.OnAnonymousGTID(ts, start, end, size, original, immediate)
+	if f.sidIdx == 0 || f.sids[f.sidIdx-1] != sid {
+		idx := slices.Index(f.sids, sid)
+		if idx == -1 {
+			if len(f.sids) == math.MaxUint16 {
+				f.replay = true
+				return
+			}
+			idx = len(f.sids)
+			f.sids = append(f.sids, sid)
+		}
+		f.sidIdx = uint16(idx + 1)
+	}
+	f.cur.sid, f.cur.gno = f.sidIdx, gno
+}
+
+// OnAnonymousGTID opens a group without a printable GTID.
+func (f *FastChunk) OnAnonymousGTID(ts uint32, start, end, size int64, original, immediate uint64) {
+	f.countEvent(ts)
+	f.start(ts, start, end, size)
+	f.cur.startBoundary = true
+	f.cur.original, f.cur.immediate = original, immediate
+}
+
+// OnBegin opens an explicit group or extends the preceding GTID group.
+func (f *FastChunk) OnBegin(ts uint32, start, end, size int64, threadID uint32) {
+	f.countEvent(ts)
+	f.start(ts, start, end, size)
+	f.cur.startBoundary, f.cur.threadID = true, threadID
+}
+
+// OnCommit closes the open group.
+func (f *FastChunk) OnCommit(ts uint32, start, end, size int64, threadID uint32) {
+	f.countEvent(ts)
+	if f.cur.open {
+		if f.cur.threadID == 0 {
+			f.cur.threadID = threadID
+		}
+		f.observe(ts, start, end, size)
+		f.commit()
+	}
+}
+
+// OnXID closes the open group with its storage-engine transaction ID.
+func (f *FastChunk) OnXID(ts uint32, start, end, size int64, xid uint64) {
+	f.countEvent(ts)
+	if f.cur.open {
+		f.cur.xid = xid
+		f.observe(ts, start, end, size)
+		f.commit()
+	}
+}
+
+// OnRowsQuery supplies the SQL for the next statement occurrence.
+func (f *FastChunk) OnRowsQuery(ts uint32, start, end, size int64, sql []byte) {
+	f.countEvent(ts)
+	f.start(ts, start, end, size)
+	if couldBeDDLBytes(sql) {
+		f.replay = true
+	}
+	f.query, f.cur.pendingStatement = sql, true
+}
+
+// OnTableMap counts the mapping event in the summary and in any open group.
+func (f *FastChunk) OnTableMap(ts uint32, start, end, size int64, _ uint16) {
+	f.countEvent(ts)
+	if f.cur.open {
+		f.observe(ts, start, end, size)
+	}
+}
+
+// OnRows counts a row event and attributes its keys and statement context.
+func (f *FastChunk) OnRows(ts uint32, start, end, size int64, id uint16, op uint8, rows int, status, prefix string, signed bool, ints []uint64, strs []string, fromSchema bool) {
+	f.countEvent(ts)
+	f.start(ts, start, end, size)
+	t := &f.cur
+	t.rows += rows
+	t.events++
+	t.opRows[op] += rows
+	t.opMask |= 1 << op
+	table, minute := &f.tables[id], f.minute(int64(ts)/60)
+	minute.opEvents[op]++
+	named := table.id.schema != "" && table.id.table != ""
+	if named {
+		f.addTxnTable(id, rows)
+		f.addTable(table, ts, op, rows, size, status)
+		if rows > 0 {
+			minute.addRows(f.seq, rows, size)
+		}
+		f.addActivity(minute.minute, id, op, rows, size)
+		if op != 0 {
+			f.observeHot(id, ts, status, prefix, signed, ints, strs, fromSchema)
+		}
+	}
+	f.recordStatement(id, rows, named)
+}
+
+// NeedsReplay reports whether the exact analyzer must finish this chunk.
+func (f *FastChunk) NeedsReplay() bool { return f.replay || f.cur.open }
+
+func (f *FastChunk) countEvent(ts uint32) {
+	if f.eventCount == 0 {
+		f.startTS, f.endTS = ts, ts
+		f.baseMin = int64(ts) / 60
+	} else {
+		f.startTS, f.endTS = min(f.startTS, ts), max(f.endTS, ts)
+	}
+	f.eventCount++
+}
+
+func (f *FastChunk) start(ts uint32, start, end, size int64) {
+	if !f.cur.open {
+		f.seq++
+		f.cur = fusedTxn{open: true, startTS: ts, endTS: ts, serverID: f.server.serverID}
+	}
+	f.observe(ts, start, end, size)
+}
+
+func (f *FastChunk) observe(ts uint32, start, end, size int64) {
+	t := &f.cur
+	// Expanded payload frames can share offsets. The scanner rejects payloads,
+	// but replay any other repeated range that would trigger the same rule.
+	if t.endPos == end && start > 0 && end > start {
+		f.replay = true
+	}
+	t.bytes += size
+	if t.startPos == 0 {
+		t.startPos = start
+	}
+	if end != 0 {
+		t.endPos = end
+	}
+	t.startTS, t.endTS = min(t.startTS, ts), max(t.endTS, ts)
+	if t.serverID == 0 {
+		t.serverID = f.server.serverID
+	}
+}
+
+func (f *FastChunk) addTxnTable(id uint16, rows int) {
+	t := &f.cur
+	for i := range min(t.tableCount, len(t.tables)) {
+		if t.tables[i].id == id {
+			t.tables[i].rows += rows
+			return
+		}
+	}
+	if t.tableCount < len(t.tables) {
+		t.tables[t.tableCount] = tableCount{id, rows}
+	} else {
+		if f.extraTables == nil {
+			f.extraTables = make(map[uint16]int)
+		}
+		if _, found := f.extraTables[id]; found {
+			f.extraTables[id] += rows
+			return
+		}
+		f.extraTables[id] = rows
+	}
+	t.tableCount++
+}
+
+func (f *FastChunk) addTable(t *denseTable, ts uint32, op uint8, rows int, size int64, status string) {
+	t.rows += rows
+	t.opRows[op] += rows
+	t.events++
+	t.bytes += size
+	t.lastTS = max(t.lastTS, ts)
+	if op == 1 {
+		t.updateEvents++
+	}
+	if t.lastTxn != f.seq {
+		t.lastTxn = f.seq
+		t.txns++
+	}
+	if status == "" {
+		status = model.KeyStatusUnknown
+	}
+	if t.keyStatus != status {
+		t.keyStatus = mergeKeyStatus(t.keyStatus, status)
+	}
+	if status == model.KeyStatusNoPK {
+		t.noPKRows[op] += rows
+	}
+}
+
+const (
+	maxDenseMinutes = 8192
+	minutePageSize  = 64
+)
+
+func (f *FastChunk) minute(at int64) *denseMinute {
+	if idx := f.lastMinute; idx != 0 && f.minutes[idx-1].minute == at {
+		return &f.minutes[idx-1]
+	}
+	idx := f.minuteSlot(at)
+	f.lastMinute = idx
+	return &f.minutes[idx-1]
+}
+
+func (f *FastChunk) minuteSlot(at int64) uint32 {
+	delta := at - f.baseMin
+	if delta >= 0 && delta < maxDenseMinutes {
+		// Leave spans without any events unallocated even when they fall inside
+		// the direct-index window.
+		page := &f.minutePages[delta/minutePageSize]
+		if *page == 0 {
+			f.minuteIndex = append(f.minuteIndex, [minutePageSize]uint32{})
+			*page = uint16(len(f.minuteIndex))
+		}
+		slot := &f.minuteIndex[*page-1][delta%minutePageSize]
+		if *slot == 0 {
+			f.minutes = append(f.minutes, denseMinute{minute: at})
+			*slot = uint32(len(f.minutes))
+		}
+		return *slot
+	}
+	idx := f.overflowMinutes[at]
+	if idx == 0 {
+		if f.overflowMinutes == nil {
+			f.overflowMinutes = make(map[int64]uint32)
+		}
+		f.minutes = append(f.minutes, denseMinute{minute: at})
+		idx = uint32(len(f.minutes))
+		f.overflowMinutes[at] = idx
+	}
+	return idx
+}
+
+func (m *denseMinute) addRows(seq uint64, rows int, size int64) {
+	m.rows += rows
+	m.events++
+	m.bytes += size
+	if m.lastTxn != seq {
+		m.lastTxn = seq
+		m.txns++
+	}
+}
+
+func (f *FastChunk) addActivity(minute int64, id uint16, op uint8, rows int, size int64) {
+	if f.lastCell == 0 || f.cells[f.lastCell-1].minute != minute || f.cells[f.lastCell-1].id != uint32(id) {
+		f.lastCell = f.activityCell(minute, uint32(id))
+	}
+	cell := &f.cells[f.lastCell-1]
+	cell.events++
+	cell.bytes += uint64(size)
+	cell.rows += uint64(rows)
+	cell.tableRows += uint64(rows)
+	switch op {
+	case 0:
+		cell.insertRows += uint64(rows)
+	case 1:
+		cell.updateRows += uint64(rows)
+	case 2:
+		cell.deleteRows += uint64(rows)
+	}
+}
+
+func (f *FastChunk) activityCell(minute int64, id uint32) uint32 {
+	if len(f.cellIndex) == 0 {
+		f.cellIndex = make([]uint32, 32)
+	}
+	slot := f.activitySlot(minute, id)
+	if found := f.cellIndex[slot]; found != 0 {
+		return found
+	}
+	if len(f.cells) >= max(1, activityInlineLimit) {
+		f.exportActivity()
+		f.cells = f.cells[:0]
+		clear(f.cellIndex)
+		slot = f.activitySlot(minute, id)
+	} else if len(f.cells)*2 >= len(f.cellIndex) {
+		f.cellIndex = make([]uint32, len(f.cellIndex)*2)
+		for i, cell := range f.cells {
+			f.cellIndex[f.activitySlot(cell.minute, cell.id)] = uint32(i + 1)
+		}
+		slot = f.activitySlot(minute, id)
+	}
+	f.cells = append(f.cells, actRec{minute: minute, id: id})
+	f.cellIndex[slot] = uint32(len(f.cells))
+	return uint32(len(f.cells))
+}
+
+func (f *FastChunk) activitySlot(minute int64, id uint32) uint64 {
+	mask := uint64(len(f.cellIndex) - 1)
+	for at := mixDenseKey(uint64(minute)<<16|uint64(id)) & mask; ; at = (at + 1) & mask {
+		idx := f.cellIndex[at]
+		if idx == 0 || (f.cells[idx-1].minute == minute && f.cells[idx-1].id == id) {
+			return at
+		}
+	}
+}
+
+func mixDenseKey(v uint64) uint64 {
+	v = (v ^ (v >> 30)) * 0xbf58476d1ce4e5b9
+	v = (v ^ (v >> 27)) * 0x94d049bb133111eb
+	return v ^ (v >> 31)
+}
+
+func (f *FastChunk) recordStatement(id uint16, rows int, named bool) {
+	f.retainedQuery = f.query
+	if f.query == nil {
+		return
+	}
+	if f.cur.pendingStatement {
+		f.stmts = append(f.stmts, denseStatement{sql: f.query, start: len(f.stmtTables)})
+		f.cur.pendingStatement = false
+	}
+	s := &f.stmts[len(f.stmts)-1]
+	s.rows += rows
+	if !named {
+		return
+	}
+	for i := s.start; i < len(f.stmtTables); i++ {
+		if f.stmtTables[i].id == id {
+			f.stmtTables[i].rows += rows
+			return
+		}
+	}
+	f.stmtTables = append(f.stmtTables, tableCount{id, rows})
+}
+
+func (f *FastChunk) sid(sid uint16) string {
+	if sid == 0 {
+		return ""
+	}
+	return f.sids[sid-1]
+}
+
+func (f *FastChunk) commit() {
+	if f.cur.rows > 0 {
+		f.finishTxn()
+	}
+	f.cur = fusedTxn{}
+	f.query, f.retainedQuery = nil, nil
+	clear(f.stmts)
+	f.stmts, f.stmtTables = f.stmts[:0], f.stmtTables[:0]
+	clear(f.extraTables)
+}
+
+func (f *FastChunk) finishTxn() {
+	t := &f.cur
+	if t.endPos > t.startPos {
+		t.bytes = t.endPos - t.startPos
+	}
+	r := f.a.reportAgg
+	r.totalTransactions++
+	r.totalRows += t.rows
+	if f.retainedQuery != nil {
+		r.sqlContextAvailable = true
+		if len(f.retainedQuery) > model.MaxStoredSQLBytes {
+			r.warnings++
+		}
+	}
+	f.finishStatements(r)
+	f.addThread()
+	f.addDelay()
+	if !t.startBoundary {
+		r.consumeIncomplete(f.transaction(), f.seq)
+		return
+	}
+	dur := time.Duration(t.endTS-t.startTS) * time.Second
+	r.durations.add(dur)
+	r.txnSize.addValues(t.rows, t.bytes)
+	pattern, dense := f.addPattern()
+	large := (r.opts.LargeTxnRows > 0 && t.rows > r.opts.LargeTxnRows) || (r.opts.LargeTxnDuration > 0 && dur > r.opts.LargeTxnDuration)
+	if !large && dense != nil && dense.floor.rejects(int64(t.rows), t.bytes) && f.floors.rejectsValues(t.rows, t.tableCount, t.bytes, dur) {
+		return
+	}
+	f.retainRanked(pattern, dense, large)
+}

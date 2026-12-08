@@ -58,11 +58,107 @@ func TestMapReduceAnalyzeSingleAndMultipleFiles(t *testing.T) {
 	}
 }
 
+// TestMapReduceFusedChunkParity runs the scaled real workloads on the fused
+// chunk reader and requires both bit-for-bit parity and no fallback chunk.
+func TestMapReduceFusedChunkParity(t *testing.T) {
+	forceEnglishRuntimeOutput(t)
+	cases := []struct {
+		name    string
+		fixture string
+		target  int
+		files   int
+	}{
+		{name: "small-txn", fixture: "mysql-8.0.46-hot-rows-full.binlog", target: 50_000, files: 1},
+		{name: "batch-dml", fixture: "mysql-8.0.46-dml-full.binlog", target: 100_000, files: 1},
+		{name: "wide-schema", fixture: "mysql-8.4.11-wide-full.binlog", target: 60_000, files: 1},
+		{name: "multi-file", fixture: "mysql-8.0.46-dml-full.binlog", target: 50_000, files: 4},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			paths, _, _ := writeScaledBinlogs(t, mustFixturePath(t, tc.fixture), tc.target, tc.files)
+			opts := analyzer.DefaultOptions()
+			opts.LargeTxnRows, opts.DetectSpikes = 2, true
+			assertMapReduceParity(t, paths, "", opts)
+			assertFullyFused(t, paths, opts, nil)
+		})
+	}
+	t.Run("rotate-at-eof", func(t *testing.T) {
+		assertFullyFused(t, []string{mustFixturePath(t, "mysql-8.4.11-wide-full.binlog")}, analyzer.DefaultOptions(), nil)
+	})
+}
+
+// TestMapReduceUniqueLiteralSQLParity rewrites a literal in every copied
+// statement, so the raw-SQL fingerprint cache misses on every transaction.
+func TestMapReduceUniqueLiteralSQLParity(t *testing.T) {
+	forceEnglishRuntimeOutput(t)
+	for _, fixture := range []string{"mysql-8.0.46-dml-full.binlog", "mysql-8.4.11-wide-full.binlog"} {
+		t.Run(fixture, func(t *testing.T) {
+			paths, _, _ := writeScaledBinlogsWithSQL(t, mustFixturePath(t, fixture), 100_000, 1, true)
+			opts := analyzer.DefaultOptions()
+			assertMapReduceParity(t, paths, "", opts)
+			assertFullyFused(t, paths, opts, nil)
+		})
+	}
+}
+
+func assertFullyFused(t *testing.T, paths []string, opts analyzer.Options, schema binlog.FlashSchemaResolver) {
+	t.Helper()
+	setMapReduceTestThresholds(t, 1)
+	files, maxChunks := mapAnalysisFiles(paths, 8)
+	if maxChunks == 0 {
+		t.Skip("mmap unavailable")
+	}
+	for _, file := range files {
+		defer func() { _ = file.file.Close() }()
+	}
+	chunks := mapAnalysisChunks(files, maxChunks, analysisInput{opts: opts}, schema, 8)
+	fused, rawEvents := 0, 0
+	var observer binlog.FormatObserver
+	for _, chunk := range chunks {
+		chunk.analyzer.Close()
+		if chunk.err != nil {
+			t.Error(chunk.err)
+		}
+		if chunk.fused {
+			fused++
+		}
+		rawEvents += chunk.rawEvents
+		observer.Merge(chunk.observer)
+	}
+	if fused == 0 || fused != len(chunks) {
+		t.Fatalf("%d fused chunks, %d replayed", fused, len(chunks)-fused)
+	}
+	assertFusedObservations(t, paths, rawEvents, observer)
+	t.Logf("%d fused chunks, zero replayed", fused)
+}
+
+func assertFusedObservations(t *testing.T, paths []string, rawEvents int, observer binlog.FormatObserver) {
+	t.Helper()
+	var want binlog.FormatObserver
+	wantEvents := 0
+	if err := binlog.NewParser().ParseFiles(paths, func(raw binlog.RawEvent) error {
+		want.Observe(raw)
+		wantEvents++
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if rawEvents != wantEvents || observer != want {
+		t.Fatalf("fused read observed %d raw events and %+v, serial observed %d and %+v", rawEvents, observer, wantEvents, want)
+	}
+}
+
 func TestMapReduceAnalyzeFiltersParity(t *testing.T) {
 	forceEnglishRuntimeOutput(t)
 	const schema = `CREATE TABLE Shop.Counters (label VARCHAR(32), id INT UNSIGNED PRIMARY KEY, n INT);
 		CREATE TABLE shop.inventory (sku VARCHAR(16), wh INT, qty INT, PRIMARY KEY (sku, wh));`
 	minimal := mustFixturePath(t, "mysql-8.0.46-hot-rows-minimal.binlog")
+	minPaths, _, _ := writeScaledBinlogs(t, minimal, 50_000, 1)
+	t.Run("fused-schema-file", func(t *testing.T) {
+		opts := analyzer.DefaultOptions()
+		assertMapReduceParity(t, minPaths, schema, opts)
+		assertFullyFused(t, minPaths, opts, analyzeSchemaCatalog(schema, ""))
+	})
 	full := mustFixturePath(t, "mysql-8.0.46-hot-rows-full.binlog")
 	paths, _, _ := writeScaledBinlogs(t, full, 64_000, 1)
 	selection := mapReduceFixtureSelection(t, paths[0])
@@ -180,7 +276,7 @@ func mapReduceOracleJSON(t *testing.T, paths []string, schema string, workers in
 	if workers == 0 {
 		mapReduceMinBytes = 1 << 50
 	} else {
-		mapReduceMinBytes, mapReduceMinChunkBytes = 1, 4096
+		mapReduceMinBytes, mapReduceMinChunkBytes = 1, 512
 		defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(workers))
 	}
 	p := binlog.NewParser()

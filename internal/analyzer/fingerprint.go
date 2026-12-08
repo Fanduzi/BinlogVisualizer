@@ -3,6 +3,7 @@
 package analyzer
 
 import (
+	"hash/maphash"
 	"sort"
 	"strings"
 	"unicode"
@@ -91,7 +92,23 @@ func FingerprintSQL(sql string, memos ...*fingerprintMemo) string {
 	if len(memos) > 0 {
 		memo = memos[0]
 	}
-	if len(sql) > 256 {
+	hash, cached := uint64(0), false
+	if memo != nil && sql != "" {
+		hash = maphash.String(fingerprintRawSeed, sql)
+		if entry := &memo.raw[hash&0xff]; entry.hash == hash && entry.sql == sql {
+			return entry.out
+		}
+		cached = true
+	}
+	out := fingerprintNormalize(sql, memo)
+	if cached {
+		memo.raw[hash&0xff] = rawFPCache{hash: hash, sql: sql, out: out}
+	}
+	return out
+}
+
+func fingerprintNormalize(sql string, memo *fingerprintMemo) string {
+	if memo != nil || len(sql) > 256 {
 		return fingerprintLongSQL(sql, memo)
 	}
 	var buf [4096]byte
@@ -145,47 +162,6 @@ func (p *fpNormalizer) normalize(sql string, memo *fingerprintMemo) string {
 	return memo.intern(p.out[:p.used])
 }
 
-func scanFingerprintToken(sql string, i int) (fpToken, int) {
-	c := sql[i]
-	literal := fpToken{text: fpLiteral, kind: fpKind{word: true, literal: true}}
-	switch {
-	case isFPSpace(c) || c == ';':
-		return fpToken{}, i + 1
-	case c == '-' && i+1 < len(sql) && sql[i+1] == '-' && (i+2 >= len(sql) || isFPSpace(sql[i+2])):
-		return fpToken{}, fpSkipToNewline(sql, i+2)
-	case c == '#':
-		return fpToken{}, fpSkipToNewline(sql, i+1)
-	case c == '/' && i+1 < len(sql) && sql[i+1] == '*':
-		return fpToken{}, fpSkipBlockComment(sql, i+2)
-	case c == '\'' || c == '"':
-		return literal, fpSkipQuoted(sql, i, c)
-	case c == '`':
-		ident, end := fpScanBacktick(sql, i)
-		return fpTextToken(ident, true), end
-	case c == '?':
-		return literal, i + 1
-	case c == '*':
-		return fpTextToken("*", true), i + 1
-	case c == '%' && i+1 < len(sql) && sql[i+1] == 's':
-		return literal, i + 2
-	case c == ':' && i+1 < len(sql) && isFPIdentStart(sql[i+1]):
-		return literal, fpIdentEnd(sql, i+2)
-	case isFPLiteralPrefix(sql, i):
-		return literal, fpSkipQuoted(sql, i+1, '\'')
-	case isFPDigit(c) || (c == '.' && i+1 < len(sql) && isFPDigit(sql[i+1])):
-		end, ident := fpScanNumber(sql, i)
-		if ident {
-			return fpTextToken(sql[i:end], true), end
-		}
-		return literal, end
-	case isFPIdentStart(c):
-		end := fpIdentEnd(sql, i+1)
-		return fpWordToken(sql[i:end], end < len(sql) && sql[end] == '('), end
-	default:
-		return fpTextToken(sql[i:i+1], false), i + 1
-	}
-}
-
 func fpIdentEnd(sql string, i int) int {
 	for i < len(sql) && isFPIdentPart(sql[i]) {
 		i++
@@ -205,9 +181,12 @@ func fpTextToken(text string, word bool) fpToken {
 	return fpToken{text: text, kind: kind}
 }
 
-func fpWordToken(word string, function bool) fpToken {
-	if _, ok := fingerprintKeywords[word]; ok {
-		return fpToken{text: word, kind: fpKind{word: true, kw: true, literal: word == "null"}}
+func fpWordToken(word string, function, fold bool) fpToken {
+	if !fold {
+		if _, ok := fingerprintKeywords[word]; ok {
+			return fpToken{text: word, kind: fpKind{word: true, kw: true, literal: word == "null"}}
+		}
+		return fpToken{text: word, kind: fpKind{word: true}}
 	}
 	// Each rune can occupy up to three times as many bytes before case folding.
 	const longestKeyword = len("second_microsecond")
@@ -362,7 +341,8 @@ func isFPIdentStart(c byte) bool {
 }
 
 func isFPIdentPart(c byte) bool {
-	return isFPIdentStart(c) || isFPDigit(c)
+	class := fpByteClasses[c]
+	return class >= fpClassDigit && class <= fpClassFoldIdent
 }
 
 // isFPLiteralPrefix reports a literal prefix run like x'..', b'..', n'..'.
@@ -388,23 +368,30 @@ func fpSkipBlockComment(sql string, i int) int {
 
 // fpSkipQuoted consumes a single- or double-quoted string starting at the
 // opening quote. Both backslash escapes and doubled-quote escapes are honored;
-// an unterminated literal consumes to end of input.
+// an unterminated literal consumes to end of input. The closing quote is found
+// with IndexByte, so a long literal costs one SIMD scan per escape, not one
+// step per byte.
 func fpSkipQuoted(sql string, i int, q byte) int {
 	i++
 	for i < len(sql) {
-		c := sql[i]
-		if c == '\\' && i+1 < len(sql) {
-			i += 2
+		end := strings.IndexByte(sql[i:], q)
+		if end < 0 {
+			return len(sql)
+		}
+		end += i
+		escaped := false
+		for at := end - 1; at >= i && sql[at] == '\\'; at-- {
+			escaped = !escaped
+		}
+		if escaped {
+			i = end + 1
 			continue
 		}
-		if c == q {
-			if i+1 < len(sql) && sql[i+1] == q {
-				i += 2
-				continue
-			}
-			return i + 1
+		if end+1 < len(sql) && sql[end+1] == q {
+			i = end + 2
+			continue
 		}
-		i++
+		return end + 1
 	}
 	return len(sql)
 }
@@ -500,6 +487,27 @@ type fingerprintMemo struct {
 	groups  map[uint64][]string
 	scratch []byte
 	frames  []fpFrame
+	raw     [256]rawFPCache
+}
+
+// rawFPCache is one direct-mapped slot of exact raw SQL to its template. A
+// repeated statement skips tokenization entirely; the hash and the text must
+// both match, so a collision costs one comparison and never a wrong answer.
+type rawFPCache struct {
+	hash uint64
+	sql  string
+	out  string
+}
+
+var fingerprintRawSeed = maphash.MakeSeed()
+
+// mappedSQL reads a mapped statement in place. Its raw cache must be used
+// only while the mapping is live. The normalized template owns its bytes.
+func (m *fingerprintMemo) mappedSQL(raw []byte) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	return FingerprintSQL(unsafe.String(unsafe.SliceData(raw), len(raw)), m)
 }
 
 func (m *fingerprintMemo) intern(out []byte) string {
@@ -514,18 +522,15 @@ func (m *fingerprintMemo) intern(out []byte) string {
 	}
 	key := string(out)
 	if len(m.groups) < fingerprintTrackLimit {
+		if m.groups == nil {
+			m.groups = make(map[uint64][]string)
+		}
 		m.groups[hash] = append(m.groups[hash], key)
 	}
 	return key
 }
 
-func fpHash(out []byte) uint64 {
-	hash := uint64(14695981039346656037)
-	for _, c := range out {
-		hash = (hash ^ uint64(c)) * 1099511628211
-	}
-	return hash
-}
+func fpHash(out []byte) uint64 { return maphash.Bytes(fingerprintRawSeed, out) }
 
 func (b *TransactionBuilder) fingerprintSQL(sql string) string {
 	if b.fingerprints == nil {
@@ -540,10 +545,7 @@ func (b *TransactionBuilder) fingerprintBytes(raw []byte) string {
 	if b.fingerprints == nil {
 		b.fingerprints = &fingerprintMemo{groups: make(map[uint64][]string)}
 	}
-	if len(raw) == 0 {
-		return ""
-	}
-	return FingerprintSQL(unsafe.String(unsafe.SliceData(raw), len(raw)), b.fingerprints)
+	return b.fingerprints.mappedSQL(raw)
 }
 
 func (b *TransactionBuilder) fingerprintStatement(sql string, raw []byte) string {
@@ -670,20 +672,11 @@ func (a *ReportAggregator) consumeFingerprints(txn *model.Transaction, sources [
 	if len(txn.RetainedStatements) == 0 {
 		return
 	}
-	if a.fingerprints == nil {
-		a.fingerprints = make(map[string]*fingerprintGroup)
-	}
 	for i := range txn.RetainedStatements {
 		st := &txn.RetainedStatements[i]
-		g := a.fingerprints[st.Fingerprint]
+		g := a.fingerprintGroup(st.Fingerprint, len(st.Tables))
 		if g == nil {
-			if len(a.fingerprints) >= fingerprintTrackLimit {
-				a.fingerprintOverflow++
-				continue
-			}
-			g = &fingerprintGroup{tables: make(map[string]int, len(st.Tables))}
-			a.fingerprintOrder = append(a.fingerprintOrder, st.Fingerprint)
-			a.fingerprints[st.Fingerprint] = g
+			continue
 		}
 		g.statements++
 		g.rows += st.Rows
@@ -698,6 +691,23 @@ func (a *ReportAggregator) consumeFingerprints(txn *model.Transaction, sources [
 			g.tables[t] += n
 		}
 	}
+}
+
+func (a *ReportAggregator) fingerprintGroup(key string, width int) *fingerprintGroup {
+	if g := a.fingerprints[key]; g != nil {
+		return g
+	}
+	if len(a.fingerprints) >= fingerprintTrackLimit {
+		a.fingerprintOverflow++
+		return nil
+	}
+	if a.fingerprints == nil {
+		a.fingerprints = make(map[string]*fingerprintGroup)
+	}
+	g := &fingerprintGroup{tables: make(map[string]int, width)}
+	a.fingerprintOrder = append(a.fingerprintOrder, key)
+	a.fingerprints[key] = g
+	return g
 }
 
 // snapshotFingerprints returns groups ranked by rows, then statement count,

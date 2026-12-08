@@ -2,6 +2,7 @@
 package analyzer
 
 import (
+	"hash/maphash"
 	"strconv"
 	"strings"
 	"testing"
@@ -325,6 +326,19 @@ func TestFingerprintBuilderMemoAllocatesNothingOnRepeat(t *testing.T) {
 		}
 		if allocs := testing.AllocsPerRun(100, func() { builder.fingerprintSQL(input) }); allocs != 0 {
 			t.Fatalf("repeat fingerprint for %d-byte query allocated %v times", len(input), allocs)
+		}
+	}
+}
+
+func TestFingerprintRawCacheVerifiesExactSQL(t *testing.T) {
+	const sql = "UPDATE items SET name = 'a\\'b' WHERE id = 50"
+	const want = "update items set name=? where id=?"
+	hash := maphash.String(fingerprintRawSeed, sql)
+	var memo fingerprintMemo
+	memo.raw[hash&0xff] = rawFPCache{hash: hash, sql: "DELETE FROM items", out: "delete from items"}
+	for range 2 {
+		if got := FingerprintSQL(sql, &memo); got != want {
+			t.Fatalf("got %q, want %q", got, want)
 		}
 	}
 }
