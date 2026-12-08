@@ -170,8 +170,8 @@ func TestFastWriteJSONScanAllocatesNothing(t *testing.T) {
 
 func assertOracleEvents(t *testing.T, path, schema string, wantError bool) {
 	t.Helper()
-	legacy, wantErr := collectOracleEvents(NewLegacyParserForTest(), path, schema)
-	fast, gotErr := collectOracleEvents(NewParser(), path, schema)
+	legacy, wantErr := collectOracleEvents(t, NewLegacyParserForTest(), path, schema)
+	fast, gotErr := collectOracleEvents(t, NewParser(), path, schema)
 	if (wantErr != nil) != wantError || oracleError(gotErr) != oracleError(wantErr) {
 		t.Fatalf("fast: %v; legacy: %v", gotErr, wantErr)
 	}
@@ -185,7 +185,8 @@ func assertOracleEvents(t *testing.T, path, schema string, wantError bool) {
 	}
 }
 
-func collectOracleEvents(p Parser, path, schema string) ([]RawEvent, error) {
+func collectOracleEvents(t *testing.T, p Parser, path, schema string) ([]RawEvent, error) {
+	t.Helper()
 	if schema != "" {
 		catalog := schemacatalog.New("")
 		catalog.LoadFile(schema)
@@ -209,6 +210,15 @@ func collectOracleEvents(p Parser, path, schema string) ([]RawEvent, error) {
 			raw.RowKeys = nil
 		}
 		raw.FastPKs.Prefix, raw.FastPKs.Values, raw.FastPKs.Signed = "", nil, false
+		// The two decoders may carry an untagged GTID in either form; compare the text.
+		if raw.GTIDSID != "" {
+			if want := model.GTIDText(raw.GTIDSID, raw.GTIDGNO); raw.GTID != "" && raw.GTID != want {
+				t.Fatalf("compact GTID %q disagrees with text %q", want, raw.GTID)
+			} else {
+				raw.GTID = want
+			}
+			raw.GTIDSID, raw.GTIDGNO = "", 0
+		}
 		events = append(events, raw)
 		return nil
 	})

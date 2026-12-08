@@ -2,6 +2,7 @@
 package binlog
 
 import (
+	"bytes"
 	"strings"
 	"unicode/utf8"
 
@@ -28,6 +29,15 @@ func NormalizeRawEvent(raw RawEvent) (*model.NormalizedEvent, error) {
 
 // NormalizeRawEventInto converts a RawEvent into dst and reports whether the event should be kept.
 func NormalizeRawEventInto(raw RawEvent, dst *model.NormalizedEvent) (bool, error) {
+	return normalizeRawEventInto(&raw, dst)
+}
+
+// NormalizeRawEventPtrInto is NormalizeRawEventInto for a reused parser event.
+func NormalizeRawEventPtrInto(raw *RawEvent, dst *model.NormalizedEvent) (bool, error) {
+	return normalizeRawEventInto(raw, dst)
+}
+
+func normalizeRawEventInto(raw *RawEvent, dst *model.NormalizedEvent) (bool, error) {
 	if dst == nil {
 		return false, nil
 	}
@@ -72,7 +82,7 @@ func NormalizeRawEventInto(raw RawEvent, dst *model.NormalizedEvent) (bool, erro
 	}
 }
 
-func fillNormalizedEvent(dst *model.NormalizedEvent, raw RawEvent) {
+func fillNormalizedEvent(dst *model.NormalizedEvent, raw *RawEvent) {
 	*dst = model.NormalizedEvent{
 		Timestamp:         raw.Timestamp,
 		BinlogPath:        raw.BinlogPath,
@@ -84,10 +94,13 @@ func fillNormalizedEvent(dst *model.NormalizedEvent, raw RawEvent) {
 		ServerFlavor:      raw.ServerFlavor,
 		SQLMode:           raw.SQLMode,
 		GTID:              raw.GTID,
+		GTIDSID:           raw.GTIDSID,
+		GTIDGNO:           raw.GTIDGNO,
 		OriginalCommitUs:  raw.OriginalCommitTimestamp,
 		ImmediateCommitUs: raw.ImmediateCommitTimestamp,
 		ThreadID:          raw.ThreadID,
 		XID:               raw.XID,
+		XIDUint:           raw.XIDUint,
 		XAXID:             raw.XAXID,
 		ActorUser:         raw.ActorUser,
 		ActorHost:         raw.ActorHost,
@@ -100,12 +113,13 @@ func fillNormalizedEvent(dst *model.NormalizedEvent, raw RawEvent) {
 		RowKeys:           raw.RowKeys,
 		RowKeysFromSchema: raw.RowKeysFromSchema,
 		FastPKs:           raw.FastPKs,
+		RawQuerySQL:       raw.RawQuerySQL,
 		FlashRows:         raw.FlashRows,
 		RedoRows:          raw.RedoRows,
 	}
 }
 
-func normalizeQueryEventInto(raw RawEvent, dst *model.NormalizedEvent) (bool, error) {
+func normalizeQueryEventInto(raw *RawEvent, dst *model.NormalizedEvent) (bool, error) {
 	query := strings.TrimSpace(raw.Query)
 	xaEventType, xaXID, isXA := parseXAQuery(query)
 	switch {
@@ -275,28 +289,60 @@ func hasWordPrefixFold(sql, word string) bool {
 	return next == ' ' || next == '\t' || next == '\n' || next == '\r'
 }
 
-func normalizeRowsQueryEventInto(raw RawEvent, dst *model.NormalizedEvent) (bool, error) {
+func normalizeRowsQueryEventInto(raw *RawEvent, dst *model.NormalizedEvent) (bool, error) {
 	fillNormalizedEvent(dst, raw)
 	dst.EventType = "ROWS_QUERY"
-
-	sql := raw.QuerySQL
-	if sql == "" {
+	if raw.QuerySQL != "" {
+		setQuerySQL(dst, raw.QuerySQL)
 		return true, nil
 	}
+	if raw.RawQuerySQL != nil {
+		// Mapped bytes stay bytes: the analyzer copies a bounded string only
+		// when a report keeps the statement.
+		dst.RawQuerySQL = raw.RawQuerySQL
+		dst.QueryOriginalBytes = len(raw.RawQuerySQL)
+		dst.QueryTruncated = len(raw.RawQuerySQL) > model.MaxStoredSQLBytes
+		if hasLoadDataPrefixBytes(raw.RawQuerySQL) {
+			dst.Operation = "LOAD_DATA"
+		}
+	}
+	return true, nil
+}
 
-	originalBytes := len(sql)
-	dst.QueryOriginalBytes = originalBytes
-
-	if originalBytes > model.MaxStoredSQLBytes {
-		sql = safeTruncateBytes(sql, model.MaxStoredSQLBytes)
+func setQuerySQL(dst *model.NormalizedEvent, sql string) {
+	dst.QuerySQL = sql
+	dst.QueryOriginalBytes = len(sql)
+	if len(sql) > model.MaxStoredSQLBytes {
+		dst.QuerySQL = safeTruncateBytes(sql, model.MaxStoredSQLBytes)
 		dst.QueryTruncated = true
 	}
-	dst.QuerySQL = sql
-	if hasLoadDataPrefix(sql) {
+	if hasLoadDataPrefix(dst.QuerySQL) {
 		dst.Operation = "LOAD_DATA"
 	}
+}
 
-	return true, nil
+// hasLoadDataPrefixBytes matches hasLoadDataPrefix on mapped bytes.
+func hasLoadDataPrefixBytes(sql []byte) bool {
+	sql = bytes.TrimLeft(sql, " \t\r\n")
+	if !hasWordPrefixBytes(sql, "LOAD") {
+		return false
+	}
+	return hasWordPrefixBytes(bytes.TrimLeft(sql[len("LOAD"):], " \t\r\n"), "DATA")
+}
+
+// hasWordPrefixBytes matches hasWordPrefixFold without building a string.
+func hasWordPrefixBytes(sql []byte, word string) bool {
+	if len(sql) < len(word) || !bytes.EqualFold(sql[:len(word)], []byte(word)) {
+		return false
+	}
+	if len(sql) == len(word) {
+		return true
+	}
+	switch sql[len(word)] {
+	case ' ', '\t', '\n', '\r':
+		return true
+	}
+	return false
 }
 
 func hasLoadDataPrefix(sql string) bool {

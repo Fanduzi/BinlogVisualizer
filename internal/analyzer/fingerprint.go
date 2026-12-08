@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+	"unsafe"
 
 	"binlogviz/internal/model"
 )
@@ -77,6 +78,10 @@ type fpNormalizer struct {
 	used   int
 	depth  int
 	prev   fpKind
+	// fastLists skips a parenthesized list that would collapse to one literal
+	// group anyway, so a long VALUES or IN list costs one scan, not one token
+	// per value. A differential test pins it to the token-by-token output.
+	fastLists bool
 }
 
 // FingerprintSQL normalizes Rows_query text for grouping. It replaces literals,
@@ -91,7 +96,7 @@ func FingerprintSQL(sql string, memos ...*fingerprintMemo) string {
 	}
 	var buf [4096]byte
 	var frames [256]fpFrame
-	p := fpNormalizer{out: buf[:], frames: frames[:]}
+	p := fpNormalizer{out: buf[:], frames: frames[:], fastLists: true}
 	return p.normalize(sql, memo)
 }
 
@@ -101,14 +106,14 @@ func fingerprintLongSQL(sql string, memo *fingerprintMemo) string {
 	if memo == nil {
 		var buf [3 * model.MaxStoredSQLBytes]byte
 		var frames [model.MaxStoredSQLBytes]fpFrame
-		p := fpNormalizer{out: buf[:], frames: frames[:]}
+		p := fpNormalizer{out: buf[:], frames: frames[:], fastLists: true}
 		return p.normalize(sql, nil)
 	}
 	if memo.scratch == nil {
 		memo.scratch = make([]byte, model.MaxStoredSQLBytes)
 		memo.frames = make([]fpFrame, 16)
 	}
-	p := fpNormalizer{out: memo.scratch, frames: memo.frames}
+	p := fpNormalizer{out: memo.scratch, frames: memo.frames, fastLists: true}
 	out := p.normalize(sql, memo)
 	memo.scratch, memo.frames = p.out, p.frames
 	return out
@@ -116,6 +121,13 @@ func fingerprintLongSQL(sql string, memo *fingerprintMemo) string {
 
 func (p *fpNormalizer) normalize(sql string, memo *fingerprintMemo) string {
 	for i := 0; i < len(sql); {
+		if p.fastLists && sql[i] == '(' {
+			if end, ok := scanLiteralList(sql, i); ok {
+				p.literalGroup(sql, i, end)
+				i = end
+				continue
+			}
+		}
 		var tok fpToken
 		tok, i = scanFingerprintToken(sql, i)
 		switch tok.kind.punct {
@@ -522,6 +534,25 @@ func (b *TransactionBuilder) fingerprintSQL(sql string) string {
 	return FingerprintSQL(sql, b.fingerprints)
 }
 
+// fingerprintBytes reads mapped SQL in place. The bytes are a read-only
+// mapping that outlives the call, and the interned result is a copy.
+func (b *TransactionBuilder) fingerprintBytes(raw []byte) string {
+	if b.fingerprints == nil {
+		b.fingerprints = &fingerprintMemo{groups: make(map[uint64][]string)}
+	}
+	if len(raw) == 0 {
+		return ""
+	}
+	return FingerprintSQL(unsafe.String(unsafe.SliceData(raw), len(raw)), b.fingerprints)
+}
+
+func (b *TransactionBuilder) fingerprintStatement(sql string, raw []byte) string {
+	if sql == "" && raw != nil {
+		return b.fingerprintBytes(raw)
+	}
+	return b.fingerprintSQL(sql)
+}
+
 // recordStatementOccurrence folds the retained Rows_query statement into
 // per-transaction fingerprint evidence. The same scoping rules as
 // retainedQuerySQL apply: only inside-window retained row events merge, and a
@@ -530,7 +561,7 @@ func (b *TransactionBuilder) fingerprintSQL(sql string) string {
 // separate ROWS_QUERY events still counts as separate occurrences — then each
 // row event attributes rows and tables to the latest occurrence.
 func (b *TransactionBuilder) recordStatementOccurrence(ev *model.NormalizedEvent) {
-	if b.current.querySQL == "" {
+	if b.current.querySQL == "" && b.current.rawSQL == nil {
 		return
 	}
 	if b.current.emittedStmtSeq != b.current.stmtSeq {
@@ -539,18 +570,27 @@ func (b *TransactionBuilder) recordStatementOccurrence(ev *model.NormalizedEvent
 	}
 	st := &b.current.stmts[len(b.current.stmts)-1]
 	if ev.Schema != "" && ev.Table != "" {
-		st.Tables[ev.Schema+"."+ev.Table] += ev.RowCount
+		st.Tables[b.qualifiedTable(ev.Schema, ev.Table)] += ev.RowCount
 	}
 	st.Rows += ev.RowCount
 }
 
-// stmtSource keeps the bounded SQL a statement sample is formatted from.
+// stmtSource keeps the SQL a statement sample is formatted from: the bounded
+// text, or the mapped bytes copied only when a retained sample needs them.
 type stmtSource struct {
 	sql           string
+	raw           []byte
 	originalBytes int
 }
 
 func (s stmtSource) summary() string {
+	if s.sql == "" && s.raw != nil {
+		qc := model.NewQueryContext(string(s.raw))
+		if qc == nil {
+			return ""
+		}
+		return model.FormatQuerySummary(qc.SQL, qc.OriginalBytes)
+	}
 	return model.FormatQuerySummary(s.sql, s.originalBytes)
 }
 
@@ -569,8 +609,8 @@ func (b *TransactionBuilder) openStatement() {
 	if t.stmts[i].Tables == nil {
 		t.stmts[i].Tables = make(map[string]int, 1)
 	}
-	t.stmts[i].Fingerprint = b.fingerprintSQL(t.querySQL)
-	t.stmtSources = append(t.stmtSources, stmtSource{t.querySQL, t.queryOriginalBytes})
+	t.stmts[i].Fingerprint = b.fingerprintStatement(t.querySQL, t.rawSQL)
+	t.stmtSources = append(t.stmtSources, stmtSource{sql: t.querySQL, raw: t.rawSQL, originalBytes: t.queryOriginalBytes})
 }
 
 func (b *TransactionBuilder) finishTransaction(txn model.Transaction) {

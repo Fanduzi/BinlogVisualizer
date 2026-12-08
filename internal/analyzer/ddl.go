@@ -2,6 +2,7 @@
 package analyzer
 
 import (
+	"bytes"
 	"sort"
 	"strings"
 	"sync"
@@ -561,4 +562,38 @@ func ddlObjectName(sql, operation, object string, d mysqlexpr.Dialect) (string, 
 		}
 		return name.Schema, name.Table
 	}
+}
+
+// materializeRawQuery gives a mapped rows-query its bounded text only when the
+// statement classifier could read it as DDL. Every other rows-query stays
+// zero-copy: analyze uses it as transaction statement context, not as DDL.
+func (a *Analyzer) materializeRawQuery(ev *model.NormalizedEvent) {
+	if ev.RawQuerySQL == nil || ev.QuerySQL != "" {
+		return
+	}
+	if !couldBeDDLBytes(ev.RawQuerySQL) {
+		return
+	}
+	if qc := model.NewQueryContext(string(ev.RawQuerySQL)); qc != nil {
+		ev.QuerySQL = qc.SQL
+	}
+}
+
+// couldBeDDLBytes matches hasSupportedDDLPrefix on the leading keyword without
+// building a string. A false positive only costs one bounded copy.
+func couldBeDDLBytes(sql []byte) bool {
+	sql = bytes.TrimLeft(sql, " \t\r\n")
+	for _, word := range [...]string{"ALTER", "CREATE", "DROP", "TRUNCATE", "RENAME", "GRANT", "REVOKE", "SET"} {
+		if len(sql) < len(word) || !bytes.EqualFold(sql[:len(word)], []byte(word)) {
+			continue
+		}
+		if len(sql) == len(word) {
+			return true
+		}
+		switch sql[len(word)] {
+		case ' ', '\t', '\n', '\r':
+			return true
+		}
+	}
+	return false
 }

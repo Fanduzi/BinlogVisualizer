@@ -40,7 +40,7 @@ func (a *Analyzer) gtidGroupFor(key string) *gtidGroup {
 // from the opener; the thread stage may hold a pre-attribution GTID event in
 // its group's slot instead of aggregating (ADR 0027), so retained only marks
 // when the event was actually aggregated.
-func (a *Analyzer) retainSelectedGroupEvent(ev model.NormalizedEvent) error {
+func (a *Analyzer) retainSelectedGroupEvent(ev *model.NormalizedEvent) error {
 	var group *gtidGroup
 	if a.opts.HasGTIDSelectors() {
 		group = a.gtidGroupFor(ev.TxnKey)
@@ -96,7 +96,7 @@ func (a *Analyzer) threadGroupFor(key string) *threadGroup {
 // retainThreadSelected is the thread-id stage of the group-selector leaf: it
 // aggregates one in-window event the selector keeps and reports whether
 // anything aggregated. With no thread selector it is a pass-through.
-func (a *Analyzer) retainThreadSelected(ev model.NormalizedEvent) (bool, error) {
+func (a *Analyzer) retainThreadSelected(ev *model.NormalizedEvent) (bool, error) {
 	if !a.opts.HasThreadIDSelector() {
 		return true, a.aggregateRetainedEvent(ev)
 	}
@@ -108,7 +108,7 @@ func (a *Analyzer) retainThreadSelected(ev model.NormalizedEvent) (bool, error) 
 // a pending group holds them; any other event while still unattributed marks
 // the group undecidable — matched=false — and the drain guard fails if the
 // finalized transaction disagrees.
-func (a *Analyzer) retainThreadEvent(ev model.NormalizedEvent) (bool, error) {
+func (a *Analyzer) retainThreadEvent(ev *model.NormalizedEvent) (bool, error) {
 	g := a.threadGroupFor(ev.TxnKey)
 	if g == nil {
 		return false, nil
@@ -123,7 +123,7 @@ func (a *Analyzer) retainThreadEvent(ev model.NormalizedEvent) (bool, error) {
 		return true, a.aggregateRetainedEvent(ev)
 	}
 	if ev.EventType == "GTID" && len(g.held) < threadIDHeldLimit {
-		g.held = append(g.held, ev)
+		g.held = append(g.held, *ev)
 		return false, nil
 	}
 	g.decided = true // event arrived with no attribution: undecidable
@@ -155,8 +155,8 @@ func (a *Analyzer) threadSelectedDiverted(key string) (bool, error) {
 func (a *Analyzer) flushThreadHeld(g *threadGroup) error {
 	held := g.held
 	g.held = nil
-	for _, ev := range held {
-		if err := a.aggregateRetainedEvent(ev); err != nil {
+	for i := range held {
+		if err := a.aggregateRetainedEvent(&held[i]); err != nil {
 			return err
 		}
 	}

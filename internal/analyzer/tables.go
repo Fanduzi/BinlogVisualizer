@@ -4,6 +4,7 @@ package analyzer
 import (
 	"maps"
 	"sort"
+	"strconv"
 	"time"
 
 	"binlogviz/internal/model"
@@ -281,6 +282,10 @@ type txnDetails struct {
 	tables     map[tableIdentity]int
 	operations map[string]int
 	query      model.QueryContext
+	rawSQL     []byte
+	gtidSID    string
+	gtidGNO    int64
+	xidUint    uint64
 	replay     model.TransactionReplaySpan
 	sources    []stmtSource
 }
@@ -291,6 +296,10 @@ func (t *inFlightTxn) details() txnDetails {
 		tables:     t.tables,
 		operations: t.operations,
 		query:      model.QueryContext{SQL: t.retainedQuerySQL, Truncated: t.retainedQueryTruncated, OriginalBytes: t.retainedQueryOriginalBytes},
+		rawSQL:     t.retainedQueryRaw,
+		gtidSID:    t.gtidSID,
+		gtidGNO:    t.gtidGNO,
+		xidUint:    t.xidUint,
 		sources:    t.stmtSources,
 	}
 	if t.completeness() != model.TransactionUnknown && t.fullPositionStart > 0 &&
@@ -310,14 +319,29 @@ func (d *txnDetails) materialize(txn model.Transaction, tables map[string]int) m
 	if txn.TxnKey == "" {
 		txn.TxnKey = txnKey(d.seq)
 	}
+	if txn.GTID == "" && d.gtidSID != "" {
+		txn.GTID = model.GTIDText(d.gtidSID, d.gtidGNO)
+	}
+	if txn.XID == "" && d.xidUint != 0 {
+		txn.XID = strconv.FormatUint(d.xidUint, 10)
+	}
 	txn.Tables = tables
 	txn.Operations = maps.Clone(d.operations)
-	txn.QueryContext = model.NewQueryContextFromNormalized(d.query.SQL, d.query.Truncated, d.query.OriginalBytes)
+	txn.QueryContext = d.queryContext()
 	if d.replay.BinlogPathStart != "" {
 		span := d.replay
 		txn.FullReplaySpan = &span
 	}
 	return txn
+}
+
+// queryContext completes the stored statement: the text when the event carried
+// it, or a bounded copy of the mapped bytes the transaction retained.
+func (d *txnDetails) queryContext() *model.QueryContext {
+	if d.query.SQL != "" || d.rawSQL == nil {
+		return model.NewQueryContextFromNormalized(d.query.SQL, d.query.Truncated, d.query.OriginalBytes)
+	}
+	return model.NewQueryContext(string(d.rawSQL))
 }
 
 func (b *TransactionBuilder) recycleTxnMaps(d txnDetails) {

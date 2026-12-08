@@ -20,12 +20,16 @@ type NormalizedEvent struct {
 	// bytes). Zero means the event did not carry it. ANSI_QUOTES is bit 4.
 	SQLMode uint64
 	GTID    string
+	// GTIDSID and GTIDGNO carry an untagged MySQL GTID without formatting it.
+	GTIDSID string
+	GTIDGNO int64
 	// OriginalCommitUs and ImmediateCommitUs are MySQL 8 GTID commit timestamps
 	// in microseconds since the Unix epoch. Zero means the event did not carry them.
 	OriginalCommitUs  uint64
 	ImmediateCommitUs uint64
 	ThreadID          uint32
 	XID               string
+	XIDUint           uint64
 	ActorUser         string
 	ActorHost         string
 	Schema            string
@@ -38,6 +42,7 @@ type NormalizedEvent struct {
 	RowCount           int
 	KeyStatus          string // has_pk, no_pk, or unknown; set on ROW events from TABLE_MAP metadata
 	QuerySQL           string // Original SQL from Rows_query_log_event (bounded)
+	RawQuerySQL        []byte // Read-only mapped SQL, valid until the owning MappedFile closes
 	QueryTruncated     bool   // True if QuerySQL was truncated
 	QueryOriginalBytes int    // Original SQL byte count before truncation
 	RowImages          []RowImage
@@ -58,6 +63,8 @@ type NormalizedEvent struct {
 	// open transaction group. The parser leaves them empty. TxnStartPos is
 	// the group's first event (the GTID event when one exists).
 	TxnGTID      string
+	TxnGTIDSID   string
+	TxnGTIDGNO   int64
 	TxnStartPath string
 	TxnStartPos  int64
 	// HoldingGTID, HoldingStartPath, and HoldingStartPos are set by the

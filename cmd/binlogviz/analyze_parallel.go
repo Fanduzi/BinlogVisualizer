@@ -40,6 +40,11 @@ func (b *orderedParseBatch) release() {
 }
 
 func parseFilesWithProgressParallelOrdered(paths []string, parser binlog.ProgressParser, workerCount int, onProgress func(binlog.ParseProgress), handler func(binlog.RawEvent) error) error {
+	// A batch holds events until the ordered reader delivers it, so a
+	// multi-file read must not share one.
+	if reuse, ok := parser.(binlog.EventReuseParser); ok && len(paths) > 1 {
+		reuse.SetEventReuse(false)
+	}
 	if len(paths) <= 1 {
 		return parser.ParseFilesWithProgress(paths, onProgress, handler)
 	}

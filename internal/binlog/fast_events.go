@@ -8,20 +8,55 @@ import (
 
 	"github.com/go-mysql-org/go-mysql/mysql"
 	"github.com/go-mysql-org/go-mysql/replication"
+
+	"binlogviz/internal/model"
 )
 
+// fastAnalyze decodes the event kinds analyze reads without go-mysql.
+// One reader owns one instance, so its event and key scratch can be reused.
+// reuse stays off for a consumer that keeps the event past the callback, and
+// mapped stays off when the mapped bytes can be unmapped before the consumer
+// materializes what it retained.
 type fastAnalyze struct {
 	emit       func(replication.EventHeader, RawEvent) error
+	emitPtr    func(replication.EventHeader, *RawEvent) error
 	schema     FlashSchemaResolver
 	schemaKeys map[string]definitionKey
 	tableNames map[uint64]cachedTableName
 	sids       map[[16]byte]string
+	reuse      bool
+	mapped     bool
+	event      RawEvent
+}
+
+// resetEvent clears the fields one event may set and keeps the row-key scratch.
+func (f *fastAnalyze) resetEvent() *RawEvent {
+	ev := &f.event
+	keys, pks := ev.RowKeys[:0], ev.FastPKs.Values[:0]
+	*ev = RawEvent{RowKeys: keys, FastPKs: model.IntegerRowKeys{Values: pks}}
+	return ev
 }
 
 // dispatchFast returns false for events that need go-mysql. A handled event
 // with no raw kind names an inactive table and is skipped, as in Tier 2.
 func (r *eventReader) dispatchFast(eventType replication.EventType, frame, body []byte) (bool, error) {
-	raw, handled, err := r.fastFields(eventType, body)
+	if r.fast.emitPtr != nil {
+		raw, handled, err := r.resetFastEvent(eventType, body)
+		if err != nil || !handled {
+			return handled, err
+		}
+		if raw.EventType == "" {
+			*r.consumed += int64(len(frame))
+			return true, nil
+		}
+		var header replication.EventHeader
+		if err := header.Decode(frame); err != nil {
+			return false, nil
+		}
+		return true, r.fast.emitPtr(header, raw)
+	}
+	var raw RawEvent
+	handled, err := r.fastFieldsInto(&raw, eventType, body)
 	if err != nil || !handled {
 		return handled, err
 	}
@@ -36,39 +71,10 @@ func (r *eventReader) dispatchFast(eventType replication.EventType, frame, body 
 	return true, r.fast.emit(header, raw)
 }
 
-func (r *eventReader) fastFields(eventType replication.EventType, body []byte) (RawEvent, bool, error) {
-	switch eventType {
-	case replication.XID_EVENT:
-		if len(body) < 8 {
-			break
-		}
-		raw := RawEvent{EventType: kindXID}
-		if xid := binary.LittleEndian.Uint64(body); xid != 0 {
-			raw.XID = strconv.FormatUint(xid, 10)
-		}
-		return raw, true, nil
-	case replication.GTID_EVENT, replication.ANONYMOUS_GTID_EVENT:
-		raw, ok := r.fast.gtid(eventType, body)
-		return raw, ok, nil
-	case replication.QUERY_EVENT:
-		raw, ok := fastQuery(body)
-		return raw, ok, nil
-	case replication.ROWS_QUERY_EVENT:
-		if len(body) > 0 {
-			return RawEvent{EventType: kindRowsQuery, QuerySQL: string(body[1:])}, true, nil
-		}
-	case replication.TABLE_MAP_EVENT:
-		if id, cached, ok := r.lookupTableMap(body); ok {
-			(*r.activeMaps)[id] = cached.event
-			r.fast.tableNames[id] = cached.name
-			return RawEvent{EventType: kindTableMap, Schema: cached.name.schema, Table: cached.name.table, KeyStatus: cached.name.keyStatus}, true, nil
-		}
-	case replication.WRITE_ROWS_EVENTv1, replication.WRITE_ROWS_EVENTv2,
-		replication.UPDATE_ROWS_EVENTv1, replication.UPDATE_ROWS_EVENTv2,
-		replication.DELETE_ROWS_EVENTv1, replication.DELETE_ROWS_EVENTv2:
-		return r.fastRows(eventType, body)
-	}
-	return RawEvent{}, false, nil
+func (r *eventReader) resetFastEvent(eventType replication.EventType, body []byte) (*RawEvent, bool, error) {
+	ev := r.fast.resetEvent()
+	handled, err := r.fastFieldsInto(ev, eventType, body)
+	return ev, handled, err
 }
 
 func (r *eventReader) lookupTableMap(body []byte) (uint64, cachedTableMap, bool) {
@@ -80,33 +86,80 @@ func (r *eventReader) lookupTableMap(body []byte) (uint64, cachedTableMap, bool)
 	return id, cached, ok && bytes.Equal(body, cached.rawBody)
 }
 
-func (f *fastAnalyze) gtid(eventType replication.EventType, body []byte) (RawEvent, bool) {
+func (r *eventReader) fastFieldsInto(ev *RawEvent, eventType replication.EventType, body []byte) (bool, error) {
+	switch eventType {
+	case replication.XID_EVENT:
+		if len(body) < 8 {
+			break
+		}
+		ev.EventType = kindXID
+		if xid := binary.LittleEndian.Uint64(body); xid != 0 && r.fast.reuse {
+			ev.XIDUint = xid
+		} else if xid != 0 {
+			ev.XID = strconv.FormatUint(xid, 10)
+		}
+		return true, nil
+	case replication.GTID_EVENT, replication.ANONYMOUS_GTID_EVENT:
+		return r.fast.gtid(eventType, body, ev), nil
+	case replication.QUERY_EVENT:
+		return fastQuery(body, ev), nil
+	case replication.ROWS_QUERY_EVENT:
+		if len(body) > 0 {
+			ev.EventType = kindRowsQuery
+			if r.fast.mapped {
+				ev.RawQuerySQL = body[1:]
+			} else {
+				ev.QuerySQL = string(body[1:])
+			}
+			return true, nil
+		}
+	case replication.TABLE_MAP_EVENT:
+		if id, cached, ok := r.lookupTableMap(body); ok {
+			(*r.activeMaps)[id] = cached.event
+			r.fast.tableNames[id] = cached.name
+			ev.EventType = kindTableMap
+			ev.Schema, ev.Table, ev.KeyStatus = cached.name.schema, cached.name.table, cached.name.keyStatus
+			return true, nil
+		}
+	case replication.WRITE_ROWS_EVENTv1, replication.WRITE_ROWS_EVENTv2,
+		replication.UPDATE_ROWS_EVENTv1, replication.UPDATE_ROWS_EVENTv2,
+		replication.DELETE_ROWS_EVENTv1, replication.DELETE_ROWS_EVENTv2:
+		return r.fastRows(eventType, body, ev)
+	}
+	return false, nil
+}
+
+func (f *fastAnalyze) gtid(eventType replication.EventType, body []byte, raw *RawEvent) bool {
 	const gnoAt = 1 + replication.SidLength
 	const fixed = gnoAt + 8
 	if len(body) < fixed {
-		return RawEvent{}, false
+		return false
 	}
-	raw := RawEvent{EventType: canonicalEventType(eventType)}
-	if !readGTIDTimestamps(&raw, body[fixed:]) {
-		return RawEvent{}, false
+	raw.EventType = canonicalEventType(eventType)
+	if !readGTIDTimestamps(raw, body[fixed:]) {
+		return false
 	}
-	if eventType == replication.GTID_EVENT {
-		gno := int64(binary.LittleEndian.Uint64(body[gnoAt:]))
-		if gno <= 0 || gno == int64(^uint64(0)>>1) {
-			return RawEvent{}, false
-		}
-		sid := [16]byte(body[1:gnoAt])
-		name, ok := f.sids[sid]
-		if !ok {
-			name = formatSID(sid)
-			f.sids[sid] = name
-		}
-		var scratch [64]byte
-		text := append(scratch[:0], name...)
-		text = append(text, ':')
-		raw.GTID = string(strconv.AppendInt(text, gno, 10))
+	if eventType != replication.GTID_EVENT {
+		return true
 	}
-	return raw, true
+	gno := int64(binary.LittleEndian.Uint64(body[gnoAt:]))
+	if gno <= 0 || gno == int64(^uint64(0)>>1) {
+		return false
+	}
+	sid := [16]byte(body[1:gnoAt])
+	name, ok := f.sids[sid]
+	if !ok {
+		name = formatSID(sid)
+		f.sids[sid] = name
+	}
+	// One form or the other: the text for a consumer outside the analyze
+	// engine, the pair for the engine that formats it only when it is needed.
+	if f.reuse {
+		raw.GTIDSID, raw.GTIDGNO = name, gno
+	} else {
+		raw.GTID = model.GTIDText(name, gno)
+	}
+	return true
 }
 
 func formatSID(sid [16]byte) string {
@@ -154,12 +207,14 @@ func readGTIDTimestamps(raw *RawEvent, ext []byte) bool {
 	return true
 }
 
-func fastQuery(body []byte) (RawEvent, bool) {
+func fastQuery(body []byte, raw *RawEvent) bool {
 	statusEnd, schemaEnd, ok := queryOffsets(body)
 	if !ok {
-		return RawEvent{}, false
+		return false
 	}
-	raw := RawEvent{EventType: kindQuery, ThreadID: binary.LittleEndian.Uint32(body), Schema: string(body[statusEnd:schemaEnd])}
+	raw.EventType = kindQuery
+	raw.ThreadID = binary.LittleEndian.Uint32(body)
+	raw.Schema = string(body[statusEnd:schemaEnd])
 	raw.ActorUser, raw.ActorHost, raw.SQLMode = queryEventActor(body[13:statusEnd])
 	query := body[schemaEnd+1:]
 	switch string(query) {
@@ -172,7 +227,7 @@ func fastQuery(body []byte) (RawEvent, bool) {
 	default:
 		raw.Query = stripLeadingSQLComments(string(query))
 	}
-	return raw, true
+	return true
 }
 
 func queryOffsets(body []byte) (statusEnd, schemaEnd int, ok bool) {

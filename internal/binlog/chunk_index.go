@@ -261,9 +261,11 @@ func (s *chunkBoundary) closeTxn() {
 	s.inTxn, s.explicit, s.seenGTID = false, false, false
 }
 
-// ParseMappedChunk has a worker-local reader, table maps and schema and SID caches.
-func ParseMappedChunk(mf *MappedFile, chunk FileChunk, schema FlashSchemaResolver, handler func(RawEvent) error) error {
-	p := &parser{nativeAnalyze: true, flashSchema: schema}
+// ParseMappedChunkPtr reads one chunk with a worker-local reader, table maps and
+// schema and SID caches. The handler must finish with the event before it
+// returns: the worker shares one event and one row-key scratch.
+func ParseMappedChunkPtr(mf *MappedFile, chunk FileChunk, schema FlashSchemaResolver, handler func(*RawEvent) error) error {
+	p := &parser{nativeAnalyze: true, flashSchema: schema, reuseEvents: true}
 	bp, fault := p.newEventParser()
 	format := ""
 	if !chunk.IsFirst {
@@ -273,7 +275,7 @@ func ParseMappedChunk(mf *MappedFile, chunk FileChunk, schema FlashSchemaResolve
 	if schema != nil {
 		schemaKeys = make(map[string]definitionKey)
 	}
-	return p.decodeFile(mf.path, chunk.Start, false, format, nil, schemaKeys, make(map[[16]byte]string), handler,
+	return p.decodeFile(mf.path, chunk.Start, false, format, nil, schemaKeys, make(map[[16]byte]string), true, handler,
 		func(consumed *int64, inHandler *bool, onEvent replication.OnEventFunc, fast *fastAnalyze) error {
 			r := &eventReader{bp: bp, mapped: mf.data, size: chunk.End, path: mf.path, consumed: consumed, fault: fault, fast: fast}
 			return guardFileDecode(mf.path, consumed, inHandler, func() error {

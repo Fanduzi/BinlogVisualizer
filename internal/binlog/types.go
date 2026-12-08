@@ -20,11 +20,14 @@ type RawEvent struct {
 	Table         string
 	Query         string // SQL query for QUERY events (e.g., BEGIN, COMMIT)
 	QuerySQL      string // Original SQL from Rows_query_log_event (when binlog_rows_query_log_events=ON)
+	RawQuerySQL   []byte // Read-only mapped SQL, valid until the owning MappedFile closes.
 	ServerID      uint32 // Event-header server ID; zero means unavailable.
 	ServerVersion string // Format Description server version, when the event carries one.
 	ServerFlavor  string // mysql or mariadb, derived from ServerVersion when available.
 	SQLMode       uint64 // Query-event sql_mode (Q_SQL_MODE_CODE). Zero means it was not carried.
 	GTID          string
+	GTIDSID       string
+	GTIDGNO       int64
 	// OriginalCommitTimestamp and ImmediateCommitTimestamp are MySQL 8 GTID
 	// commit times in microseconds since the Unix epoch. Zero means the event
 	// did not carry them (MySQL 5.7, MariaDB, or a zero timestamp).
@@ -32,6 +35,7 @@ type RawEvent struct {
 	ImmediateCommitTimestamp uint64
 	ThreadID                 uint32
 	XID                      string // Decimal transaction XID; empty means unavailable.
+	XIDUint                  uint64
 	XAXID                    string // SQL-form XA identifier; empty means unavailable.
 	ActorUser                string
 	ActorHost                string
@@ -64,6 +68,13 @@ type RawEvent struct {
 type Parser interface {
 	// ParseFiles reads one or more binlog files and calls handler for each event.
 	ParseFiles(paths []string, handler func(RawEvent) error) error
+}
+
+// EventReuseParser is implemented by parsers whose event may be reused after
+// the handler returns. A consumer turns it on only while it handles each event
+// before the next one arrives.
+type EventReuseParser interface {
+	SetEventReuse(on bool)
 }
 
 // ParseProgress reports file-relative parse progress for a specific input path occurrence.

@@ -236,15 +236,19 @@ func (a *ReportAggregator) consumeTransaction(txn model.Transaction, pending *tx
 		seq = pending.seq
 		txn.Tables = a.borrowTableRows(pending.tables)
 		txn.Operations = pending.operations
-		if pending.query.SQL != "" {
+		if pending.query.SQL != "" || pending.rawSQL != nil {
 			txn.QueryContext = &pending.query
 		}
 	}
-	a.applyDelay.add(txn, a.opts.TopTransactions)
+	sid, gno := "", int64(0)
+	if pending != nil {
+		sid, gno = pending.gtidSID, pending.gtidGNO
+	}
+	a.applyDelay.add(txn, sid, gno, a.opts.TopTransactions)
 	a.threads.add(txn)
 	a.totalTransactions++
 	a.totalRows += txn.TotalRows
-	if txn.QueryContext != nil && txn.QueryContext.SQL != "" {
+	if txn.QueryContext != nil && (txn.QueryContext.SQL != "" || (pending != nil && pending.rawSQL != nil)) {
 		a.sqlContextAvailable = true
 	}
 	a.consumeProvenance(txn.ServerID, txn.ServerVersion, txn.ServerFlavor)
@@ -260,7 +264,7 @@ func (a *ReportAggregator) consumeTransaction(txn model.Transaction, pending *tx
 	}
 	a.durations.add(txn.Duration)
 	a.txnSize.add(txn)
-	p := a.consumePattern(txn)
+	p := a.consumePattern(txn, pending)
 	large := exceedsLargeTransaction(txn, a.opts)
 	rank := txnRank{txn: txn, seq: seq}
 	if large || a.acceptsTransaction(rank, p.PatternKey) {
@@ -684,7 +688,7 @@ func appendPatternNames(dst []byte, names []string) []byte {
 	return dst
 }
 
-func (a *ReportAggregator) consumePattern(txn model.Transaction) *model.PatternStats {
+func (a *ReportAggregator) consumePattern(txn model.Transaction, pending *txnDetails) *model.PatternStats {
 	p := a.patternFor(txn)
 	p.TotalRows += txn.TotalRows
 	p.TxnCount++
@@ -696,6 +700,11 @@ func (a *ReportAggregator) consumePattern(txn model.Transaction) *model.PatternS
 		p.Operations[k] += v
 	}
 	if p.SampleQuerySummary == "" {
+		if txn.QueryContext == nil || txn.QueryContext.SQL == "" {
+			if pending != nil {
+				txn.QueryContext = pending.queryContext()
+			}
+		}
 		materializeQuerySummary(&txn)
 		if strings.TrimSpace(txn.QuerySummary) != "" {
 			p.SampleQuerySummary = txn.QuerySummary

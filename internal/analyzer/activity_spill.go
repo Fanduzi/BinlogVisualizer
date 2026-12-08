@@ -199,14 +199,21 @@ func (s *activityStore) addRows(id tableIdentity, minute time.Time, rows int) {
 }
 
 func (s *activityStore) touch(minute time.Time, id tableIdentity) *actRec {
+	return s.touchNanos(minute.UTC().UnixNano(), s.idOf(id))
+}
+
+// touchNanos is touch for a caller that already resolved the local table id.
+func (s *activityStore) touchNanos(minute int64, id uint32) *actRec {
 	if s.err != nil {
 		return nil
 	}
-	key := cellKey{min: minute.UTC().UnixNano(), id: s.idOf(id)}
+	key := cellKey{min: minute, id: id}
 	if rec := s.buf[key]; rec != nil {
 		return rec
 	}
-	if !s.noSpill && len(s.buf)*actRecSize > spillResidentBytes {
+	// The buffer cap bounds a series that has to spill. One that still fits
+	// the inline report stays in its map instead of making the round trip.
+	if !s.noSpill && s.n > s.limit && len(s.buf)*actRecSize > spillResidentBytes {
 		if err := s.flushBuffer(); err != nil {
 			if isSpillRead(err) {
 				s.err = err
@@ -242,6 +249,11 @@ func (s *activityStore) flushAll() {
 		if err := s.recall(); err != nil {
 			s.err = err
 		}
+		return
+	}
+	// A series that still fits the inline report stays in its map: write,
+	// read back and index would only rebuild the state it already holds.
+	if s.file == nil && len(s.runs) == 0 && s.n <= s.limit {
 		return
 	}
 	if err := s.flushBuffer(); err != nil {
@@ -727,7 +739,7 @@ func (s *activityStore) loadMem() error {
 		sort.Slice(recs, func(i, j int) bool { return recs[i].id < recs[j].id })
 		s.mem[min] = recs
 	}
-	s.buf = map[cellKey]*actRec{}
+	clear(s.buf)
 	return nil
 }
 
@@ -884,35 +896,4 @@ func (r actRec) hasActivity() bool {
 func isSpillRead(err error) bool {
 	var spill *SpillReadError
 	return errors.As(err, &spill)
-}
-
-func putDisk(b []byte, min int64, r actRec) {
-	binary.LittleEndian.PutUint64(b[0:8], uint64(min))
-	putRec(b[8:], r)
-}
-
-func putRec(b []byte, r actRec) {
-	binary.LittleEndian.PutUint32(b[0:4], r.id)
-	binary.LittleEndian.PutUint64(b[4:12], r.tableRows)
-	binary.LittleEndian.PutUint64(b[12:20], r.rows)
-	binary.LittleEndian.PutUint64(b[20:28], r.insertRows)
-	binary.LittleEndian.PutUint64(b[28:36], r.updateRows)
-	binary.LittleEndian.PutUint64(b[36:44], r.deleteRows)
-	binary.LittleEndian.PutUint64(b[44:52], r.events)
-	binary.LittleEndian.PutUint64(b[52:60], r.ddl)
-	binary.LittleEndian.PutUint64(b[60:68], r.bytes)
-}
-
-func takeRec(b []byte) actRec {
-	return actRec{
-		id:         binary.LittleEndian.Uint32(b[0:4]),
-		tableRows:  binary.LittleEndian.Uint64(b[4:12]),
-		rows:       binary.LittleEndian.Uint64(b[12:20]),
-		insertRows: binary.LittleEndian.Uint64(b[20:28]),
-		updateRows: binary.LittleEndian.Uint64(b[28:36]),
-		deleteRows: binary.LittleEndian.Uint64(b[36:44]),
-		events:     binary.LittleEndian.Uint64(b[44:52]),
-		ddl:        binary.LittleEndian.Uint64(b[52:60]),
-		bytes:      binary.LittleEndian.Uint64(b[60:68]),
-	}
 }
