@@ -16,7 +16,7 @@ import (
 	"binlogviz/internal/model"
 )
 
-func captureRowImages(ev *replication.RowsEvent, kind, schema, table string, resolver FlashSchemaResolver) ([]model.RowImage, int) {
+func captureRowImages(ev *replication.RowsEvent, kind, schema, table string, resolver FlashSchemaResolver, signedness ...map[int]bool) ([]model.RowImage, int) {
 	if ev == nil || len(ev.Rows) == 0 {
 		return nil, 0
 	}
@@ -49,7 +49,9 @@ func captureRowImages(ev *replication.RowsEvent, kind, schema, table string, res
 		}
 	}
 	var unsigned map[int]bool
-	if ev.Table != nil {
+	if len(signedness) > 0 {
+		unsigned = signedness[0]
+	} else {
 		unsigned = unsignedMap(ev.Table)
 	}
 	keep := logical
@@ -325,11 +327,17 @@ type pkMeta struct {
 }
 
 func pkMetaFrom(table *replication.TableMapEvent) pkMeta {
-	if table == nil || len(table.PrimaryKey) == 0 || len(table.ColumnName) != int(table.ColumnCount) {
+	if table == nil || len(table.PrimaryKey) == 0 {
+		return pkMeta{}
+	}
+	return pkMetaWithSignedness(table, unsignedMap(table))
+}
+
+func pkMetaWithSignedness(table *replication.TableMapEvent, unsigned map[int]bool) pkMeta {
+	if len(table.PrimaryKey) == 0 || len(table.ColumnName) != int(table.ColumnCount) {
 		return pkMeta{}
 	}
 	names := table.ColumnNameString()
-	unsigned := unsignedMap(table)
 	meta := pkMeta{
 		indexes: make([]int, 0, len(table.PrimaryKey)),
 		names:   make([]string, 0, len(table.PrimaryKey)),

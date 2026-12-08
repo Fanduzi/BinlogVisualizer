@@ -2,6 +2,7 @@
 package binlog
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/binary"
 	"fmt"
@@ -9,7 +10,10 @@ import (
 	"io"
 	"math/bits"
 	"os"
+	"reflect"
+	"strings"
 
+	"github.com/go-mysql-org/go-mysql/mysql"
 	"github.com/go-mysql-org/go-mysql/replication"
 )
 
@@ -55,12 +59,19 @@ func readEvents(bp *replication.BinlogParser, path string, offset int64, consume
 	if fault == nil {
 		fault = &rowsFault{}
 	}
-	r := &eventReader{bp: bp, f: f, size: size, path: path, consumed: consumed, fault: fault}
+	reader := bufio.NewReaderSize(f, 4<<20)
+	r := &eventReader{bp: bp, reader: reader, size: size, path: path, consumed: consumed, fault: fault}
 	if offset > binlogMagicSize {
 		// The Format Description is always read first, as go-mysql does.
+		*consumed = binlogMagicSize
 		if _, err := r.next(binlogMagicSize, onEvent); err != nil {
 			return err
 		}
+		if _, err := f.Seek(offset, io.SeekStart); err != nil {
+			return err
+		}
+		reader.Reset(f)
+		*consumed = offset
 	} else {
 		offset = binlogMagicSize
 	}
@@ -78,14 +89,23 @@ func readEvents(bp *replication.BinlogParser, path string, offset int64, consume
 }
 
 type eventReader struct {
-	bp       *replication.BinlogParser
-	f        *os.File
-	size     int64
-	path     string
-	consumed *int64
-	fault    *rowsFault
-	alg      replication.BinlogChecksum
-	fde      []byte
+	bp          *replication.BinlogParser
+	reader      *bufio.Reader
+	header      [replication.EventHeaderSize]byte
+	size        int64
+	path        string
+	consumed    *int64
+	fault       *rowsFault
+	alg         replication.BinlogChecksum
+	fde         []byte
+	tableIDSize int
+	tableMaps   map[uint64]cachedTableMap
+	activeMaps  *map[uint64]*replication.TableMapEvent
+}
+
+type cachedTableMap struct {
+	rawBody []byte
+	event   *replication.TableMapEvent
 }
 
 // next reads, checks and dispatches the event at pos. It returns the event
@@ -96,11 +116,13 @@ func (r *eventReader) next(pos int64, onEvent replication.OnEventFunc) (int64, e
 	if left < replication.EventHeaderSize {
 		return 0, nil
 	}
-	header := make([]byte, replication.EventHeaderSize)
-	if _, err := r.f.ReadAt(header, pos); err != nil {
+	if _, err := io.ReadFull(r.reader, r.header[:]); err != nil {
+		if err == io.ErrUnexpectedEOF {
+			err = io.EOF
+		}
 		return 0, err
 	}
-	eventSize := int64(binary.LittleEndian.Uint32(header[eventSizeOffset:]))
+	eventSize := int64(binary.LittleEndian.Uint32(r.header[eventSizeOffset:]))
 	if eventSize < replication.EventHeaderSize {
 		return 0, fmt.Errorf("invalid event header, event size is %d, too small", eventSize)
 	}
@@ -108,8 +130,13 @@ func (r *eventReader) next(pos int64, onEvent replication.OnEventFunc) (int64, e
 		// Never allocate more than the file still holds.
 		return 0, fmt.Errorf("get event err %v, need %d but got %d", io.EOF, eventSize-replication.EventHeaderSize, left-replication.EventHeaderSize)
 	}
+	// Decoded events and captured row data can keep slices into this frame.
 	raw := make([]byte, eventSize)
-	if _, err := r.f.ReadAt(raw, pos); err != nil {
+	copy(raw, r.header[:])
+	if _, err := io.ReadFull(r.reader, raw[replication.EventHeaderSize:]); err != nil {
+		if err == io.ErrUnexpectedEOF {
+			err = io.EOF
+		}
 		return 0, err
 	}
 	return r.dispatch(raw, onEvent)
@@ -124,13 +151,16 @@ func (r *eventReader) dispatch(raw []byte, onEvent replication.OnEventFunc) (int
 		return &CorruptEventError{Path: r.path, Offset: *r.consumed, Cause: cause}
 	}
 	eventType := replication.EventType(raw[4])
+	var fde *replication.FormatDescriptionEvent
 	if eventType == replication.FORMAT_DESCRIPTION_EVENT {
-		fde := &replication.FormatDescriptionEvent{}
+		if r.reader == nil {
+			raw = bytes.Clone(raw)
+		}
+		fde = &replication.FormatDescriptionEvent{}
 		if err := fde.Decode(raw[replication.EventHeaderSize:]); err != nil {
 			return 0, corrupt("format description: " + err.Error())
 		}
 		r.alg = fde.ChecksumAlgorithm
-		r.fde = raw
 	}
 	body := raw[replication.EventHeaderSize:]
 	if r.alg == replication.BINLOG_CHECKSUM_ALG_CRC32 {
@@ -142,7 +172,13 @@ func (r *eventReader) dispatch(raw []byte, onEvent replication.OnEventFunc) (int
 	if err := checkEventBounds(eventType, body); err != nil {
 		return 0, corrupt(err.Error())
 	}
-	if eventType == replication.TRANSACTION_PAYLOAD_EVENT {
+	switch eventType {
+	case replication.FORMAT_DESCRIPTION_EVENT:
+		r.fde = raw
+		r.resetTableMaps(fde)
+	case replication.ROTATE_EVENT:
+		clear(r.tableMaps)
+	case replication.TRANSACTION_PAYLOAD_EVENT:
 		// Checked here as a bounded stream; go-mysql would decompress the
 		// frame with no limit and keep every inner event. The consumer
 		// walks the inner events through payload.each.
@@ -162,14 +198,21 @@ func (r *eventReader) dispatch(raw []byte, onEvent replication.OnEventFunc) (int
 		}
 	}
 	r.fault.err = nil
-	ev, err := r.bp.Parse(raw)
+	var ev *replication.BinlogEvent
+	var err error
+	if eventType == replication.TABLE_MAP_EVENT && r.tableIDSize > 0 && len(body) >= r.tableIDSize {
+		ev, err = r.parseTableMap(raw, body)
+	} else {
+		ev, err = r.bp.Parse(raw)
+	}
 	if err != nil {
 		// go-mysql flattens decoder errors into text, so the rows check
 		// reports through fault instead.
 		if r.fault.err != nil {
 			return 0, corrupt(r.fault.err.Error())
 		}
-		if err.Error() == missingTableMap {
+		if decodeErr, ok := err.(*replication.EventError); ok && strings.HasSuffix(decodeErr.Err, missingTableMap) {
+			*r.consumed += eventSize
 			return eventSize, nil
 		}
 		return 0, err
@@ -178,6 +221,47 @@ func (r *eventReader) dispatch(raw []byte, onEvent replication.OnEventFunc) (int
 		return 0, err
 	}
 	return eventSize, nil
+}
+
+func (r *eventReader) resetTableMaps(fde *replication.FormatDescriptionEvent) {
+	// go-mysql v1.14 has no setter for a decoded table map. Keep the address
+	// of the typed field because go-mysql replaces the map at statement end.
+	field := reflect.ValueOf(r.bp).Elem().FieldByName("tables")
+	r.activeMaps = reflect.NewAt(field.Type(), field.Addr().UnsafePointer()).Interface().(*map[uint64]*replication.TableMapEvent)
+	clear(*r.activeMaps)
+	r.tableMaps = make(map[uint64]cachedTableMap)
+	r.tableIDSize = 0
+	if len(fde.EventTypeHeaderLengths) >= int(replication.TABLE_MAP_EVENT) {
+		r.tableIDSize = 6
+		if fde.EventTypeHeaderLengths[replication.TABLE_MAP_EVENT-1] == 6 {
+			r.tableIDSize = 4
+		}
+	}
+}
+
+func (r *eventReader) parseTableMap(raw, body []byte) (*replication.BinlogEvent, error) {
+	id := mysql.FixedLengthInt(body[:r.tableIDSize])
+	if cached, ok := r.tableMaps[id]; ok && bytes.Equal(body, cached.rawBody) {
+		header := &replication.EventHeader{}
+		if err := header.Decode(raw); err != nil {
+			return nil, err
+		}
+		(*r.activeMaps)[id] = cached.event
+		return &replication.BinlogEvent{RawData: raw, Header: header, Event: cached.event}, nil
+	}
+	if r.reader == nil {
+		// The frame source may reuse its storage while the table map is live.
+		raw = bytes.Clone(raw)
+		body = raw[replication.EventHeaderSize : replication.EventHeaderSize+len(body)]
+	}
+	ev, err := r.bp.Parse(raw)
+	if err != nil {
+		return nil, err
+	}
+	if table, ok := ev.Event.(*replication.TableMapEvent); ok {
+		r.tableMaps[id] = cachedTableMap{rawBody: body, event: table}
+	}
+	return ev, nil
 }
 
 // crc32Matches checks the CRC32 footer of raw. MySQL sets
