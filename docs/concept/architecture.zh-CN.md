@@ -1,14 +1,42 @@
 # 产品架构
 
-BinlogViz 通过单次流式处理管线分析本地 MySQL ROW binlog 文件。命令路径被设计为只顺序前进一次，在内存中保持有界的实时状态，并在解析完成后再组装最终报告。
+BinlogViz 从本地文件、stdin 管道或存活服务器读取 MySQL ROW binlog，产出分析报告、对比结果和恢复 SQL。引擎分为两层：日常 `analyze` 走原生快速路径，需要完整字面量的模式和罕见线协议类型由 `go-mysql` 精确解码。本地文件超过并行阈值时使用事务边界 Map-Reduce，同一份输入只读一遍，解析完成后再组装最终报告。
 
 ## 高层流程
 
 ```text
-binlog files -> parser -> normalize -> analyzer -> finalize -> renderer -> output
+binlog 输入 -> 事务边界索引 -> 分片 Worker -> 有序归约 -> 渲染 -> 输出
 ```
 
-在命令层面，`binlogviz analyze` 会先解析输入路径、校验输入、构建分析器选项，然后执行这条从解析到报告的流式管线。
+无法预先索引的输入走同一条管线的单遍流式路径：
+
+```text
+binlog 输入 -> parser -> normalize -> analyzer -> finalize -> renderer -> output
+```
+
+在命令层面，`binlogviz analyze` 会先解析输入路径、校验输入、构建分析器选项，然后执行这条从解析到报告的管线。
+
+## 双层混合引擎
+
+引擎的设计契约见 [ADR 0033](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/adr/0033-high-throughput-analyze-engine.md)。
+
+- **Tier 1** 负责日常 `analyze` 路径，覆盖约 99.5% 的字节。它直接从线协议读取 19 字节事件头和行镜像，不构造 `[][]any` 单元格；内联校验二进制 JSON 的偏移和嵌套深度，零分配、零反射；对 UPDATE 和 DELETE 镜像只取主键字节；`TRANSACTION_PAYLOAD_EVENT` 用池化的 zstd 解码器只解压一次，整段负载校验通过后才提交内部事件。融合的分片 Worker 累加到按稠密表编号和分钟编号索引的数组，不再为每个事件哈希字符串。
+- **Tier 2** 是 `go-mysql` 精确解码器，保留给 `flashback`、`redo`、`--show-rows`、MariaDB 压缩行事件、部分 JSON 更新，以及任何未识别的列类型或事件标志。哪一层处理由按列类型索引的声明式线宽表决定；遇到未知类型回退，不猜测。
+
+对于 2 MiB 及以上的本地普通文件（stdin、`--show-rows` 和 `--detail-store duckdb` 除外），`internal/binlog` 以只读方式映射文件，Stage 0 遍历事件头，找出事务闭合的切分点；这些切分点对 GTID 和非 GTID 流都成立，并遵守 XA 和 DDL 边界。每个切分点记录当时活跃的 `tableID -> TABLE_MAP` 引用，分片一旦闭合就派发给 Worker。Worker 独享内存，做硬件 CRC32 校验，在归约之前不共享任何状态。
+
+有序 Reduce 保证并行结果与单流结果一致：
+
+- 事务键按每个分片的事务数做前缀和重算，编号仍是 `txn-1..N`
+- `(file, offset)` 最小的错误胜出，与串行读取的失败位置一致
+- 表、分钟桶、线程、指纹、模式、DDL、复制延迟和告警状态按可结合的方式合并，人读字符串只在 `Finalize()` 时为最终入选的 Top-N 条目物化
+- 热点行在 8192 个键的容量内完全精确；超出后归约保持标准的 Space-Saving 误差界
+
+正确性优先于速度。分片结束时若还有未闭合的事务组、归约需要串行状态，或选择器需要全局顺序，这次分析会回退到流式路径重新执行。管道、远程流和小于阈值的文件从不走并行路径。
+
+### 谓词下推
+
+恢复命令需要精确的列字面量，所以 `flashback`、`redo` 和 `analyze --show-rows` 命中行仍由 Tier 2 解码。schema 和表过滤会下推到行捕获阶段：被排除表的 `TABLE_MAP` 编译成跳过计划，它的 `ROWS_EVENT` 帧在 `go-mysql` 分配单元格之前就被丢弃。时间窗口会更早地缩小输入范围：文件探测结果落在 `--start`/`--end` 之外的会被跳过，剩余事件在到达 planner 之前逐个核对窗口。在只恢复单表的场景里，跳过一个无关的 `ROWS_EVENT` 只需一次事件头偏移跳转。
 
 ## 管线阶段
 
@@ -51,7 +79,7 @@ Analyzer 会在事件到达时立刻消费标准化事件。它会重建事务�
 7. 在解析完成后调用一次 `Finalize()`。
 8. 把最终报告渲染到 `stdout`。
 
-这种设计使 BinlogViz 能处理有序 binlog 范围，而不需要先在内存里构建一个巨大的事件缓冲区。
+这种设计使 BinlogViz 能处理有序 binlog 范围，而不需要先在内存里构建一个巨大的事件缓冲区。2 MiB 及以上的本地普通文件在使用普通 analyze 选项时改走上面的并行路径，两种路径最终都进入同一个 `Finalize()` 和渲染步骤。
 
 ## 聚合进度行为
 
@@ -88,6 +116,7 @@ Cobra 命令层把规范化后的 binlog 事件流式交给分析器，再把稳
 |------|------|------|
 | `cmd/binlogviz` | CLI 命令和端到端编排 | [README](https://github.com/Fanduzi/BinlogVisualizer/blob/main/cmd/binlogviz/README.md) |
 | `internal/binlog` | binlog 解析、探测和规范化 | [README](https://github.com/Fanduzi/BinlogVisualizer/blob/main/internal/binlog/README.md) |
+| `internal/remote` | 远程 binlog 输入的复制协议客户端（伪副本转储） | [README](https://github.com/Fanduzi/BinlogVisualizer/blob/main/internal/remote/README.md) |
 | `internal/analyzer` | 流式聚合和诊断 | [README](https://github.com/Fanduzi/BinlogVisualizer/blob/main/internal/analyzer/README.md) |
 | `internal/mysqlexpr` | 生成列表达式核对，以及 CREATE/ALTER 列解析 | [README](https://github.com/Fanduzi/BinlogVisualizer/blob/main/internal/mysqlexpr/README.md) |
 | `internal/schemacatalog` | flashback 为某个 binlog `db.table` 选用哪份表定义 | [README](https://github.com/Fanduzi/BinlogVisualizer/blob/main/internal/schemacatalog/README.md) |

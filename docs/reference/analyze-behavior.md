@@ -50,33 +50,47 @@ On a replica binlog from MySQL 8.0 or newer with `log_replica_updates`, `Replica
 
 ## Measured throughput
 
-Measured 2026-11-01 with a binary built from this tree, on an Apple M4 Pro laptop with the input on the internal SSD. Both binlogs were written by a local MySQL 8.0.45 with `binlog_row_image=FULL` and `binlog_row_metadata=FULL`. Every run used `-q` and wrote the report to `/dev/null`; peak RSS is `maximum resident set size` from `/usr/bin/time -l`. Text ran three times, JSON and HTML once each.
+The v0.44 two-tier parallel engine was measured on an Apple M4 Pro (12 cores, Go 1.26.10) using workloads derived from MySQL 8.0.46 and 8.4.11 binlogs with CRC32 and `binlog_row_metadata=FULL`.
 
-| Workload | Input | Transactions | Rows | Events | Warm wall time | Peak RSS |
-|---|---|---|---|---|---|---|
-| Bulk load, three large transactions | 141,910,241 bytes | 3 | 640,001 | 17,475 | 0.45 s | 40 MB |
-| 40,000 small transactions | 99,478,756 bytes | 40,002 | 2,052,815 | 200,518 | 1.27 s | 40 MB |
+### In-process real-bytes benchmark (`BenchmarkRealBytes`)
 
-The first run over freshly written files took 1.6 s instead of 0.45 s on the bulk file, because the pages were not in the page cache yet.
+| Workload | Input | Throughput |
+|---|---:|---:|
+| W1 Small-Txn OLTP | 50 MB | 1,897 MB/s |
+| W2 Batch-Heavy DML | 100 MB | 7,099 MB/s |
+| W3 Wide Schema + JSON | 50 MB | 4,959 MB/s |
+| W4 Multi-File | 4×25 MB | 7,080 MB/s |
 
-Cost follows events, not bytes. The bulk file runs at about 312 MB/s and the small-transaction file at about 78 MB/s, so a 500 MB range of ordinary small transactions lands near 6.5 s on this machine while the same bytes of bulk load land near 1.6 s. RSS stayed at 40 MB for text and JSON, and 51 MB for `--format html` on the bulk file.
+With unique SQL literals and a 0% raw-SQL cache hit rate, `BenchmarkRealBytesUniqueLiterals` measured 3,124 MB/s for BatchDML and 1,628 MB/s for WideSchema.
 
-This is generated data on one machine, not a capture of your workload. Use it to see the shape of the cost, then measure your own with the command above.
+### Compiled CLI end-to-end
+
+The `binlogviz analyze --format json -q` subprocess measurements include process startup and full JSON output.
+
+| Workload | Input | Wall time | Throughput |
+|---|---:|---:|---:|
+| W1 Small-Txn OLTP | 100 MB | 45.9 ms | 2,180 MB/s |
+| W2 Batch-Heavy DML | 200 MB | 51.4 ms | 3,891 MB/s |
+| W3 Wide Schema + JSON | 100 MB | 42.3 ms | 2,363 MB/s |
+| W4 Multi-File | 4×50 MB | 49.7 ms | 4,025 MB/s |
+
+Multi-GB/s throughput assumes a warm OS page cache or fast local NVMe. Cold cloud block storage such as EBS gp3 caps throughput at the storage bandwidth. Remote `--host` dumps stream sequentially and are limited by the server and network. Stdin pipes, `--detail-store duckdb`, and `--show-rows` automatically use the streaming path. Analysis also replays through that path if a chunk boundary leaves a transaction open.
+
+For the workload construction and benchmark methodology, see the [engineering writeup](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/blog/100x-mysql-binlog-analyze-engine.md).
 
 ## Analyze performance gate
 
-For incident triage, the target for a 1 GB single-binlog `analyze` run is 10 seconds on the target DBA environment. Runs above 15 seconds should be treated as performance failures and profiled with `pprof`. Hot-row tracking does not keep a map of every row in that file: it keeps at most 8192 primary keys. Past that, a new key replaces the least-touched key and the report marks the inherited count approximate.
-
-Default `--detail-store none` produces JSON equivalent to `--detail-store duckdb` while reducing peak RSS by roughly 38% (measured on a 988 MB MySQL 8.0 ROW binlog). Wall time remains parser/streaming-bound.
-
-Recommended manual check:
+For regression checks, run the real-bytes benchmark suite. It exercises the parser and analyzer on binlog data, including the unique-literal cases.
 
 ```bash
-time binlogviz analyze /path/to/mysql-bin.000044 --format text > /tmp/binlogviz-text.txt
-time binlogviz analyze /path/to/mysql-bin.000044 --format html --output /tmp/binlogviz.html
+go test -run='^$' -bench='^BenchmarkRealBytes' -benchmem ./cmd/binlogviz
 ```
 
-Text output is intended to stay on a fast diagnostic path. HTML output builds the full visual evidence report.
+For incident triage, the target is 10 seconds for a representative 1 GB local binlog on the target DBA environment. Measure the default `--detail-store none` path with a warm OS page cache. Treat runs over 15 seconds under comparable conditions as performance failures and profile with `pprof`.
+
+```bash
+time binlogviz analyze /path/to/mysql-bin.000044 --format json -q > /dev/null
+```
 
 ## Release artifacts
 

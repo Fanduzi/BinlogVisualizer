@@ -4,45 +4,48 @@ This document explains the product boundaries of BinlogViz so operators know wha
 
 ## Supported Binlog Format
 
-BinlogViz is built around local MySQL `ROW`-format binlog files.
+BinlogViz is built around MySQL `ROW`-format binlogs, read from local files, a stdin pipe, or a live server.
 
 That boundary matters because the analyzer is designed to consume normalized row-oriented events and derive workload statistics from row activity. If your operational question depends on statement-based replay semantics, a different tooling path is more appropriate.
 
 MIXED-format files are undercounted: only ROW images are included, so Query-DML statements without row images are ignored. Do not treat a MIXED or STATEMENT report as a complete write workload. Analyze warns on stderr (`binlog appears STATEMENT or MIXED; only ROW images are counted`) and exits non-zero when the file has zero row images.
 
-In practical terms, use BinlogViz when your input is a local ROW-format binlog sequence and your goal is workload inspection rather than logical replay.
+In practical terms, use BinlogViz when your input is a ROW-format binlog sequence and your goal is workload inspection rather than logical replay.
 
 ## Input Scope
 
-BinlogViz analyzes local files only.
-
-The command accepts input in one of two ways:
+BinlogViz reads binlogs from a local file set, a stdin pipe, or a live MySQL/MariaDB server over the replication protocol. The command accepts input in one of these ways:
 
 - explicit positional binlog paths
-- discovery mode with `--from-dir` plus `--prefix`
+- discovery mode with `--from-dir` plus `--prefix`, which scans one directory and filters by prefix plus numeric suffix
+- discovery mode with `--from-dir` plus `--index-file`, which follows a server `binlog.index` manifest in listed order
+- stdin via `analyze -`, which copies the pipe to a temporary file and removes it when the command finishes
+- a live server via `--host`, which reads a read-only replication dump (like `mysqlbinlog -R`) bounded by the `SHOW BINARY LOGS` list taken at connect
 
-It does not attempt to fetch remote binlogs, connect to a live MySQL server, or manage replication coordinates for you. Discovery mode is also intentionally narrow: it scans one directory, filters by prefix plus numeric suffix, and orders the result set for analysis.
+A remote read never writes to the server. The account needs `REPLICATION SLAVE` and `REPLICATION CLIENT`, and the password comes from `--password` or `BINLOGVIZ_MYSQL_PASSWORD`. BinlogViz still does not manage replication checkpoints, advance a replica's position, or run as a daemon that tails binlogs; a dropped remote connection is an `input` failure, not a short report. See the [CLI Reference](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/reference/cli.md) for the remote flag contract.
 
-This makes the input contract predictable, but it also means operators must prepare the local file set themselves.
+This keeps the input contract predictable, but it still expects the operator to prepare local files when not reading from stdin or a server.
 
 ## Runtime Model
 
-BinlogViz uses a single-pass streaming command path:
+BinlogViz runs local regular files above the parallel threshold through a two-tier engine with transaction-boundary Map-Reduce:
 
 ```text
-parse -> normalize -> consume -> finalize -> render
+resolve -> Stage 0 transaction-boundary index -> parallel chunk workers -> ordered reduce -> render
 ```
 
-This design keeps live in-memory state bounded, but it does not mean analysis is cost-free at the end of the run.
+- Local regular files of at least 2 MiB are read through a 64-bit read-only `mmap`; smaller inputs use the buffered sequential reader.
+- Stage 0 indexes transaction-closed cut points, workers scan disjoint chunks without shared state, and the Reduce merges them in input order, so transaction numbering, errors, and report items stay deterministic.
+- The same binlog bytes always produce the same report: parallel output matches the single-stream result.
 
-Important runtime implications:
+Other inputs use the exact single-pass streaming path (`parse -> normalize -> consume -> finalize -> render`) with bounded memory:
 
-- parsing is streaming
-- final report assembly still happens after parsing completes
-- a temporary DuckDB store is created per command when `--detail-store duckdb` is used (default: none)
-- larger inputs may show noticeable finalization time and temporary disk usage
+- stdin pipes, remote `--host` streams, and files below the threshold
+- `--show-rows`, which keeps row images for `go-mysql` to decode
+- `--detail-store duckdb`, which writes a temporary per-command store
+- a chunk whose boundary leaves a transaction open, which replays through the streaming path
 
-So the product is optimized for bounded streaming analysis, not for zero-disk or fully incremental interactive exploration.
+Both paths build the final report after parsing completes. Larger inputs may still show noticeable finalization time, and `--detail-store duckdb` adds temporary disk usage. The product is optimized for bounded analysis, not for zero-disk or fully incremental interactive exploration.
 
 ## SQL Context Boundaries
 
@@ -208,10 +211,11 @@ It is not positioned as:
 
 To keep the tool focused, these are explicit non-goals for the product shape documented today:
 
-- managing or modifying MySQL server state
-- reading from remote MySQL instances directly during analysis
+- managing or modifying MySQL server state, including writing to a server during a remote read
+- running as a replication manager that advances or repairs replication positions
+- a daemon that keeps tailing binlogs or streams them to a remote collector
 - preserving unlimited raw SQL text in reports
 - turning progress output into part of the machine-readable report stream
 - replacing deeper replication, forensic, or observability systems
 
-Use BinlogViz when you need a fast operational summary of local ROW binlog workload, or SQL that undoes one selected set of row changes. Reach for other tooling when you need remote collection, replay of the original statements, or a broader database operations platform.
+Use BinlogViz when you need a fast operational summary of ROW binlog workload from local files, a stdin pipe, or a read-only live-server dump, or SQL that undoes one selected set of row changes. Reach for other tooling when you need managed replication, continuous collection, replay of the original statements, or a broader database operations platform.

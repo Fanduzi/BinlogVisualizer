@@ -50,33 +50,47 @@ MySQL 8.0 及以上、并且打开了 `log_replica_updates` 的副本 binlog，�
 
 ## 实测吞吐
 
-2026-11-01 用本仓库源码构建的二进制实测，机器是 Apple M4 Pro 笔记本，输入放在内置 SSD 上。两份 binlog 都由本机 MySQL 8.0.45 写出，`binlog_row_image=FULL`、`binlog_row_metadata=FULL`。每次都用 `-q` 并把报告写到 `/dev/null`；峰值 RSS 取 `/usr/bin/time -l` 的 `maximum resident set size`。text 跑了三次，JSON 和 HTML 各一次。
+v0.44 双层并行引擎的测试环境为 Apple M4 Pro（12 核，Go 1.26.10）。测试负载取自启用了 CRC32 和 `binlog_row_metadata=FULL` 的 MySQL 8.0.46、8.4.11 binlog。
 
-| 负载 | 输入 | 事务数 | 行数 | 事件数 | 热缓存耗时 | 峰值 RSS |
-|---|---|---|---|---|---|---|
-| 批量导入、3 个大事务 | 141,910,241 字节 | 3 | 640,001 | 17,475 | 0.45 s | 40 MB |
-| 40,000 个小事务 | 99,478,756 字节 | 40,002 | 2,052,815 | 200,518 | 1.27 s | 40 MB |
+### 进程内真实字节基准（`BenchmarkRealBytes`）
 
-刚写完文件、页缓存还冷的时候，批量导入那份第一次跑了 1.6 s，而不是 0.45 s。
+| 负载 | 输入大小 | 吞吐 |
+|---|---:|---:|
+| W1 小事务 OLTP | 50 MB | 1,897 MB/s |
+| W2 批量 DML | 100 MB | 7,099 MB/s |
+| W3 宽表与 JSON | 50 MB | 4,959 MB/s |
+| W4 多文件 | 4×25 MB | 7,080 MB/s |
 
-成本跟事件数走，不跟字节数走。批量导入约 312 MB/s，小事务约 78 MB/s，所以 500 MB 的普通小事务在这台机器上接近 6.5 s，而同样字节的批量导入接近 1.6 s。text 和 JSON 的 RSS 都是 40 MB，批量导入那份用 `--format html` 时是 51 MB。
+在 SQL 字面量各不相同、SQL 原文缓存命中率为 0% 的情况下，`BenchmarkRealBytesUniqueLiterals` 测得 BatchDML 为 3,124 MB/s，WideSchema 为 1,628 MB/s。
 
-这是同一台机器上的生成数据，不是你生产环境的抓取。用它看成本形状，然后用上面的命令测你自己的文件。
+### 编译后的 CLI 端到端测试
 
-## Analyze 性能门槛
+以子进程运行 `binlogviz analyze --format json -q`，计时包含进程启动和完整 JSON 输出。
 
-面向故障排查时，单个 1 GB binlog 的 `analyze` 目标耗时是目标 DBA 环境上的 10 秒。超过 15 秒应视为性能失败，并用 `pprof` 做剖析。热点行追踪不会为文件里的每一行建一张表：最多保留 8192 个主键。超出后，新键替换被碰到次数最少的键，报告把继承来的计数标成近似。
+| 负载 | 输入大小 | 耗时 | 吞吐 |
+|---|---:|---:|---:|
+| W1 小事务 OLTP | 100 MB | 45.9 ms | 2,180 MB/s |
+| W2 批量 DML | 200 MB | 51.4 ms | 3,891 MB/s |
+| W3 宽表与 JSON | 100 MB | 42.3 ms | 2,363 MB/s |
+| W4 多文件 | 4×50 MB | 49.7 ms | 4,025 MB/s |
 
-默认 `--detail-store none` 与 `--detail-store duckdb` 生成的 JSON 等价，同时峰值 RSS 降低约 38%（在 988 MB MySQL 8.0 ROW binlog 上测量）。总耗时仍主要受 parser/流式聚合限制。
+数 GB/s 的吞吐以操作系统页缓存已预热或使用高速本地 NVMe 为前提。冷读 EBS gp3 等云块存储时，吞吐受存储带宽限制。`--host` 按顺序读取远程复制流，速率取决于服务器和网络。stdin 管道、`--detail-store duckdb` 和 `--show-rows` 会自动走流式路径。若分片边界存在未闭合的事务，分析也会回退到流式路径重新执行。
 
-建议的人工检查命令：
+负载构造和测试方法见[工程博客](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/blog/100x-mysql-binlog-analyze-engine.zh-CN.md)。
+
+## 分析性能门禁
+
+检查性能回归时，运行真实字节基准。它使用 binlog 数据测试解析和分析，并涵盖 SQL 字面量各不相同的场景。
 
 ```bash
-time binlogviz analyze /path/to/mysql-bin.000044 --format text > /tmp/binlogviz-text.txt
-time binlogviz analyze /path/to/mysql-bin.000044 --format html --output /tmp/binlogviz.html
+go test -run='^$' -bench='^BenchmarkRealBytes' -benchmem ./cmd/binlogviz
 ```
 
-文本输出应保持在快速诊断路径上；HTML 输出则构建完整的可视化证据报告。
+面向故障排查，在目标 DBA 环境中分析一个有代表性的 1 GB 本地 binlog，目标耗时为 10 秒。测量时使用默认的 `--detail-store none`，并预热操作系统页缓存。在可比条件下超过 15 秒，视为未通过性能门禁，并用 `pprof` 定位瓶颈。
+
+```bash
+time binlogviz analyze /path/to/mysql-bin.000044 --format json -q > /dev/null
+```
 
 ## Release artifact
 
