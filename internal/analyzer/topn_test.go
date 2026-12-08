@@ -3,6 +3,7 @@ package analyzer
 import (
 	"math/rand"
 	"reflect"
+	"slices"
 	"testing"
 
 	"binlogviz/internal/model"
@@ -11,7 +12,7 @@ import (
 // referenceInsert is the v0.23.34 insertion: linear scan and shift. It is
 // the semantic oracle for topN: a new item goes after existing equal items,
 // and at capacity the last item is dropped.
-func referenceInsert(current []model.Transaction, txn model.Transaction, limit int, better func(left, right model.Transaction) bool) []model.Transaction {
+func referenceInsert(current []txnRank, txn txnRank, limit int, better func(left, right txnRank) bool) []txnRank {
 	if limit == 0 {
 		limit = len(current) + 1
 	}
@@ -29,7 +30,7 @@ func referenceInsert(current []model.Transaction, txn model.Transaction, limit i
 		return current
 	}
 	if len(current) < limit {
-		current = append(current, model.Transaction{})
+		current = append(current, txnRank{})
 	}
 	copy(current[insertAt+1:], current[insertAt:])
 	current[insertAt] = txn
@@ -42,13 +43,22 @@ func referenceInsert(current []model.Transaction, txn model.Transaction, limit i
 func TestTopNMatchesReferenceOrder(t *testing.T) {
 	rng := rand.New(rand.NewSource(252))
 	for _, limit := range []int{0, 1, 3, 5, 100} {
-		var want []model.Transaction
+		var want []txnRank
 		got := newTopN(limit, transactionRowsBetter)
-		for i := 0; i < 3000; i++ {
-			// Few distinct row counts, so ties are common.
-			txn := model.Transaction{TxnKey: "txn-" + string(rune('a'+i%26)) + string(rune('0'+i%10)), TotalRows: rng.Intn(20)}
-			txn.ThreadID = uint32(i)
-			want = referenceInsert(want, txn, limit, transactionRowsBetter)
+		for i := 1; i <= 3000; i++ {
+			// Few distinct row counts, so ties exercise both forms of the key.
+			seq := uint64(i)
+			txn := txnRank{txn: model.Transaction{TxnKey: txnKey(seq), TotalRows: rng.Intn(20)}, seq: seq}
+			want = referenceInsert(want, txn, limit, func(left, right txnRank) bool {
+				if left.txn.TotalRows != right.txn.TotalRows {
+					return left.txn.TotalRows > right.txn.TotalRows
+				}
+				return naturalTxnKeyLess(left.txn.TxnKey, right.txn.TxnKey)
+			})
+			accepted := slices.ContainsFunc(want, func(item txnRank) bool { return item.seq == seq })
+			if got.accepts(txn) != accepted {
+				t.Fatalf("limit %d: acceptance differs for %s", limit, txn.txn.TxnKey)
+			}
 			got.add(txn)
 		}
 		if !reflect.DeepEqual(got.sorted(), want) {
@@ -57,14 +67,14 @@ func TestTopNMatchesReferenceOrder(t *testing.T) {
 	}
 }
 
-// #252: --top-transactions 0 must not be O(N^2).
+// Unlimited rankings must not use quadratic insertion.
 func TestTopNUnlimitedIsNotQuadratic(t *testing.T) {
 	compares := 0
-	better := func(l, r model.Transaction) bool { compares++; return l.TotalRows > r.TotalRows }
+	better := func(l, r txnRank) bool { compares++; return l.txn.TotalRows > r.txn.TotalRows }
 	const n = 20000
 	top := newTopN(0, better)
 	for i := 0; i < n; i++ {
-		top.add(model.Transaction{TotalRows: i % 97})
+		top.add(txnRank{txn: model.Transaction{TotalRows: i % 97}})
 	}
 	if len(top.sorted()) != n {
 		t.Fatal("unlimited keeps every transaction")

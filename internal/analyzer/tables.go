@@ -2,6 +2,7 @@
 package analyzer
 
 import (
+	"maps"
 	"sort"
 	"time"
 
@@ -36,12 +37,12 @@ type tableStats struct {
 	noPKUpdate    int
 	noPKDelete    int
 	// txnCount counts distinct transactions that touched this table. Each
-	// transaction's events arrive contiguously (the analyzer assigns keys in
-	// binlog order and never reuses one), so a change of key is a new
+	// transaction's events arrive contiguously (the analyzer assigns a sequence
+	// in binlog order and never reuses one), so a change of sequence is a new
 	// transaction: O(1) per table instead of one set entry per transaction.
-	txnCount   int
-	lastTxnKey string
-	activity   map[time.Time]*tableActivityPoint // nil when series is set
+	txnCount int
+	lastTxn  txnIdentity
+	activity map[time.Time]*tableActivityPoint // nil when series is set
 }
 
 type tableActivityPoint struct {
@@ -72,25 +73,25 @@ func (a *TableAggregator) Consume(ev *model.NormalizedEvent, minute time.Time) {
 		stmt, d, ok := a.dialect.parse(ev)
 		drops = ddlDropTargets(ev, stmt, d, ok)
 	}
-	a.consume(ev, minute, drops)
+	a.consume(ev, minute, drops, txnIdentity{key: ev.TxnKey})
 }
 
-func (a *TableAggregator) consume(ev *model.NormalizedEvent, minute time.Time, drops []tableIdentity) {
+func (a *TableAggregator) consume(ev *model.NormalizedEvent, minute time.Time, drops []tableIdentity, txn txnIdentity) {
 	isDDL := ev.EventType == "DDL"
 	if isDDL && len(drops) > 1 {
 		for _, id := range drops {
 			if id.schema != "" && id.table != "" {
-				a.add(ev, id, minute, isDDL)
+				a.add(ev, id, minute, isDDL, txn)
 			}
 		}
 		return
 	}
 	if ev.Schema != "" && ev.Table != "" && (isDDL || isRowMutation(ev.Operation)) {
-		a.add(ev, newTableIdentity(ev.Schema, ev.Table), minute, isDDL)
+		a.add(ev, newTableIdentity(ev.Schema, ev.Table), minute, isDDL, txn)
 	}
 }
 
-func (a *TableAggregator) add(ev *model.NormalizedEvent, key tableIdentity, minute time.Time, isDDL bool) {
+func (a *TableAggregator) add(ev *model.NormalizedEvent, key tableIdentity, minute time.Time, isDDL bool, txn txnIdentity) {
 	ts := a.lastStats
 	if ts == nil || a.lastKey != key {
 		ts = a.tables[key]
@@ -124,9 +125,9 @@ func (a *TableAggregator) add(ev *model.NormalizedEvent, key tableIdentity, minu
 			ts.deleteRows += ev.RowCount
 		}
 		ts.observeKeyStatus(ev)
-		if ev.TxnKey != "" && ev.TxnKey != ts.lastTxnKey {
+		if txn != (txnIdentity{}) && !txn.equal(ts.lastTxn) {
 			ts.txnCount++
-			ts.lastTxnKey = ev.TxnKey
+			ts.lastTxn = txn
 		}
 	}
 
@@ -272,4 +273,55 @@ func isRowMutation(op string) bool {
 	default:
 		return false
 	}
+}
+
+// txnDetails owns the builder's scratch maps until the completed group is drained.
+type txnDetails struct {
+	seq        uint64
+	tables     map[tableIdentity]int
+	operations map[string]int
+	query      model.QueryContext
+	replay     model.TransactionReplaySpan
+	sources    []stmtSource
+}
+
+func (t *inFlightTxn) details() txnDetails {
+	d := txnDetails{
+		seq:        t.seq,
+		tables:     t.tables,
+		operations: t.operations,
+		query:      model.QueryContext{SQL: t.retainedQuerySQL, Truncated: t.retainedQueryTruncated, OriginalBytes: t.retainedQueryOriginalBytes},
+		sources:    t.stmtSources,
+	}
+	if t.completeness() != model.TransactionUnknown && t.fullPositionStart > 0 &&
+		t.fullPositionEnd > t.fullPositionStart && t.fullBinlogPathStart != "" {
+		d.replay = model.TransactionReplaySpan{
+			BinlogPathStart: t.fullBinlogPathStart,
+			BinlogPathEnd:   t.fullBinlogPathEnd,
+			PositionStart:   t.fullPositionStart,
+			PositionEnd:     t.fullPositionEnd,
+			BinlogBytes:     t.fullBinlogBytes,
+		}
+	}
+	return d
+}
+
+func (d *txnDetails) materialize(txn model.Transaction, tables map[string]int) model.Transaction {
+	if txn.TxnKey == "" {
+		txn.TxnKey = txnKey(d.seq)
+	}
+	txn.Tables = tables
+	txn.Operations = maps.Clone(d.operations)
+	txn.QueryContext = model.NewQueryContextFromNormalized(d.query.SQL, d.query.Truncated, d.query.OriginalBytes)
+	if d.replay.BinlogPathStart != "" {
+		span := d.replay
+		txn.FullReplaySpan = &span
+	}
+	return txn
+}
+
+func (b *TransactionBuilder) recycleTxnMaps(d txnDetails) {
+	clear(d.tables)
+	clear(d.operations)
+	b.tableScratch, b.operationScratch = d.tables, d.operations
 }

@@ -80,7 +80,7 @@ type hotAcc struct {
 	touches       int
 	inherited     int
 	txns          int
-	lastTxn       string
+	lastTxn       txnIdentity
 	firstAt       time.Time
 	lastAt        time.Time
 	firstGTID     string
@@ -181,18 +181,19 @@ func newHotRowAggregator(limit int) *hotRowAggregator {
 	}
 }
 
-func (a *hotRowAggregator) Consume(ev *model.NormalizedEvent) {
+func (a *hotRowAggregator) Consume(ev *model.NormalizedEvent, seq ...uint64) {
 	if a == nil || (ev.Operation != "UPDATE" && ev.Operation != "DELETE") {
 		return
 	}
 	if ev.Schema == "" || ev.Table == "" {
 		return
 	}
+	txn := eventTxnIdentity(ev.TxnKey, seq)
 	switch ev.KeyStatus {
 	case model.KeyStatusNoPK:
 		return
 	case model.KeyStatusHasPK:
-		a.observeKeys(ev)
+		a.observeKeys(ev, txn)
 	default:
 		// The binlog could not name the key; a definition can, and the report
 		// says so (ADR 0032). key_status and the no-key alert stay metadata-only.
@@ -200,7 +201,7 @@ func (a *hotRowAggregator) Consume(ev *model.NormalizedEvent) {
 			a.noteUnavailable(ev.Schema, ev.Table, model.HotRowReasonMetadata)
 			return
 		}
-		a.observeKeys(ev)
+		a.observeKeys(ev, txn)
 	}
 }
 
@@ -215,13 +216,13 @@ func hotRowSource(acc *hotAcc) string {
 
 // observeKeys ranks every key an event carries, noting a table whose images
 // did not carry the key columns.
-func (a *hotRowAggregator) observeKeys(ev *model.NormalizedEvent) {
+func (a *hotRowAggregator) observeKeys(ev *model.NormalizedEvent, txn txnIdentity) {
 	added := 0
 	for _, key := range ev.RowKeys {
 		if key == "" {
 			continue
 		}
-		a.observe(ev, hotTextKey(ev.Schema, ev.Table, key))
+		a.observe(ev, hotTextKey(ev.Schema, ev.Table, key), txn)
 		added++
 	}
 	for _, value := range ev.FastPKs.Values {
@@ -229,7 +230,7 @@ func (a *hotRowAggregator) observeKeys(ev *model.NormalizedEvent) {
 		if ev.FastPKs.Signed && int64(value) < 0 {
 			key.mode = hotKeyNegative
 		}
-		a.observe(ev, key)
+		a.observe(ev, key, txn)
 		added++
 	}
 	if added == 0 {
@@ -239,15 +240,15 @@ func (a *hotRowAggregator) observeKeys(ev *model.NormalizedEvent) {
 	}
 }
 
-func (a *hotRowAggregator) observe(ev *model.NormalizedEvent, key hotKey) {
+func (a *hotRowAggregator) observe(ev *model.NormalizedEvent, key hotKey, txn txnIdentity) {
 	if acc, ok := a.byKey[key]; ok {
 		if ev.RowKeysFromSchema {
 			acc.schemaTouches++
 		}
 		acc.touches++
-		if ev.TxnKey == "" || ev.TxnKey != acc.lastTxn {
+		if txn == (txnIdentity{}) || !txn.equal(acc.lastTxn) {
 			acc.txns++
-			acc.lastTxn = ev.TxnKey
+			acc.lastTxn = txn
 		}
 		acc.lastAt = ev.Timestamp
 		acc.lastGTID = ev.TxnGTID
@@ -260,7 +261,7 @@ func (a *hotRowAggregator) observe(ev *model.NormalizedEvent, key hotKey) {
 		key:       key,
 		touches:   1,
 		txns:      1,
-		lastTxn:   ev.TxnKey,
+		lastTxn:   txn,
 		firstAt:   ev.Timestamp,
 		lastAt:    ev.Timestamp,
 		firstGTID: ev.TxnGTID,

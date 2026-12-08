@@ -9,7 +9,7 @@ import (
 
 // applyDelayTracker keeps one signed delay per counted transaction and a
 // bounded ranking. The delays are the p95 input; delayValues keeps them in
-// bounded memory and spills the rest to disk (#364).
+// bounded memory and spills the rest to disk.
 type applyDelayTracker struct {
 	values       delayValues
 	maxUs        int64
@@ -37,15 +37,19 @@ func (t *applyDelayTracker) add(txn model.Transaction, limit int) {
 	if t.top == nil {
 		t.top = newTopN(limit, applyDelayBetter)
 	}
-	t.top.add(model.ApplyDelayTxn{
+	cand := model.ApplyDelayTxn{
 		GTID:            txn.GTID,
 		TxnStartPath:    txn.TxnStartPath,
 		TxnStartPos:     txn.TxnStartPos,
 		OriginalCommit:  model.UnixMicroTime(txn.OriginalCommitUs),
 		ImmediateCommit: immediate,
 		Delay:           delay,
-		Tables:          cloneDelayTables(txn.Tables),
-	})
+	}
+	if !t.top.accepts(cand) {
+		return
+	}
+	cand.Tables = cloneDelayTables(txn.Tables)
+	t.top.add(cand)
 }
 
 func (t *applyDelayTracker) snapshot() *model.ApplyDelay {

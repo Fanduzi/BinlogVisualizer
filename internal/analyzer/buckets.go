@@ -3,6 +3,7 @@ package analyzer
 
 import (
 	"sort"
+	"strconv"
 	"time"
 
 	"binlogviz/internal/model"
@@ -27,10 +28,10 @@ type minuteBucket struct {
 	updateEvents int
 	deleteEvents int
 	// txnCount counts distinct transactions with rows in this minute. A
-	// transaction's events are contiguous, so a change of key is a new one.
-	txnCount   int
-	lastTxnKey string
-	tableRows  map[tableIdentity]int
+	// transaction's events are contiguous, so a change of sequence is a new one.
+	txnCount  int
+	lastTxn   txnIdentity
+	tableRows map[tableIdentity]int
 }
 
 // NewMinuteAggregator creates a new MinuteAggregator.
@@ -44,7 +45,7 @@ func NewMinuteAggregator() *MinuteAggregator {
 // Only events with Schema, Table, AND RowCount > 0 are counted as row events.
 // Non-row events (BEGIN, COMMIT, XID) don't have schema/table.
 // TABLE_MAP events have schema/table but RowCount is 0, so they're filtered out.
-func (a *MinuteAggregator) Consume(ev *model.NormalizedEvent, minute time.Time) {
+func (a *MinuteAggregator) Consume(ev *model.NormalizedEvent, minute time.Time, seq ...uint64) {
 	isDDL := ev.EventType == "DDL"
 	isRowEvent := ev.Schema != "" && ev.Table != "" && ev.RowCount > 0
 	if !isDDL && !isRowEvent {
@@ -81,9 +82,9 @@ func (a *MinuteAggregator) Consume(ev *model.NormalizedEvent, minute time.Time) 
 		case "DELETE":
 			bucket.deleteEvents++
 		}
-		if ev.TxnKey != "" && ev.TxnKey != bucket.lastTxnKey {
+		if id := eventTxnIdentity(ev.TxnKey, seq); id != (txnIdentity{}) && !id.equal(bucket.lastTxn) {
 			bucket.txnCount++
-			bucket.lastTxnKey = ev.TxnKey
+			bucket.lastTxn = id
 		}
 	}
 
@@ -248,4 +249,29 @@ func (s repeatedFileSpan) shared() (start, end int64, ok bool) {
 		return 0, 0, false
 	}
 	return s.start, s.end, true
+}
+
+// txnIdentity uses a sequence for analyzer-assigned keys and preserves event keys supplied by callers.
+type txnIdentity struct {
+	seq uint64
+	key string
+}
+
+func eventTxnIdentity(key string, seq []uint64) txnIdentity {
+	if key == "" && len(seq) > 0 {
+		return txnIdentity{seq: seq[0]}
+	}
+	return txnIdentity{key: key}
+}
+
+func (id txnIdentity) equal(other txnIdentity) bool {
+	if id.seq == 0 && other.seq != 0 {
+		id, other = other, id
+	}
+	if id.seq != 0 && other.key != "" {
+		var buf [24]byte
+		key := strconv.AppendUint(append(buf[:0], "txn-"...), id.seq, 10)
+		return other.key == string(key)
+	}
+	return id == other
 }
