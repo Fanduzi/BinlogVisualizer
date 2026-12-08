@@ -21,6 +21,17 @@ type parser struct {
 	flashSchema   FlashSchemaResolver
 	nativeAnalyze bool
 	reuseEvents   bool
+	rowFilter     RowFilter
+}
+
+// RowFilterParser is implemented by parsers that can omit cells of unselected tables.
+type RowFilterParser interface {
+	SetRowFilter(RowFilter)
+}
+
+// SetRowFilter configures which tables need full row capture.
+func (p *parser) SetRowFilter(filter RowFilter) {
+	p.rowFilter = filter
 }
 
 type cachedTableName struct {
@@ -136,15 +147,24 @@ func (p *parser) parseFiles(paths []string, startOffset int64, onProgress func(P
 	}
 
 	var sids map[[16]byte]string
-	if p.nativeAnalyze && !p.captureRows && !p.captureFlash && !p.captureRedo {
+	var filter *rowCaptureFilter
+	if p.captureRows || p.captureFlash || p.captureRedo {
+		if p.rowFilter.Active() {
+			filter = &rowCaptureFilter{RowFilter: p.rowFilter, flashback: p.captureFlash, schemaResolver: p.flashSchema != nil}
+		}
+	} else if p.nativeAnalyze {
 		sids = make(map[[16]byte]string)
 	}
 	for index, path := range paths {
 		err := p.decodeFile(path, startOffset, startOffset != 0, "", progressForFile(path, index, onProgress), schemaKeys, sids, false, func(raw *RawEvent) error {
 			return handler(*raw)
 		}, func(consumed *int64, inHandler *bool, onEvent replication.OnEventFunc, fast *fastAnalyze) error {
+			if filter != nil {
+				r := &eventReader{bp: bp, path: path, consumed: consumed, fault: fault, rowFilter: filter}
+				return guardFileDecode(path, consumed, inHandler, func() error { return r.readFile(startOffset, onEvent) })
+			}
 			return parseFileGuarded(bp, path, startOffset, consumed, inHandler, fault, onEvent, fast)
-		})
+		}, filter)
 		if err != nil {
 			return err
 		}
@@ -204,7 +224,7 @@ func progressForFile(path string, index int, progress func(ParseProgress)) func(
 }
 
 // decodeFile shares event conversion between the serial reader and mapped chunks.
-func (p *parser) decodeFile(path string, start int64, seek bool, serverVersion string, progress func(int64), schemaKeys map[string]definitionKey, sids map[[16]byte]string, mapped bool, handler func(*RawEvent) error, read func(*int64, *bool, replication.OnEventFunc, *fastAnalyze) error) error {
+func (p *parser) decodeFile(path string, start int64, seek bool, serverVersion string, progress func(int64), schemaKeys map[string]definitionKey, sids map[[16]byte]string, mapped bool, handler func(*RawEvent) error, read func(*int64, *bool, replication.OnEventFunc, *fastAnalyze) error, filters ...*rowCaptureFilter) error {
 	tableNames := make(map[uint64]cachedTableName)
 	flavor := serverFlavor(serverVersion)
 	cursor := max(start, binlogMagicSize)
@@ -236,18 +256,21 @@ func (p *parser) decodeFile(path string, start int64, seek bool, serverVersion s
 			progress(raw.PositionEnd)
 		}
 	}
+	consumeScanned := func(header replication.EventHeader, raw *RawEvent) error {
+		stamp(header, raw)
+		return consume(raw)
+	}
+	if len(filters) != 0 && filters[0] != nil {
+		filters[0].emit = consumeScanned
+	}
 	var fast *fastAnalyze
 	if sids != nil {
 		fast = &fastAnalyze{schema: p.flashSchema, schemaKeys: schemaKeys, tableNames: tableNames, sids: sids, reuse: p.reuseEvents, mapped: mapped}
 		if fast.reuse {
-			fast.emitPtr = func(header replication.EventHeader, raw *RawEvent) error {
-				stamp(header, raw)
-				return consume(raw)
-			}
+			fast.emitPtr = consumeScanned
 		} else {
 			fast.emit = func(header replication.EventHeader, raw RawEvent) error {
-				stamp(header, &raw)
-				return consume(&raw)
+				return consumeScanned(header, &raw)
 			}
 		}
 	}

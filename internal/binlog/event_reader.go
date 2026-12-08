@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/go-mysql-org/go-mysql/mysql"
 	"github.com/go-mysql-org/go-mysql/replication"
 )
 
@@ -40,7 +41,18 @@ const missingTableMap = "invalid table id, no corresponding table map event"
 // checks length fields that can drive allocation before decoding. consumed
 // is where the event being read starts.
 func readEvents(bp *replication.BinlogParser, path string, offset int64, consumed *int64, fault *rowsFault, onEvent replication.OnEventFunc, fast ...*fastAnalyze) error {
-	f, err := os.Open(path)
+	r := &eventReader{bp: bp, path: path, consumed: consumed, fault: fault}
+	if r.fault == nil {
+		r.fault = &rowsFault{}
+	}
+	if len(fast) != 0 {
+		r.fast = fast[0]
+	}
+	return r.readFile(offset, onEvent)
+}
+
+func (r *eventReader) readFile(offset int64, onEvent replication.OnEventFunc) error {
+	f, err := os.Open(r.path)
 	if err != nil {
 		return err
 	}
@@ -49,14 +61,7 @@ func readEvents(bp *replication.BinlogParser, path string, offset int64, consume
 	if err != nil {
 		return err
 	}
-	size := info.Size()
-	r := &eventReader{bp: bp, size: size, path: path, consumed: consumed, fault: fault}
-	if fault == nil {
-		r.fault = &rowsFault{}
-	}
-	if len(fast) != 0 {
-		r.fast = fast[0]
-	}
+	r.size = info.Size()
 	var magic [binlogMagicSize]byte
 	head := magic[:]
 	if mapped, unmap, ok := mapBinlog(f, info); ok {
@@ -81,11 +86,11 @@ func readEvents(bp *replication.BinlogParser, path string, offset int64, consume
 		}
 	}
 	if !bytes.Equal(head, replication.BinLogFileHeader) {
-		return fmt.Errorf("%s is not a valid binlog file, head 4 bytes must fe'bin' ", path)
+		return fmt.Errorf("%s is not a valid binlog file, head 4 bytes must fe'bin' ", r.path)
 	}
 	if offset > binlogMagicSize {
 		// The Format Description is always read first, as go-mysql does.
-		*consumed = binlogMagicSize
+		*r.consumed = binlogMagicSize
 		if _, err := r.next(binlogMagicSize, onEvent); err != nil {
 			return err
 		}
@@ -95,7 +100,7 @@ func readEvents(bp *replication.BinlogParser, path string, offset int64, consume
 			}
 			r.reader.Reset(f)
 		}
-		*consumed = offset
+		*r.consumed = offset
 	} else {
 		offset = binlogMagicSize
 	}
@@ -133,15 +138,17 @@ type eventReader struct {
 	tableMaps   map[uint64]cachedTableMap
 	activeMaps  *map[uint64]*replication.TableMapEvent
 	fast        *fastAnalyze
+	rowFilter   *rowCaptureFilter
 	frameBuf    []byte
 	postHeader  []byte
 }
 
 type cachedTableMap struct {
-	rawBody []byte
-	event   *replication.TableMapEvent
-	name    cachedTableName
-	plan    *tableScanPlan
+	rawBody        []byte
+	event          *replication.TableMapEvent
+	name           cachedTableName
+	plan           *tableScanPlan
+	rowFilterMatch bool
 }
 
 // next reads, checks and dispatches the event at pos. It returns the event
@@ -280,6 +287,10 @@ func (r *eventReader) dispatch(raw []byte, onEvent replication.OnEventFunc) (int
 			}
 			return eventSize, err
 		}
+	} else if r.rowFilter != nil {
+		if handled, err := r.dispatchFilteredRows(eventType, raw, body); handled {
+			return eventSize, err
+		}
 	}
 	r.fault.err = nil
 	var ev *replication.BinlogEvent
@@ -311,6 +322,50 @@ func (r *eventReader) dispatch(raw []byte, onEvent replication.OnEventFunc) (int
 		return 0, err
 	}
 	return eventSize, nil
+}
+
+// dispatchFilteredRows only takes excluded rows whose wire layout the native
+// scanner can validate. Other frames continue through the exact decoder.
+func (r *eventReader) dispatchFilteredRows(eventType replication.EventType, frame, body []byte) (bool, error) {
+	switch eventType {
+	case replication.WRITE_ROWS_EVENTv1, replication.UPDATE_ROWS_EVENTv1, replication.DELETE_ROWS_EVENTv1,
+		replication.WRITE_ROWS_EVENTv2, replication.UPDATE_ROWS_EVENTv2, replication.DELETE_ROWS_EVENTv2:
+	default:
+		return false, nil
+	}
+	if int(eventType) > len(r.postHeader) {
+		return false, nil
+	}
+	idSize := eventTableIDSize(r.postHeader, eventType)
+	if len(body) < idSize {
+		return false, nil
+	}
+	id := mysql.FixedLengthInt(body[:idSize])
+	cached := r.tableMaps[id]
+	if cached.rowFilterMatch || cached.plan == nil || !cached.plan.supported || (*r.activeMaps)[id] != cached.event {
+		return false, nil
+	}
+	update := eventType == replication.UPDATE_ROWS_EVENTv1 || eventType == replication.UPDATE_ROWS_EVENTv2
+	v2 := eventType == replication.WRITE_ROWS_EVENTv2 || eventType == replication.UPDATE_ROWS_EVENTv2 || eventType == replication.DELETE_ROWS_EVENTv2
+	header, ok := parseRowScanHeader(body, idSize, v2, update)
+	const knownFlags = replication.STMT_END_F | replication.NO_FOREIGN_KEY_CHECKS_F | replication.RELAXED_UNIQUE_CHECKS_F | replication.COMPLETE_ROWS_F | replication.USE_SQL_FOREIGN_KEY_F
+	if !ok || header.flags&^knownFlags != 0 || header.count != cached.event.ColumnCount {
+		return false, nil
+	}
+	var raw RawEvent
+	if !scanRowImages(&raw, header, cached.plan, scanKey{index: -1}, update) {
+		return false, nil
+	}
+	var eventHeader replication.EventHeader
+	if err := eventHeader.Decode(frame); err != nil {
+		return true, err
+	}
+	if header.flags&replication.RowsEventStmtEndFlag != 0 {
+		clear(*r.activeMaps)
+	}
+	raw.EventType = canonicalEventType(eventType)
+	raw.Schema, raw.Table, raw.KeyStatus = cached.name.schema, cached.name.table, cached.name.keyStatus
+	return true, r.rowFilter.emit(eventHeader, &raw)
 }
 
 func (r *eventReader) resetTableMaps(fde *replication.FormatDescriptionEvent) {
@@ -359,6 +414,10 @@ func (r *eventReader) parseTableMap(raw, body []byte) (*replication.BinlogEvent,
 			cached.name = cachedFromTable(table)
 			cached.plan = newTableScanPlan(table, cached.name.pk)
 			r.fast.tableNames[id] = cached.name
+		} else if r.rowFilter != nil {
+			cached.name = cachedFromTable(table)
+			cached.rowFilterMatch = r.rowFilter.Matches(cached.name.schema, cached.name.table)
+			cached.plan = r.rowFilter.scanPlan(cached)
 		}
 		r.tableMaps[id] = cached
 	}
