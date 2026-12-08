@@ -4,6 +4,27 @@ This file records user-visible changes for tagged releases.
 
 ## [Unreleased]
 
+## v0.44.0
+
+Release date: 2026-12-08
+
+Highlights:
+
+- Two-tier high-throughput parallel `analyze` engine (ADR 0033): 64-bit read-only `mmap` with buffered fallback, Stage 0 transaction-boundary header indexing, hardware CRC32, native wire-width row scanning, inline zero-alloc JSON bounds validation, single-pass pooled zstd decompression, fused dense-array chunk accumulation, and deterministic ordered reduction deliver **1.90–7.10 GB/s** (**101×–198×** over baseline) with **99.93%–99.96%** fewer heap allocations across small-txn, batch-DML, wide-JSON, and multi-file workloads.
+- Tier 1 time-window and table-filter predicate pushdown for `flashback`, `redo`, and `analyze --show-rows` skips non-matching tables before `go-mysql` row decoding.
+- Added the bilingual engineering deep dive [From 18 MB/s to 7 GB/s](docs/blog/100x-mysql-binlog-analyze-engine.md) ([中文版](docs/blog/100x-mysql-binlog-analyze-engine.zh-CN.md)) and refreshed the version-free landing page to reflect the parallel engine and recovery pushdown.
+
+Fixes:
+
+- Fixed `--schema-file` concurrent map access under parallel parsing and guarded `schemacatalog.Catalog` access.
+- Escaped ECharts HTML tooltips, sorted numeric report columns by raw values, guarded `localStorage`, fixed `trend` light-theme legends, propagated `--tz` into `compare`/`trend` text output, and included DML/`thread_ids` filters in comparability evidence.
+- Verified downloaded Go tarball SHA256 in Linux release builds, decoupled `internal/analyzer` from SQL planners, and paid deadcode down to zero.
+
+Related notes:
+
+- [v0.44.0 release notes](docs/releases/release-notes-v0.44.0.md)
+- [v0.44.0 中文发行说明](docs/releases/release-notes-v0.44.0.zh-CN.md)
+
 ## v0.43.1
 
 Release date: 2026-11-05
