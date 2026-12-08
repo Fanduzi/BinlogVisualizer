@@ -53,6 +53,7 @@ type NormalizedEvent struct {
 	// RowKeysFromSchema marks identities the definition supplied, because the
 	// binlog carried no row metadata (ADR 0032).
 	RowKeysFromSchema bool
+	FastPKs           IntegerRowKeys
 	// TxnGTID, TxnStartPath, and TxnStartPos are set by the analyzer from the
 	// open transaction group. The parser leaves them empty. TxnStartPos is
 	// the group's first event (the GTID event when one exists).
@@ -66,4 +67,13 @@ type NormalizedEvent struct {
 	HoldingGTID      string
 	HoldingStartPath string
 	HoldingStartPos  int64
+}
+
+// IntegerRowKeys carries a single integer primary key without formatting each
+// touch. Prefix is the column name followed by '='. Absent images contribute
+// no value, so an empty Values slice with a Prefix reports missing key values.
+type IntegerRowKeys struct {
+	Prefix string
+	Values []uint64
+	Signed bool
 }

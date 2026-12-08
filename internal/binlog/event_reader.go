@@ -11,9 +11,9 @@ import (
 	"math/bits"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 
-	"github.com/go-mysql-org/go-mysql/mysql"
 	"github.com/go-mysql-org/go-mysql/replication"
 )
 
@@ -36,9 +36,9 @@ const missingTableMap = "invalid table id, no corresponding table map event"
 // readEvents replaces BinlogParser.ParseFile. It reads each event's bytes
 // itself, bounded by the bytes left in the file, verifies the CRC32 footer
 // declared by the Format Description (with LOG_EVENT_BINLOG_IN_USE_F masked),
-// checks the length fields go-mysql would allocate from, and only then hands
-// the bytes to bp.Parse. consumed is where the event being read starts.
-func readEvents(bp *replication.BinlogParser, path string, offset int64, consumed *int64, fault *rowsFault, onEvent replication.OnEventFunc) error {
+// checks length fields that can drive allocation before decoding. consumed
+// is where the event being read starts.
+func readEvents(bp *replication.BinlogParser, path string, offset int64, consumed *int64, fault *rowsFault, onEvent replication.OnEventFunc, fast ...*fastAnalyze) error {
 	f, err := os.Open(path)
 	if err != nil {
 		return err
@@ -61,6 +61,9 @@ func readEvents(bp *replication.BinlogParser, path string, offset int64, consume
 	}
 	reader := bufio.NewReaderSize(f, 4<<20)
 	r := &eventReader{bp: bp, reader: reader, size: size, path: path, consumed: consumed, fault: fault}
+	if len(fast) != 0 {
+		r.fast = fast[0]
+	}
 	if offset > binlogMagicSize {
 		// The Format Description is always read first, as go-mysql does.
 		*consumed = binlogMagicSize
@@ -101,11 +104,16 @@ type eventReader struct {
 	tableIDSize int
 	tableMaps   map[uint64]cachedTableMap
 	activeMaps  *map[uint64]*replication.TableMapEvent
+	fast        *fastAnalyze
+	frameBuf    []byte
+	postHeader  []byte
 }
 
 type cachedTableMap struct {
 	rawBody []byte
 	event   *replication.TableMapEvent
+	name    cachedTableName
+	plan    *tableScanPlan
 }
 
 // next reads, checks and dispatches the event at pos. It returns the event
@@ -131,7 +139,17 @@ func (r *eventReader) next(pos int64, onEvent replication.OnEventFunc) (int64, e
 		return 0, fmt.Errorf("get event err %v, need %d but got %d", io.EOF, eventSize-replication.EventHeaderSize, left-replication.EventHeaderSize)
 	}
 	// Decoded events and captured row data can keep slices into this frame.
-	raw := make([]byte, eventSize)
+	// The native analyze path consumes each frame before the next read, so
+	// it reuses one buffer and clones only the frames it keeps.
+	var raw []byte
+	if r.fast == nil {
+		raw = make([]byte, eventSize)
+	} else {
+		if cap(r.frameBuf) < int(eventSize) {
+			r.frameBuf = make([]byte, eventSize)
+		}
+		raw = r.frameBuf[:eventSize:eventSize]
+	}
 	copy(raw, r.header[:])
 	if _, err := io.ReadFull(r.reader, raw[replication.EventHeaderSize:]); err != nil {
 		if err == io.ErrUnexpectedEOF {
@@ -153,8 +171,8 @@ func (r *eventReader) dispatch(raw []byte, onEvent replication.OnEventFunc) (int
 	eventType := replication.EventType(raw[4])
 	var fde *replication.FormatDescriptionEvent
 	if eventType == replication.FORMAT_DESCRIPTION_EVENT {
-		if r.reader == nil {
-			raw = bytes.Clone(raw)
+		if r.reader == nil || r.fast != nil {
+			raw = slices.Clip(bytes.Clone(raw))
 		}
 		fde = &replication.FormatDescriptionEvent{}
 		if err := fde.Decode(raw[replication.EventHeaderSize:]); err != nil {
@@ -182,7 +200,7 @@ func (r *eventReader) dispatch(raw []byte, onEvent replication.OnEventFunc) (int
 		// Checked here as a bounded stream; go-mysql would decompress the
 		// frame with no limit and keep every inner event. The consumer
 		// walks the inner events through payload.each.
-		payload, err := decodePayload(body, r.fde)
+		payload, err := decodePayload(body, r.fde, r.fast == nil)
 		if err != nil {
 			return 0, corrupt(err.Error())
 		}
@@ -195,6 +213,14 @@ func (r *eventReader) dispatch(raw []byte, onEvent replication.OnEventFunc) (int
 				return 0, err
 			}
 			return eventSize, nil
+		}
+	}
+	if r.fast != nil {
+		if handled, err := r.dispatchFast(eventType, raw, body); handled {
+			if cause, ok := err.(corruptCause); ok {
+				return 0, corrupt(string(cause))
+			}
+			return eventSize, err
 		}
 	}
 	r.fault.err = nil
@@ -231,6 +257,7 @@ func (r *eventReader) resetTableMaps(fde *replication.FormatDescriptionEvent) {
 	clear(*r.activeMaps)
 	r.tableMaps = make(map[uint64]cachedTableMap)
 	r.tableIDSize = 0
+	r.postHeader = fde.EventTypeHeaderLengths
 	if len(fde.EventTypeHeaderLengths) >= int(replication.TABLE_MAP_EVENT) {
 		r.tableIDSize = 6
 		if fde.EventTypeHeaderLengths[replication.TABLE_MAP_EVENT-1] == 6 {
@@ -240,8 +267,8 @@ func (r *eventReader) resetTableMaps(fde *replication.FormatDescriptionEvent) {
 }
 
 func (r *eventReader) parseTableMap(raw, body []byte) (*replication.BinlogEvent, error) {
-	id := mysql.FixedLengthInt(body[:r.tableIDSize])
-	if cached, ok := r.tableMaps[id]; ok && bytes.Equal(body, cached.rawBody) {
+	id, cached, hit := r.lookupTableMap(body)
+	if hit {
 		header := &replication.EventHeader{}
 		if err := header.Decode(raw); err != nil {
 			return nil, err
@@ -249,9 +276,9 @@ func (r *eventReader) parseTableMap(raw, body []byte) (*replication.BinlogEvent,
 		(*r.activeMaps)[id] = cached.event
 		return &replication.BinlogEvent{RawData: raw, Header: header, Event: cached.event}, nil
 	}
-	if r.reader == nil {
+	if r.reader == nil || r.fast != nil {
 		// The frame source may reuse its storage while the table map is live.
-		raw = bytes.Clone(raw)
+		raw = slices.Clip(bytes.Clone(raw))
 		body = raw[replication.EventHeaderSize : replication.EventHeaderSize+len(body)]
 	}
 	ev, err := r.bp.Parse(raw)
@@ -259,7 +286,13 @@ func (r *eventReader) parseTableMap(raw, body []byte) (*replication.BinlogEvent,
 		return nil, err
 	}
 	if table, ok := ev.Event.(*replication.TableMapEvent); ok {
-		r.tableMaps[id] = cachedTableMap{rawBody: body, event: table}
+		cached := cachedTableMap{rawBody: body, event: table}
+		if r.fast != nil {
+			cached.name = cachedFromTable(table)
+			cached.plan = newTableScanPlan(table, cached.name.pk)
+			r.fast.tableNames[id] = cached.name
+		}
+		r.tableMaps[id] = cached
 	}
 	return ev, nil
 }

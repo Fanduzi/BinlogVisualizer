@@ -2,6 +2,7 @@ package analyzer
 
 import (
 	"fmt"
+	"reflect"
 	"testing"
 	"time"
 
@@ -87,6 +88,62 @@ func TestHotRowTrackLimitStaysBounded(t *testing.T) {
 	}
 	if !foundApprox {
 		t.Fatal("expected the replaced key to be marked approximate")
+	}
+}
+
+func TestFastHotRowsMatchLegacyAcrossEvictions(t *testing.T) {
+	fast, legacy := newHotRowAggregator(3), newHotRowAggregator(3)
+	at := time.Unix(300, 0)
+	steps := []struct {
+		text, prefix string
+		value        uint64
+		missing      bool
+		signed       bool
+		schema       bool
+	}{
+		{text: "", prefix: "id=", missing: true, schema: true},
+		{text: "id=2", prefix: "id=", value: 2, schema: true},
+		{text: "id=10", prefix: "id=", value: 10},
+		{text: "id=-1", prefix: "id=", value: ^uint64(0), signed: true},
+		{text: "id=18446744073709551615", prefix: "id=", value: ^uint64(0)},
+		{text: "id=2"},
+		{text: "id=2", prefix: "id=", value: 2, signed: true},
+		{text: "id=NULL"},
+		{text: "id=02"},
+		{text: "id=1=2", prefix: "id=1=", value: 2},
+	}
+	for i, step := range steps {
+		ev := hotEvent(step.text, fmt.Sprint(i), at, int64(i))
+		ev.RowKeysFromSchema = step.schema
+		if step.schema {
+			ev.KeyStatus = model.KeyStatusUnknown
+		}
+		legacy.Consume(&ev)
+		if step.prefix != "" {
+			ev.RowKeys = nil
+			ev.FastPKs = model.IntegerRowKeys{Prefix: step.prefix, Signed: step.signed}
+			if !step.missing {
+				ev.FastPKs.Values = []uint64{step.value}
+			}
+		}
+		fast.Consume(&ev)
+		if got, want := fast.Snapshot(), legacy.Snapshot(); !reflect.DeepEqual(got, want) {
+			t.Fatalf("step %d %q\ncompact: %+v\nlegacy: %+v", i, step.text, got, want)
+		}
+	}
+}
+
+func TestFastHotRowsUseTextOrderForTies(t *testing.T) {
+	agg := newHotRowAggregator(2)
+	for _, value := range []uint64{2, 10, 3} {
+		ev := hotEvent("", "txn", time.Time{}, int64(value))
+		ev.RowKeys = nil
+		ev.FastPKs = model.IntegerRowKeys{Prefix: "id=", Values: []uint64{value}}
+		agg.Consume(&ev)
+	}
+	rows := agg.Snapshot().Rows
+	if len(rows) != 2 || rows[0].PrimaryKey != "id=3" || !rows[0].Approximate || rows[1].PrimaryKey != "id=2" {
+		t.Fatalf("lexical tie must evict id=10 before id=2: %+v", rows)
 	}
 }
 

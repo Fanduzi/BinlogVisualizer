@@ -270,95 +270,11 @@ func bitSet(bitmap []byte, i int) bool {
 }
 
 func cellSize(data []byte, tp byte, meta uint16) (int, bool) {
-	orig := meta
-	length := 0
-	if tp == mysql.MYSQL_TYPE_STRING {
-		if meta >= 256 {
-			b0 := uint8(meta >> 8)
-			b1 := uint8(meta & 0xFF)
-			if b0&0x30 != 0x30 {
-				length = int(uint16(b1) | (uint16((b0&0x30)^0x30) << 4))
-				tp = b0 | 0x30
-			} else {
-				length = int(meta & 0xFF)
-				tp = b0
-			}
-		} else {
-			length = int(meta)
-		}
-	}
-	need := func(n int) (int, bool) {
-		if n < 0 || len(data) < n {
-			return 0, false
-		}
-		return n, true
-	}
-	switch tp {
-	case mysql.MYSQL_TYPE_NULL:
-		return 0, true
-	case mysql.MYSQL_TYPE_TINY, mysql.MYSQL_TYPE_YEAR:
-		return need(1)
-	case mysql.MYSQL_TYPE_SHORT:
-		return need(2)
-	case mysql.MYSQL_TYPE_INT24, mysql.MYSQL_TYPE_TIME:
-		return need(3)
-	case mysql.MYSQL_TYPE_LONG, mysql.MYSQL_TYPE_FLOAT, mysql.MYSQL_TYPE_TIMESTAMP:
-		return need(4)
-	case mysql.MYSQL_TYPE_LONGLONG, mysql.MYSQL_TYPE_DOUBLE, mysql.MYSQL_TYPE_DATETIME:
-		return need(8)
-	case mysql.MYSQL_TYPE_TIMESTAMP2:
-		return need(4 + int((meta+1)/2))
-	case mysql.MYSQL_TYPE_DATETIME2:
-		return need(5 + int((meta+1)/2))
-	case mysql.MYSQL_TYPE_TIME2:
-		return need(3 + int((meta+1)/2))
-	case mysql.MYSQL_TYPE_DATE, mysql.MYSQL_TYPE_NEWDATE:
-		return need(3)
-	case mysql.MYSQL_TYPE_NEWDECIMAL:
-		prec := int(meta >> 8)
-		scale := int(meta & 0xFF)
-		if prec < 1 || scale > prec {
-			return 0, false
-		}
-		return need(decimalBinarySize(prec, scale))
-	case mysql.MYSQL_TYPE_BIT:
-		nbits := int((meta>>8)*8 + (meta & 0xFF))
-		n := (nbits + 7) / 8
-		if n == 0 {
-			return 0, false
-		}
-		return need(n)
-	case mysql.MYSQL_TYPE_ENUM:
-		l := int(orig & 0xFF)
-		if l != 1 && l != 2 {
-			return 0, false
-		}
-		return need(l)
-	case mysql.MYSQL_TYPE_SET:
-		n := int(orig & 0xFF)
-		if n <= 0 {
-			return 0, false
-		}
-		return need(n)
-	case mysql.MYSQL_TYPE_BLOB, mysql.MYSQL_TYPE_GEOMETRY, mysql.MYSQL_TYPE_VECTOR:
-		return blobSize(data, meta)
-	case mysql.MYSQL_TYPE_VARCHAR, mysql.MYSQL_TYPE_VAR_STRING:
-		return stringSize(data, int(meta))
-	case mysql.MYSQL_TYPE_STRING:
-		return stringSize(data, length)
-	case mysql.MYSQL_TYPE_JSON:
-		m := int(meta)
-		if m <= 0 || len(data) < m {
-			return 0, false
-		}
-		n := int(mysql.FixedLengthInt(data[:m]))
-		if n < 0 || len(data) < m+n {
-			return 0, false
-		}
-		return m + n, true
-	default:
+	column, ok := cellWire(tp, meta)
+	if !ok {
 		return 0, false
 	}
+	return column.size(data)
 }
 
 func decimalBinarySize(precision, scale int) int {
@@ -368,68 +284,4 @@ func decimalBinarySize(precision, scale int) int {
 	compIntegral := integral - uncompIntegral*9
 	compFractional := scale - uncompFractional*9
 	return uncompIntegral*4 + jsonDecimalSizes[compIntegral] + uncompFractional*4 + jsonDecimalSizes[compFractional]
-}
-
-func blobSize(data []byte, meta uint16) (int, bool) {
-	switch meta {
-	case 1:
-		if len(data) < 1 {
-			return 0, false
-		}
-		n := int(data[0])
-		if len(data) < 1+n {
-			return 0, false
-		}
-		return 1 + n, true
-	case 2:
-		if len(data) < 2 {
-			return 0, false
-		}
-		n := int(binary.LittleEndian.Uint16(data))
-		if len(data) < 2+n {
-			return 0, false
-		}
-		return 2 + n, true
-	case 3:
-		if len(data) < 3 {
-			return 0, false
-		}
-		n := int(mysql.FixedLengthInt(data[:3]))
-		if len(data) < 3+n {
-			return 0, false
-		}
-		return 3 + n, true
-	case 4:
-		if len(data) < 4 {
-			return 0, false
-		}
-		n := int(binary.LittleEndian.Uint32(data))
-		if n < 0 || len(data) < 4+n {
-			return 0, false
-		}
-		return 4 + n, true
-	default:
-		return 0, false
-	}
-}
-
-func stringSize(data []byte, maxLen int) (int, bool) {
-	if maxLen < 256 {
-		if len(data) < 1 {
-			return 0, false
-		}
-		n := int(data[0])
-		if len(data) < 1+n {
-			return 0, false
-		}
-		return 1 + n, true
-	}
-	if len(data) < 2 {
-		return 0, false
-	}
-	n := int(binary.LittleEndian.Uint16(data))
-	if len(data) < 2+n {
-		return 0, false
-	}
-	return 2 + n, true
 }
