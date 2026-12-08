@@ -25,7 +25,7 @@ jobs:
     # `make release-check`; a manual run has no tag and only runs the self-test.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: Self-test the release-prep check
@@ -96,10 +96,11 @@ jobs:
             container_image: quay.io/pypa/manylinux2014_aarch64
             docker_platform: linux/arm64
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+          cache-dependency-path: go.sum
       - name: Verify checkout matches the tagged commit
         run: |
           set -euo pipefail
@@ -121,6 +122,15 @@ jobs:
           VERSION="${GITHUB_REF_NAME#v}"
           COMMIT_TIME="$(TZ=UTC0 git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ "${GITHUB_SHA}")"
           mkdir -p dist
+          for attempt in 1 2 3; do
+            if go mod download; then
+              break
+            fi
+            if [ "${attempt}" -eq 3 ]; then
+              exit 1
+            fi
+            sleep 2
+          done
           GOOS="${{ matrix.goos }}" GOARCH="${{ matrix.goarch }}" CGO_ENABLED=1 \
             go build -trimpath -ldflags "-s -w -X binlogviz/internal/version.Version=${VERSION} -X binlogviz/internal/version.Commit=${GITHUB_SHA} -X binlogviz/internal/version.CommitTime=${COMMIT_TIME}" -o dist/binlogviz .
           ARCHIVE="binlogviz_${VERSION}_${{ matrix.goos }}_${{ matrix.goarch }}.tar.gz"
@@ -139,26 +149,45 @@ jobs:
           # git cannot read the bind-mounted checkout inside the container
           # (exit 128, hence -buildvcs=false), so the commit is resolved here.
           COMMIT_TIME="$(TZ=UTC0 git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ "${GITHUB_SHA}")"
-          mkdir -p dist
+          # manylinux2014's curl does not support --retry-all-errors.
+          GO_DOWNLOAD_DIR="$(mktemp -d)"
+          trap 'rm -rf "${GO_DOWNLOAD_DIR}"' EXIT
+          GO_TARBALL="go${GO_VERSION}.linux-${{ matrix.goarch }}.tar.gz"
+          curl --retry 3 --retry-delay 2 --retry-all-errors \
+            -fsSLo "${GO_DOWNLOAD_DIR}/${GO_TARBALL}" "https://go.dev/dl/${GO_TARBALL}"
+          curl --retry 3 --retry-delay 2 --retry-all-errors \
+            -fsSLo "${GO_DOWNLOAD_DIR}/${GO_TARBALL}.sha256" "https://dl.google.com/go/${GO_TARBALL}.sha256"
+          GO_SHA256="$(<"${GO_DOWNLOAD_DIR}/${GO_TARBALL}.sha256")"
+          GO_MODULE_CACHE="$(go env GOMODCACHE)"
+          mkdir -p dist "${GO_MODULE_CACHE}"
           docker run --rm \
             --platform "${{ matrix.docker_platform }}" \
             -v "${PWD}:/src" \
+            -v "${GO_DOWNLOAD_DIR}/${GO_TARBALL}:/tmp/${GO_TARBALL}:ro" \
+            -v "${GO_MODULE_CACHE}:/go/pkg/mod" \
             -w /src \
             -e VERSION="${VERSION}" \
-            -e GO_VERSION="${GO_VERSION}" \
-            -e TARGET_GOARCH="${{ matrix.goarch }}" \
+            -e GO_TARBALL="${GO_TARBALL}" \
+            -e GO_SHA256="${GO_SHA256}" \
+            -e GOMODCACHE=/go/pkg/mod \
             -e COMMIT="${GITHUB_SHA}" \
             -e COMMIT_TIME="${COMMIT_TIME}" \
             "${{ matrix.container_image }}" \
             bash -lc '
               set -euo pipefail
               export PATH="/usr/local/go/bin:${PATH}"
-              GO_TARBALL="go${GO_VERSION}.linux-${TARGET_GOARCH}.tar.gz"
-              curl -fsSLo "/tmp/${GO_TARBALL}" "https://go.dev/dl/${GO_TARBALL}"
-              GO_SHA256="$(curl -fsSL "https://dl.google.com/go/${GO_TARBALL}.sha256")"
               printf "%s  %s\n" "${GO_SHA256}" "/tmp/${GO_TARBALL}" | sha256sum -c --strict -
               rm -rf /usr/local/go
               tar -C /usr/local -xzf "/tmp/${GO_TARBALL}"
+              for attempt in 1 2 3; do
+                if go mod download; then
+                  break
+                fi
+                if [ "${attempt}" -eq 3 ]; then
+                  exit 1
+                fi
+                sleep 2
+              done
               go build -buildvcs=false -trimpath \
                 -ldflags "-s -w -X binlogviz/internal/version.Version=${VERSION} -X binlogviz/internal/version.Commit=${COMMIT} -X binlogviz/internal/version.CommitTime=${COMMIT_TIME} -linkmode external -extldflags '\''-static-libstdc++ -static-libgcc'\''" \
                 -o dist/binlogviz .
@@ -177,7 +206,7 @@ jobs:
             bash scripts/release_smoke.sh "dist/${ARCHIVE}"
           rm -f dist/binlogviz
       - name: Upload artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: dist-${{ matrix.goos }}-${{ matrix.goarch }}
           path: dist/*.tar.gz
@@ -190,8 +219,8 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           path: dist
       - name: Collect artifacts, checksums, and release notes
@@ -224,7 +253,7 @@ jobs:
           } > "${BODY_FILE}"
           printf 'RELEASE_BODY_PATH=%s/%s\n' "$PWD" "${BODY_FILE}" >> "$GITHUB_ENV"
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           body_path: ${{ env.RELEASE_BODY_PATH }}
           files: |
