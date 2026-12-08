@@ -3,9 +3,11 @@ package analyzer
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"binlogviz/internal/binlog"
 	"binlogviz/internal/model"
@@ -46,6 +48,70 @@ func TestFinalizeMergedSpilledActivityMatchesSerial(t *testing.T) {
 	for _, parts := range []int{1, 3, 8} {
 		got, gotErr := analyzeInPartsWith(t, events, parts, DefaultOptions(), spillDelays)
 		assertSameAnalysis(t, path, parts, want, wantErr, got, gotErr)
+	}
+}
+
+func TestFinalizeMergedKeepsInlineAndPromotedTransactionCounts(t *testing.T) {
+	at := time.Unix(1773576000, 0).UTC()
+	var events []model.NormalizedEvent
+	for i, table := range []string{"orders", "items", "returns"} {
+		events = append(events,
+			model.NormalizedEvent{Timestamp: at, EventType: "BEGIN", ServerID: uint32(i + 1)},
+			model.NormalizedEvent{Timestamp: at, EventType: "ROWS", ServerID: 9,
+				ServerVersion: "8.4.11", ServerFlavor: "mysql", Schema: "shop", Table: table, Operation: "INSERT", RowCount: 2},
+		)
+		if i == 1 {
+			events = append(events, model.NormalizedEvent{Timestamp: at, EventType: "ROWS",
+				ServerVersion: "11.8.3", ServerFlavor: "mariadb", Schema: "shop", Table: "orders", Operation: "UPDATE", RowCount: 3})
+		}
+		events = append(events, model.NormalizedEvent{Timestamp: at, EventType: "XID"})
+	}
+	opts := DefaultOptions()
+	want, wantErr := New(opts).Analyze(events)
+	got, gotErr := analyzeInParts(t, events, 3, opts)
+	assertSameAnalysis(t, "mixed groups", 3, want, wantErr, got, gotErr)
+	if !slices.Equal(got.Provenance.ServerIDs, []uint32{1, 2, 3, 9}) ||
+		!slices.Equal(got.Provenance.ServerFlavors, []string{"mariadb", "mysql"}) || !got.Provenance.MixedProducers {
+		t.Fatalf("producer set: %+v", got.Provenance)
+	}
+	for _, txn := range got.Transactions {
+		if txn.ServerVersion != "8.4.11" || txn.ServerFlavor != "mysql" {
+			t.Errorf("transaction lost first-known server metadata: %+v", txn)
+		}
+		switch txn.TxnKey {
+		case "txn-1", "txn-3":
+			table := "shop.orders"
+			if txn.TxnKey == "txn-3" {
+				table = "shop.returns"
+			}
+			if !maps.Equal(txn.Tables, map[string]int{table: 2}) || !maps.Equal(txn.Operations, map[string]int{"INSERT": 2}) {
+				t.Errorf("single-table counts for %s: %v %v", txn.TxnKey, txn.Tables, txn.Operations)
+			}
+		case "txn-2":
+			if !maps.Equal(txn.Tables, map[string]int{"shop.items": 2, "shop.orders": 3}) ||
+				!maps.Equal(txn.Operations, map[string]int{"INSERT": 2, "UPDATE": 3}) {
+				t.Errorf("multi-table counts: %v %v", txn.Tables, txn.Operations)
+			}
+		}
+	}
+}
+
+func TestTransactionBuilderReusesPromotedCountsAcrossInlineGroups(t *testing.T) {
+	b := NewTransactionBuilder()
+	b.streaming = true
+	first := model.NormalizedEvent{EventType: "ROWS", Schema: "shop", Table: "orders", Operation: "UPDATE", RowCount: 2}
+	second := model.NormalizedEvent{EventType: "ROWS", Schema: "shop", Table: "returns", Operation: "INSERT", RowCount: 1}
+	closeGroup := model.NormalizedEvent{EventType: "XID"}
+	allocs := testing.AllocsPerRun(100, func() {
+		for _, ev := range []*model.NormalizedEvent{&first, &closeGroup, &first, &second, &closeGroup} {
+			if err := b.consumeWindowed(ev, insideWindow); err != nil {
+				t.Fatal(err)
+			}
+			b.recycleCompleted()
+		}
+	})
+	if allocs != 0 {
+		t.Fatalf("alternating single- and multi-table transactions allocated %v times", allocs)
 	}
 }
 
@@ -223,6 +289,28 @@ func TestFinalizeMergedSpilledDelayKeepsGlobalP95(t *testing.T) {
 		a.reportAgg.applyDelay.values.spillAt = 1
 	})
 	assertSameAnalysis(t, path, 4, want, wantErr, got, gotErr)
+}
+
+func TestMergeDelayValuesCountsZerosAcrossSpills(t *testing.T) {
+	var dst delayValues
+	dst.spillAt = 2
+	defer dst.close()
+	var all []int64
+	for _, values := range [][]int64{{1, 2, 0, 3}, make([]int64, 100), {-2, -1, 0, 7, 8, 9, 10}} {
+		src := delayValues{spillAt: 2}
+		for _, v := range values {
+			src.add(v)
+		}
+		err := dst.mergeFrom(&src)
+		src.close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		all = append(all, values...)
+		if got, err := dst.p95(); err != nil || got != sortedP95(all) {
+			t.Fatalf("merged p95 %d, %v, want %d", got, err, sortedP95(all))
+		}
+	}
 }
 
 func TestMergeHotRowsRemainsBoundedAboveCapacity(t *testing.T) {

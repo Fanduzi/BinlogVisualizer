@@ -67,6 +67,19 @@ func TestTopNMatchesReferenceOrder(t *testing.T) {
 	}
 }
 
+func TestTopNBoundedAddsDoNotAllocate(t *testing.T) {
+	top := newTopN(32, transactionRowsBetter)
+	allocs := testing.AllocsPerRun(20, func() {
+		top.items = top.items[:0]
+		for i := range 64 {
+			top.add(txnRank{txn: model.Transaction{TotalRows: i}})
+		}
+	})
+	if allocs != 0 {
+		t.Fatalf("filling and updating a bounded heap allocated %v times", allocs)
+	}
+}
+
 // Unlimited rankings must not use quadratic insertion.
 func TestTopNUnlimitedIsNotQuadratic(t *testing.T) {
 	compares := 0

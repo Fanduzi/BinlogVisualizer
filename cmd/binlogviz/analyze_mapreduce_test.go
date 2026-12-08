@@ -36,12 +36,21 @@ func TestMapReduceAnalyzeSingleAndMultipleFiles(t *testing.T) {
 		opts.LargeTxnRows, opts.DetectSpikes = 2, true
 		assertMapReduceParity(t, paths, "", opts)
 		setMapReduceTestThresholds(t, 1)
-		files, chunks := mapAnalysisFiles(paths, 8)
-		for _, file := range files {
-			_ = file.Close()
-		}
-		if len(files) == 0 {
+		files, maxChunks := mapAnalysisFiles(paths, 8)
+		if maxChunks == 0 {
 			t.Skip("mmap unavailable")
+		}
+		_, sizes := totalInputBytes(paths)
+		progress := &aggregateProgress{fileSizes: sizes, offsets: make([]int64, len(paths))}
+		chunks := mapAnalysisChunks(files, maxChunks, analysisInput{opts: opts, progress: progress}, nil, 8)
+		for _, chunk := range chunks {
+			chunk.analyzer.Close()
+		}
+		for i, plan := range files {
+			_ = plan.file.Close()
+			if progress.offsets[i] != sizes[i] {
+				t.Errorf("file %d progress %d, want %d", i, progress.offsets[i], sizes[i])
+			}
 		}
 		if len(chunks) <= len(files) {
 			t.Fatalf("expected intra-file chunking for %d files, got %d chunks", len(files), len(chunks))

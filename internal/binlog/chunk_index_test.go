@@ -27,15 +27,15 @@ func TestChunkedParseMatchesSerial(t *testing.T) {
 		t.Run(filepath.Base(path), func(t *testing.T) {
 			want, wantErr := collectSerialEvents(t, path)
 			mf := mapChunkFixture(t, path)
-			chunks := IndexMappedChunks(mf, 4, 1024)
 			var got []RawEvent
 			var gotErr error
-			for _, chunk := range chunks {
-				gotErr = parseChunk(mf, chunk, func(raw RawEvent) { got = append(got, carriedEvent(t, raw)) })
-				if gotErr != nil {
-					break
+			chunks := 0
+			StreamMappedChunks(mf, 4, 1024, func(chunk FileChunk) {
+				chunks++
+				if gotErr == nil {
+					gotErr = parseChunk(mf, chunk, func(raw RawEvent) { got = append(got, carriedEvent(t, raw)) })
 				}
-			}
+			})
 			if (wantErr == nil) != (gotErr == nil) || (wantErr != nil && wantErr.Error() != gotErr.Error()) {
 				t.Fatalf("serial error %v, chunked error %v", wantErr, gotErr)
 			}
@@ -43,7 +43,7 @@ func TestChunkedParseMatchesSerial(t *testing.T) {
 				return
 			}
 			if len(got) != len(want) {
-				t.Fatalf("%d chunks produced %d events, serial produced %d", len(chunks), len(got), len(want))
+				t.Fatalf("%d chunks produced %d events, serial produced %d", chunks, len(got), len(want))
 			}
 			for i := range want {
 				want[i] = carriedEvent(t, want[i])

@@ -2,7 +2,6 @@
 package analyzer
 
 import (
-	"container/heap"
 	"sort"
 	"strconv"
 	"strings"
@@ -27,7 +26,11 @@ type topN[T any] struct {
 }
 
 func newTopN[T any](limit int, better func(left, right T) bool) *topN[T] {
-	return &topN[T]{limit: limit, better: better}
+	t := &topN[T]{limit: limit, better: better}
+	if limit > 0 {
+		t.items = make([]ranked[T], 0, min(limit, 32))
+	}
+	return t
 }
 
 // before is the total rank order: better first, then earlier arrival.
@@ -61,10 +64,11 @@ func (t *topN[T]) add(v T) {
 	case t.limit <= 0:
 		t.items = append(t.items, item)
 	case len(t.items) < t.limit:
-		heap.Push((*worstHeap[T])(t), item)
+		t.items = append(t.items, item)
+		t.siftUp(len(t.items) - 1)
 	case t.before(item, t.items[0]):
 		t.items[0] = item
-		heap.Fix((*worstHeap[T])(t), 0)
+		t.siftDown(0)
 	}
 }
 
@@ -87,19 +91,33 @@ func (t *topN[T]) sorted() []T {
 	return out
 }
 
-// worstHeap orders the root as the item ranked last.
-type worstHeap[T any] topN[T]
-
-func (h *worstHeap[T]) Len() int { return len(h.items) }
-func (h *worstHeap[T]) Less(i, j int) bool {
-	return (*topN[T])(h).before(h.items[j], h.items[i])
+func (t *topN[T]) siftUp(i int) {
+	item := t.items[i]
+	for i > 0 {
+		parent := (i - 1) / 2
+		if !t.before(t.items[parent], item) {
+			break
+		}
+		t.items[i] = t.items[parent]
+		i = parent
+	}
+	t.items[i] = item
 }
-func (h *worstHeap[T]) Swap(i, j int) { h.items[i], h.items[j] = h.items[j], h.items[i] }
-func (h *worstHeap[T]) Push(x any)    { h.items = append(h.items, x.(ranked[T])) }
-func (h *worstHeap[T]) Pop() any {
-	last := h.items[len(h.items)-1]
-	h.items = h.items[:len(h.items)-1]
-	return last
+
+func (t *topN[T]) siftDown(i int) {
+	item := t.items[i]
+	for i < len(t.items)/2 {
+		child := 2*i + 1
+		if right := child + 1; right < len(t.items) && t.before(t.items[child], t.items[right]) {
+			child = right
+		}
+		if !t.before(item, t.items[child]) {
+			break
+		}
+		t.items[i] = t.items[child]
+		i = child
+	}
+	t.items[i] = item
 }
 
 // txnRank uses the sequence for tie-breaking before a key has been formatted.

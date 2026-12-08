@@ -15,8 +15,7 @@ func sortedP95(values []int64) int64 {
 	return percentile95(s)
 }
 
-// TestDelayValuesSpillMatchesSort is the #364 contract: spilling delays to
-// disk and selecting the rank there gives the same p95 a full sort does.
+// Spilling signed delays and selecting their rank must match a full sort.
 func TestDelayValuesSpillMatchesSort(t *testing.T) {
 	rng := rand.New(rand.NewSource(364))
 	gens := map[string]func() int64{
@@ -31,8 +30,12 @@ func TestDelayValuesSpillMatchesSort(t *testing.T) {
 			for _, spillAt := range []int{1, 3, 8, 64} {
 				d := delayValues{spillAt: spillAt}
 				var all []int64
+				nonZero := 0
 				for i := 0; i < n; i++ {
 					v := gen()
+					if v != 0 {
+						nonZero++
+					}
 					all = append(all, v)
 					d.add(v)
 				}
@@ -43,8 +46,8 @@ func TestDelayValuesSpillMatchesSort(t *testing.T) {
 				if want := sortedP95(all); got != want {
 					t.Fatalf("%s n=%d spillAt=%d: p95 %d, sort gives %d", name, n, spillAt, got, want)
 				}
-				if n >= spillAt && d.spilled == 0 {
-					t.Fatalf("%s n=%d spillAt=%d: nothing spilled", name, n, spillAt)
+				if d.spilled != int64(nonZero/spillAt*spillAt) {
+					t.Fatalf("%s n=%d spillAt=%d: spilled %d for %d non-zero values", name, n, spillAt, d.spilled, nonZero)
 				}
 				if len(d.mem) >= spillAt {
 					t.Fatalf("%s n=%d spillAt=%d: %d values left in memory", name, n, spillAt, len(d.mem))
@@ -52,6 +55,28 @@ func TestDelayValuesSpillMatchesSort(t *testing.T) {
 				d.close()
 			}
 		}
+	}
+}
+
+func TestDelayValuesZeroRankNeedsNoHeapOrSpillRead(t *testing.T) {
+	var d delayValues
+	allocs := testing.AllocsPerRun(10, func() {
+		for range delaySpillAt {
+			d.add(0)
+		}
+		if got, err := d.p95(); got != 0 || err != nil {
+			t.Fatalf("zero p95 = %d, %v", got, err)
+		}
+	})
+	if allocs != 0 || d.file != nil {
+		t.Fatalf("zero delays allocated %v times, spill file %v", allocs, d.file)
+	}
+	d.spillAt = 1
+	d.add(-10)
+	d.add(10)
+	d.close()
+	if got, err := d.p95(); got != 0 || err != nil {
+		t.Fatalf("zero rank needed a spill read: %d, %v", got, err)
 	}
 }
 
@@ -65,7 +90,7 @@ func TestDelayValuesWithoutTempDirStayInMemory(t *testing.T) {
 		all = append(all, v)
 		d.add(v)
 	}
-	if d.spilled != 0 || len(d.mem) != 50 {
+	if d.spilled != 0 || len(d.mem) != 49 {
 		t.Fatalf("spilled %d, in memory %d", d.spilled, len(d.mem))
 	}
 	if got, err := d.p95(); err != nil || got != sortedP95(all) {
@@ -92,7 +117,7 @@ func TestDelayValuesLeavesNoFile(t *testing.T) {
 	if len(entries) != 0 {
 		t.Fatalf("spill file left behind: %v", entries)
 	}
-	if _, err := d.selectRank(1); err == nil {
+	if _, err := d.selectRank(2); err == nil {
 		t.Fatal("reading a closed spill file did not fail")
 	}
 }

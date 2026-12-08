@@ -123,13 +123,11 @@ func latestTime(a, b time.Time) time.Time {
 func (a *activityStore) mergeFrom(src *activityStore) error {
 	// Resolve each source table once; a record merge then needs no name.
 	ids := make([]uint32, len(src.names))
-	for i, id := range src.names {
-		ids[i] = a.idOf(id)
+	for i, table := range src.names {
+		ids[i] = a.idOf(table.id)
 	}
 	add := func(minute int64, rec actRec) {
-		if rec.id < uint32(len(ids)) {
-			rec.id = ids[rec.id]
-		}
+		rec.id = ids[rec.id]
 		if dst := a.touchNanos(minute, rec.id); dst != nil {
 			addAct(dst, rec)
 		}
@@ -146,8 +144,8 @@ func (a *activityStore) mergeFrom(src *activityStore) error {
 			add(reader.min, reader.rec)
 		}
 	}
-	for key, rec := range src.buf {
-		add(key.min, *rec)
+	for _, rec := range src.cells {
+		add(rec.minute, rec)
 	}
 	return a.err
 }
@@ -374,6 +372,32 @@ func mergeTopN[T any](dst **topN[T], src *topN[T]) {
 	}
 }
 
+func mergeEvidenceTransactions(largest []model.Transaction, alertReferenced map[string]model.Transaction) []model.Transaction {
+	if len(alertReferenced) == 0 {
+		return append([]model.Transaction(nil), largest...)
+	}
+	seen := make(map[string]struct{}, len(largest)+len(alertReferenced))
+	out := make([]model.Transaction, 0, len(largest)+len(alertReferenced))
+	for _, txn := range largest {
+		if txn.TxnKey != "" {
+			seen[txn.TxnKey] = struct{}{}
+		}
+		out = append(out, txn)
+	}
+	keys := make([]string, 0, len(alertReferenced))
+	for key := range alertReferenced {
+		keys = append(keys, key)
+	}
+	sort.Slice(keys, func(i, j int) bool { return naturalTxnKeyLess(keys[i], keys[j]) })
+	for _, key := range keys {
+		txn := alertReferenced[key]
+		if _, exists := seen[txn.TxnKey]; !exists {
+			out = append(out, txn)
+		}
+	}
+	return out
+}
+
 func (a *ReportAggregator) mergeAlerts(src *ReportAggregator, base uint64) {
 	for _, txn := range src.alertReferencedTxns {
 		txn.TxnKey = shiftedTxnKey(txn.TxnKey, base)
@@ -464,6 +488,8 @@ func (t *applyDelayTracker) mergeFrom(src *applyDelayTracker) error {
 }
 
 func (d *delayValues) mergeFrom(src *delayValues) error {
+	d.n += int(src.zeros)
+	d.zeros += src.zeros
 	if src.spilled > 0 {
 		if src.file == nil {
 			return errors.New("apply-delay values were spilled to a file that is closed")
