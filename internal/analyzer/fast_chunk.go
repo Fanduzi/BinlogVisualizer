@@ -5,15 +5,18 @@ import (
 	"slices"
 	"time"
 
+	"binlogviz/internal/binlog"
 	"binlogviz/internal/model"
 )
 
 // FastChunk accumulates one mapped chunk for the ordered analyzer merge.
 // Table IDs and transaction state are local to the worker that owns it.
 type FastChunk struct {
-	path   string
-	a      *Analyzer
-	server serverProvenance
+	path         string
+	a            *Analyzer
+	server       serverProvenance
+	selection    binlog.FusedChunkSelection
+	workloadOnly bool
 
 	tableIDs        map[tableIdentity]uint16
 	tables          []denseTable
@@ -49,9 +52,22 @@ type FastChunk struct {
 	delayFloor    delayRankFloor
 	hot           denseHot
 
-	eventCount     int
+	events, workloadEvents eventSpan
+	replay                 bool
+}
+
+type eventSpan struct {
+	count          int
 	startTS, endTS uint32
-	replay         bool
+}
+
+func (s *eventSpan) add(ts uint32) {
+	if s.count == 0 {
+		s.startTS, s.endTS = ts, ts
+	} else {
+		s.startTS, s.endTS = min(s.startTS, ts), max(s.endTS, ts)
+	}
+	s.count++
 }
 
 type denseTable struct {
@@ -62,7 +78,7 @@ type denseTable struct {
 	bytes                            int64
 	lastTxn                          uint64
 	lastTS                           uint32
-	ranked                           bool
+	allowed, ranked                  bool
 	gap                              string
 }
 
@@ -115,33 +131,65 @@ type threadSchema struct {
 	rows int
 }
 
-// NewFastChunk creates a worker for plain analyze options.
+// NewFastChunk creates a worker for standard analyze options.
 func NewFastChunk(opts Options, binlogPath string) *FastChunk {
-	return &FastChunk{path: binlogPath, a: New(opts), tableIDs: make(map[tableIdentity]uint16), lastThread: -1}
+	a := New(opts)
+	selection := binlog.FusedChunkSelection{End: math.MaxUint32}
+	if opts.Start != nil {
+		selection.Start = min(opts.Start.Unix(), math.MaxUint32+1)
+		// Event timestamps are integral seconds, so round the inclusive start up.
+		if opts.Start.Nanosecond() != 0 {
+			selection.Start++
+		}
+	}
+	if opts.End != nil {
+		selection.End = opts.End.Unix()
+	}
+	for i, operation := range fusedOperations {
+		if a.filter.AllowOperation(operation) {
+			selection.OpMask |= 1 << i
+		}
+	}
+	return &FastChunk{
+		path: binlogPath, a: a, tableIDs: make(map[tableIdentity]uint16), lastThread: -1,
+		selection: selection, workloadOnly: opts.HasObjectFilters() || opts.HasDMLFilter(),
+	}
 }
 
-// RegisterTable assigns one dense ID to a table, even if its metadata changes
-// later in the file. Each row event carries its own metadata verdict.
-func (f *FastChunk) RegisterTable(schema, table, _ string) uint16 {
+// Selection returns the precomputed time and DML selectors for the scanner.
+func (f *FastChunk) Selection() binlog.FusedChunkSelection { return f.selection }
+
+// RegisterTable assigns one dense ID and filter decision per table identity.
+// Each row event still carries its own metadata verdict.
+func (f *FastChunk) RegisterTable(schema, table string) (uint16, bool) {
 	key := newTableIdentity(schema, table)
 	if id, ok := f.tableIDs[key]; ok {
-		return id
+		return id, f.tables[id].allowed
 	}
 	if len(f.tables) == math.MaxUint16 {
-		return math.MaxUint16
+		return math.MaxUint16, false
 	}
 	id := uint16(len(f.tables))
-	name := key.String()
+	entry := denseTable{id: key, allowed: f.a.filter.Allow(schema, table)}
+	if entry.allowed {
+		entry.name = key.String()
+		entry.threadSchema = schemaOfTableKey(entry.name)
+	}
 	f.tableIDs[key] = id
-	f.tables = append(f.tables, denseTable{id: key, name: name, threadSchema: schemaOfTableKey(name)})
-	return id
+	f.tables = append(f.tables, entry)
+	return id, entry.allowed
 }
 
-// SetServer records the provenance of the next retained event.
+// SetServer records the provenance of the next in-window event.
 func (f *FastChunk) SetServer(id uint32, version, flavor string) {
 	f.server = serverProvenance{id, version, flavor}
-	f.a.reportAgg.consumeProvenance(id, version, flavor)
+	if !f.workloadOnly {
+		f.a.reportAgg.consumeProvenance(id, version, flavor)
+	}
 }
+
+// SkipTransactions preserves serial sequence numbers across out-of-window groups.
+func (f *FastChunk) SkipTransactions(count uint64) { f.seq += count }
 
 // OnGTID opens a group named by an untagged MySQL GTID.
 func (f *FastChunk) OnGTID(ts uint32, start, end, size int64, sid string, gno int64, original, immediate uint64) {
@@ -216,9 +264,18 @@ func (f *FastChunk) OnTableMap(ts uint32, start, end, size int64, _ uint16) {
 	}
 }
 
+// OnSkippedRows clears the pending SQL context after an in-window row rejection.
+func (f *FastChunk) OnSkippedRows() {
+	f.query, f.cur.pendingStatement = nil, false
+}
+
 // OnRows counts a row event and attributes its keys and statement context.
 func (f *FastChunk) OnRows(ts uint32, start, end, size int64, id uint16, op uint8, rows int, status, prefix string, signed bool, ints []uint64, strs []string, fromSchema bool) {
 	f.countEvent(ts)
+	if f.workloadOnly {
+		f.workloadEvents.add(ts)
+		f.a.reportAgg.consumeProvenance(f.server.serverID, f.server.serverVersion, f.server.serverFlavor)
+	}
 	f.start(ts, start, end, size)
 	t := &f.cur
 	t.rows += rows
@@ -246,13 +303,10 @@ func (f *FastChunk) OnRows(ts uint32, start, end, size int64, id uint16, op uint
 func (f *FastChunk) NeedsReplay() bool { return f.replay || f.cur.open }
 
 func (f *FastChunk) countEvent(ts uint32) {
-	if f.eventCount == 0 {
-		f.startTS, f.endTS = ts, ts
+	if f.events.count == 0 {
 		f.baseMin = int64(ts) / 60
-	} else {
-		f.startTS, f.endTS = min(f.startTS, ts), max(f.endTS, ts)
 	}
-	f.eventCount++
+	f.events.add(ts)
 }
 
 func (f *FastChunk) start(ts uint32, start, end, size int64) {
@@ -490,6 +544,9 @@ func (f *FastChunk) finishTxn() {
 		t.bytes = t.endPos - t.startPos
 	}
 	r := f.a.reportAgg
+	if f.workloadOnly {
+		r.consumeProvenance(t.serverID, f.server.serverVersion, f.server.serverFlavor)
+	}
 	r.totalTransactions++
 	r.totalRows += t.rows
 	if f.retainedQuery != nil {
