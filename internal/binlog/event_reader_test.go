@@ -1,15 +1,130 @@
 package binlog
 
 import (
+	"bufio"
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"hash/crc32"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/go-mysql-org/go-mysql/replication"
 )
+
+func TestBufferedEventStream(t *testing.T) {
+	data := xidEvents(2)
+	for _, tc := range []struct {
+		name   string
+		data   []byte
+		count  int
+		endErr error
+	}{
+		{"complete", data, 2, nil},
+		{"partial-header", data[:len(data)-9], 1, io.ErrUnexpectedEOF},
+		{"partial-body", data[:len(data)-1], 1, io.EOF},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var consumed int64
+			r := eventReader{
+				bp: replication.NewBinlogParser(), reader: bufio.NewReader(bytes.NewReader(tc.data)),
+				size: -1, consumed: &consumed, fault: &rowsFault{},
+			}
+			var seen []*replication.BinlogEvent
+			var endErr error
+			for {
+				n, err := r.next(consumed, func(ev *replication.BinlogEvent) error {
+					seen = append(seen, ev)
+					return nil
+				})
+				if n == 0 || err != nil {
+					endErr = err
+					break
+				}
+				consumed += n
+			}
+			if len(seen) != tc.count || !errors.Is(endErr, tc.endErr) {
+				t.Fatalf("read %d events with error %v, want %d and %v", len(seen), endErr, tc.count, tc.endErr)
+			}
+			for i, ev := range seen {
+				if ev.Event.(*replication.XIDEvent).XID != uint64(i) {
+					t.Fatalf("event %d: %+v", i, ev.Event)
+				}
+			}
+		})
+	}
+}
+
+func TestReadEventsRetainedPayloadCanReplayAfterReturn(t *testing.T) {
+	const path = "testdata/mysql80_transaction_payload.binlog"
+	var kept *replication.BinlogEvent
+	consumed := int64(binlogMagicSize)
+	err := readEvents(replication.NewBinlogParser(), path, 0, &consumed, nil, func(ev *replication.BinlogEvent) error {
+		consumed += int64(ev.Header.EventSize)
+		if _, ok := ev.Event.(*streamedPayload); ok {
+			kept = ev
+		}
+		return nil
+	})
+	if err != nil || kept == nil {
+		t.Fatalf("read payload: %v (found %t)", err, kept != nil)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	end := int(kept.Header.LogPos)
+	if !bytes.Equal(kept.RawData, data[end-int(kept.Header.EventSize):end]) {
+		t.Fatal("retained payload frame changed")
+	}
+	inners := 0
+	if err := kept.Event.(*streamedPayload).each(func(*replication.BinlogEvent) error {
+		inners++
+		return nil
+	}); err != nil || inners == 0 {
+		t.Fatalf("retained payload replay: %d events, %v", inners, err)
+	}
+}
+
+func TestParseFilesRetainsCapturedCells(t *testing.T) {
+	const path = "testdata/mysql-8.0.46-dml-full.binlog"
+	p := NewParser().(*parser)
+	p.SetCaptureRowImages(true)
+	p.SetCaptureFlashback(true)
+	var first RawEvent
+	keepFirstWrite := func(raw RawEvent) error {
+		if raw.EventType == kindWriteRows && first.EventType == "" {
+			first = raw
+		}
+		return nil
+	}
+	err := p.ParseFiles([]string{path}, keepFirstWrite)
+	if err != nil || len(first.RowImages) == 0 || len(first.FlashRows) == 0 {
+		t.Fatalf("read captured rows: %v, event %+v", err, first)
+	}
+	if got := first.RowImages[0].After[3].Text; got != "alpha" {
+		t.Fatalf("captured note %q, want alpha", got)
+	}
+	if got := first.FlashRows[0].After[3]; !strings.Contains(got, "alpha") && !strings.Contains(got, "616c706861") {
+		t.Fatalf("flashback note %q, want an alpha literal", got)
+	}
+
+	p.SetCaptureFlashback(false)
+	p.SetCaptureRowImages(false)
+	p.SetCaptureRedo(true)
+	first = RawEvent{}
+	err = p.ParseFiles([]string{path}, keepFirstWrite)
+	if err != nil || len(first.RedoRows) == 0 {
+		t.Fatalf("read redo rows: %v, event %+v", err, first)
+	}
+	redo := first.RedoRows[0]
+	if redo.After[3] != "alpha" || !bytes.Equal(redo.After[7].([]byte), []byte{1}) || !bytes.Contains(redo.AfterDocs[6], []byte("sku")) {
+		t.Fatalf("redo cells changed: %+v", redo)
+	}
+}
 
 func TestParseFilesFromOffsetReadsFormatDescriptionThenOffset(t *testing.T) {
 	const fixture = "testdata/mysql-8.0.46-dml-full.binlog"

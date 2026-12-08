@@ -11,10 +11,13 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
+	"github.com/go-mysql-org/go-mysql/mysql"
 	"github.com/go-mysql-org/go-mysql/replication"
 
+	"binlogviz/internal/model"
 	"binlogviz/internal/schemacatalog"
 )
 
@@ -60,6 +63,72 @@ func TestFastOracleCompactKeys(t *testing.T) {
 		if err != nil || n != 10 {
 			t.Fatalf("%s: %d compact touches, want 10 (error %v)", path, n, err)
 		}
+	}
+}
+
+func TestHotRowsUseNativeScan(t *testing.T) {
+	bp := replication.NewBinlogParser()
+	bp.SetRowsEventDecodeFunc(func(*replication.RowsEvent, []byte) error {
+		t.Error("hot-rows fixture reached the go-mysql rows decoder")
+		return errors.New("unexpected rows fallback")
+	})
+	const path = "testdata/mysql-8.0.46-hot-rows-full.binlog"
+	consumed := int64(binlogMagicSize)
+	native := 0
+	fast := &fastAnalyze{tableNames: make(map[uint64]cachedTableName), sids: make(map[[16]byte]string)}
+	fast.emit = func(header replication.EventHeader, raw RawEvent) error {
+		consumed += int64(header.EventSize)
+		switch raw.EventType {
+		case kindWriteRows, kindUpdateRows, kindDeleteRows:
+			native++
+		}
+		return nil
+	}
+	err := readEvents(bp, path, 0, &consumed, nil, func(ev *replication.BinlogEvent) error {
+		consumed += int64(ev.Header.EventSize)
+		return nil
+	}, fast)
+	if err != nil || native != 30 {
+		t.Fatalf("scanned %d native row events, want 30: %v", native, err)
+	}
+}
+
+func TestFastScannedTextKeysMatchLegacyFormatting(t *testing.T) {
+	table := &replication.TableMapEvent{
+		ColumnType: []byte{mysql.MYSQL_TYPE_VARCHAR, mysql.MYSQL_TYPE_SHORT, mysql.MYSQL_TYPE_STRING, mysql.MYSQL_TYPE_VAR_STRING},
+		ColumnMeta: []uint16{16, 0, 0xee2c, 16}, // STRING metadata encodes a 300-byte maximum.
+	}
+	meta := pkMeta{indexes: []int{2, 0, 1, 3}, names: []string{"c", "a", "b", "d"}, sign: make([]*bool, 4), types: []byte{mysql.MYSQL_TYPE_STRING, mysql.MYSQL_TYPE_VARCHAR, mysql.MYSQL_TYPE_SHORT, mysql.MYSQL_TYPE_VAR_STRING}}
+	plan := newTableScanPlan(table, meta)
+	long := strings.Repeat("x", model.MaxRowValueBytes-1) + "€z"
+	quoted := " a,=\""
+	images := append([]byte{0, byte(len(quoted))}, quoted...)
+	images = binary.LittleEndian.AppendUint16(images, math.MaxUint16)
+	images = binary.LittleEndian.AppendUint16(images, uint16(len(long)))
+	images = append(images, long...)
+	images = append(images, 0, 0x0d, 4, 0) // Empty d, then an image with NULL text parts.
+	for _, tc := range []struct {
+		name   string
+		header rowScanHeader
+		rows   [][]any
+		skips  []int
+	}{
+		{"all-columns", rowScanHeader{count: 4, before: []byte{15}, images: images}, [][]any{{quoted, int16(-1), long, ""}, {nil, int16(4), nil, nil}}, nil},
+		{"missing-column", rowScanHeader{count: 4, before: []byte{2}, after: []byte{2}, images: []byte{0, 4, 0, 0, 5, 0}}, [][]any{{nil, int16(4), nil, nil}}, []int{0, 2, 3}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var raw RawEvent
+			if plan.key.fallback || !scanRowImages(&raw, tc.header, plan, plan.key, tc.header.after != nil) {
+				t.Fatal("key fell back to go-mysql")
+			}
+			want := make([]string, len(tc.rows))
+			for i, row := range tc.rows {
+				want[i] = formatPrimaryKey(row, tc.skips, meta)
+			}
+			if !slices.Equal(raw.RowKeys, want) || raw.FastPKs.Prefix != "" {
+				t.Fatalf("keys %q, want %q", raw.RowKeys, want)
+			}
+		})
 	}
 }
 
