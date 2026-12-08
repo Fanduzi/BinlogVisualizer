@@ -959,7 +959,7 @@
         <section id="overview" class="hero">
           <div class="container hero-content">
             <div class="hero-badge">
-              <span class="eyebrow" data-i18n="hero.badge">Local-first CLI · MySQL ROW binlogs · Open source</span>
+              <span class="eyebrow" data-i18n="hero.badge">Local-first CLI · Multi-GB/s parallel engine · MySQL ROW binlogs</span>
             </div>
             <h1 data-i18n="hero.title">Turn MySQL ROW binlogs
 into incident-ready reports</h1>
@@ -977,7 +977,7 @@ Find hot tables, large transactions, write spikes, and incident-window changes, 
             </div>
             <div class="hero-highlights">
               <article class="stat-card"><strong>4</strong><span data-i18n="hero.stats.formats">Output formats</span></article>
-              <article class="stat-card"><strong>1×</strong><span data-i18n="hero.stats.stream">Streaming pipeline</span></article>
+              <article class="stat-card"><strong>GB/s</strong><span data-i18n="hero.stats.stream">Multi-core binlog analysis</span></article>
               <article class="stat-card"><strong>0</strong><span data-i18n="hero.stats.hosted">Hosted services required</span></article>
               <article class="stat-card"><strong>HTML</strong><span data-i18n="hero.stats.share">Browser-shareable report</span></article>
             </div>
@@ -1032,7 +1032,7 @@ validate one file, widen to an incident window, undo the rows that should not ha
               <div class="card">
                 <div class="card-icon">📄</div>
                 <h3 data-i18n="workflows.cards.handoff.title">Undo or replay the bad rows</h3>
-                <p data-i18n="workflows.cards.handoff.desc">Print SQL that reverses the selected INSERT, UPDATE, and DELETE row images, or replays them forward. You review the script and apply it yourself; the tool never connects to write.</p>
+                <p data-i18n="workflows.cards.handoff.desc">Print SQL that reverses or replays selected INSERT, UPDATE, and DELETE row images—pushing time and table filters down before row decoding so unrelated tables are skipped. You review the script and apply it yourself; the tool never connects to write.</p>
               </div>
             </div>
           </div>
@@ -1041,23 +1041,23 @@ validate one file, widen to an incident window, undo the rows that should not ha
         <section id="how">
           <div class="container">
             <p class="section-label" data-i18n="how.label">How It Works</p>
-            <h2 class="section-title" data-i18n="how.title">Resolve files, aggregate in a streaming pass, render the answer in the right surface</h2>
-            <p class="section-sub" data-i18n="how.sub">The architecture stays intentionally direct: parse, normalize, analyze, finalize, render.
-That makes the tool easier to reason about and keeps the product story focused on fast-to-insight investigation instead of infrastructure complexity.</p>
+            <h2 class="section-title" data-i18n="how.title">Map local files across cores, scan wire bytes natively, render in the right surface</h2>
+            <p class="section-sub" data-i18n="how.sub">BinlogViz combines a zero-allocation native wire scanner with transaction-boundary Map-Reduce for local files,
+while keeping exact fallback decoding for flashback, redo, and row-image capture.</p>
 
             <div class="workflow-panel">
               <div class="workflow-steps">
-                <div class="step" data-i18n="how.step1">Provide input<span>file, directory range, pipe, or live server</span></div>
+                <div class="step" data-i18n="how.step1">Provide input<span>mmap local files, directory range, pipe, or live server</span></div>
                 <span class="step-arrow">→</span>
-                <div class="step" data-i18n="how.step2">Apply filters<span>time, schema, table, object focus</span></div>
+                <div class="step" data-i18n="how.step2">Scan in parallel<span>transaction-boundary chunks, native wire scan, pushdown filters</span></div>
                 <span class="step-arrow">→</span>
-                <div class="step" data-i18n="how.step3">Get a report<span>alerts, summaries, charts, exports</span></div>
+                <div class="step" data-i18n="how.step3">Get a report<span>deterministic reduce, alerts, charts, SQL exports</span></div>
               </div>
 
               <div class="split-grid">
                 <div class="card">
-                  <h3 data-i18n="how.points.stream.title">Streaming by design</h3>
-                  <p data-i18n="how.points.stream.desc">Parsing, normalization, analysis, finalization, and rendering flow forward rather than collecting every event into one giant in-memory buffer first.</p>
+                  <h3 data-i18n="how.points.stream.title">Multi-GB/s parallel engine, bounded memory</h3>
+                  <p data-i18n="how.points.stream.desc">Local files are indexed along transaction boundaries, verified with hardware CRC32, and scanned across CPU cores with zero-allocation dense state—falling back seamlessly to streaming reads on pipes and live servers.</p>
                 </div>
                 <div class="card">
                   <h3 data-i18n="how.points.io.title">Automation-safe I/O contract</h3>
@@ -1339,7 +1339,7 @@ Built for DBA investigation, incident review, and shareable reporting.</p>
             homeLabel: 'BinlogViz home'
           },
           hero: {
-            badge: 'Local-first CLI · MySQL ROW binlogs · Open source',
+            badge: 'Local-first CLI · Multi-GB/s parallel engine · MySQL ROW binlogs',
             title: 'Turn MySQL ROW binlogs\ninto incident-ready reports',
             sub: 'BinlogViz helps DBAs and on-call engineers move from raw binlog events to a clear account of what was written, where, and when.\nFind hot tables, large transactions, write spikes, and incident-window changes, compare current versus baseline, and hand the result to your team. Reads ROW-format binlogs; STATEMENT and MIXED events are not counted.',
             primary: 'Install BinlogViz',
@@ -1347,7 +1347,7 @@ Built for DBA investigation, incident review, and shareable reporting.</p>
             code: '<span class="token-prompt">$</span> <span class="token-command">binlogviz analyze</span> <span class="token-flag">--from-dir</span> <span class="token-string">/var/lib/mysql</span> <span class="token-flag">--prefix</span> <span class="token-string">mysql-bin.</span> <span class="token-flag">--start</span> <span class="token-string">2026-03-15T10:00:00Z</span> <span class="token-flag">--end</span> <span class="token-string">2026-03-15T10:30:00Z</span> <span class="token-flag">--format</span> <span class="token-string">json</span> <span class="token-flag">--snapshot-name</span> <span class="token-string">incident-current</span> <span class="token-flag">--workload-id</span> <span class="token-string">orders-production</span>\n<span class="token-prompt">$</span> <span class="token-command">binlogviz analyze</span> <span class="token-flag">--from-dir</span> <span class="token-string">/var/lib/mysql</span> <span class="token-flag">--prefix</span> <span class="token-string">mysql-bin.</span> <span class="token-flag">--start</span> <span class="token-string">2026-03-14T10:00:00Z</span> <span class="token-flag">--end</span> <span class="token-string">2026-03-14T10:30:00Z</span> <span class="token-flag">--format</span> <span class="token-string">json</span> <span class="token-flag">--snapshot-name</span> <span class="token-string">incident-previous</span> <span class="token-flag">--workload-id</span> <span class="token-string">orders-production</span>\n<span class="token-prompt">$</span> <span class="token-command">binlogviz analyze</span> <span class="token-flag">--from-dir</span> <span class="token-string">/var/lib/mysql</span> <span class="token-flag">--prefix</span> <span class="token-string">mysql-bin.</span> <span class="token-flag">--start</span> <span class="token-string">2026-03-08T10:00:00Z</span> <span class="token-flag">--end</span> <span class="token-string">2026-03-08T10:30:00Z</span> <span class="token-flag">--format</span> <span class="token-string">json</span> <span class="token-flag">--snapshot-name</span> <span class="token-string">baseline-weekly-orders</span> <span class="token-flag">--workload-id</span> <span class="token-string">orders-production</span>\n<span class="token-prompt">$</span> <span class="token-command">binlogviz trend</span> <span class="token-flag">--from-snapshots</span> <span class="token-string">\'incident-*\'</span> <span class="token-flag">--baseline-snapshot</span> <span class="token-string">baseline-weekly-orders</span> <span class="token-flag">--format</span> <span class="token-string">html</span> &gt; <span class="token-string">trend.html</span>',
             stats: {
               formats: 'Output formats',
-              stream: 'Streaming pipeline',
+              stream: 'Multi-core binlog analysis',
               hosted: 'Hosted services required',
               share: 'Browser-shareable report'
             }
@@ -1369,18 +1369,18 @@ Built for DBA investigation, incident review, and shareable reporting.</p>
             cards: {
               single: { title: 'Validate one file quickly', desc: 'Use a single binlog to prove the path, preview the default report, and sanity-check event volume. The same command reads a pipe or a live server instead of copied files.' },
               window: { title: 'Constrain the incident window', desc: 'Use time, schema, and table filters to reduce noise and keep the report focused on the event you care about.' },
-              handoff: { title: 'Undo or replay the bad rows', desc: 'Print SQL that reverses the selected INSERT, UPDATE, and DELETE row images, or replays them forward. You review the script and apply it yourself; the tool never connects to write.' }
+              handoff: { title: 'Undo or replay the bad rows', desc: 'Print SQL that reverses or replays selected INSERT, UPDATE, and DELETE row images—pushing time and table filters down before row decoding so unrelated tables are skipped. You review the script and apply it yourself; the tool never connects to write.' }
             }
           },
           how: {
             label: 'How It Works',
-            title: 'Resolve files, aggregate in a streaming pass, render the answer in the right surface',
-            sub: 'The architecture stays intentionally direct: parse, normalize, analyze, finalize, render.\nThat makes the tool easier to reason about and keeps the product story focused on fast-to-insight investigation instead of infrastructure complexity.',
-            step1: 'Provide input<span>file, directory range, pipe, or live server</span>',
-            step2: 'Apply filters<span>time, schema, table, object focus</span>',
-            step3: 'Get a report<span>alerts, summaries, charts, exports</span>',
+            title: 'Map local files across cores, scan wire bytes natively, render in the right surface',
+            sub: 'BinlogViz combines a zero-allocation native wire scanner with transaction-boundary Map-Reduce for local files,\nwhile keeping exact fallback decoding for flashback, redo, and row-image capture.',
+            step1: 'Provide input<span>mmap local files, directory range, pipe, or live server</span>',
+            step2: 'Scan in parallel<span>transaction-boundary chunks, native wire scan, pushdown filters</span>',
+            step3: 'Get a report<span>deterministic reduce, alerts, charts, SQL exports</span>',
             points: {
-              stream: { title: 'Streaming by design', desc: 'Parsing, normalization, analysis, finalization, and rendering flow forward rather than collecting every event into one giant in-memory buffer first.' },
+              stream: { title: 'Multi-GB/s parallel engine, bounded memory', desc: 'Local files are indexed along transaction boundaries, verified with hardware CRC32, and scanned across CPU cores with zero-allocation dense state—falling back seamlessly to streaming reads on pipes and live servers.' },
               io: { title: 'Automation-safe I/O contract', desc: 'Reports stay on stdout while progress and runtime status stay on stderr, so redirecting output into files or pipelines remains predictable.' }
             }
           },
@@ -1496,7 +1496,7 @@ Built for DBA investigation, incident review, and shareable reporting.</p>
             homeLabel: 'BinlogViz 首页'
           },
           hero: {
-            badge: '本地 CLI · MySQL ROW binlog · 开源',
+            badge: '本地 CLI · 多 GB/s 并行引擎 · MySQL ROW binlog',
             title: '把 MySQL ROW binlog\n变成可交付的事件报告',
             sub: 'BinlogViz 帮助 DBA 和值班工程师把原始 binlog 事件整理成一份报告，说清楚什么时候、哪些表、写了多少。\n定位热点表、大事务、写入尖峰和事故窗口变化，对比 current 与 baseline，并把结果交给团队。只分析 ROW 格式 binlog；STATEMENT 和 MIXED 事件不计入。',
             primary: '安装 BinlogViz',
@@ -1504,7 +1504,7 @@ Built for DBA investigation, incident review, and shareable reporting.</p>
             code: '<span class="token-prompt">$</span> <span class="token-command">binlogviz analyze</span> <span class="token-flag">--from-dir</span> <span class="token-string">/var/lib/mysql</span> <span class="token-flag">--prefix</span> <span class="token-string">mysql-bin.</span> <span class="token-flag">--start</span> <span class="token-string">2026-03-15T10:00:00Z</span> <span class="token-flag">--end</span> <span class="token-string">2026-03-15T10:30:00Z</span> <span class="token-flag">--format</span> <span class="token-string">json</span> <span class="token-flag">--snapshot-name</span> <span class="token-string">incident-current</span> <span class="token-flag">--workload-id</span> <span class="token-string">orders-production</span>\n<span class="token-prompt">$</span> <span class="token-command">binlogviz analyze</span> <span class="token-flag">--from-dir</span> <span class="token-string">/var/lib/mysql</span> <span class="token-flag">--prefix</span> <span class="token-string">mysql-bin.</span> <span class="token-flag">--start</span> <span class="token-string">2026-03-14T10:00:00Z</span> <span class="token-flag">--end</span> <span class="token-string">2026-03-14T10:30:00Z</span> <span class="token-flag">--format</span> <span class="token-string">json</span> <span class="token-flag">--snapshot-name</span> <span class="token-string">incident-previous</span> <span class="token-flag">--workload-id</span> <span class="token-string">orders-production</span>\n<span class="token-prompt">$</span> <span class="token-command">binlogviz analyze</span> <span class="token-flag">--from-dir</span> <span class="token-string">/var/lib/mysql</span> <span class="token-flag">--prefix</span> <span class="token-string">mysql-bin.</span> <span class="token-flag">--start</span> <span class="token-string">2026-03-08T10:00:00Z</span> <span class="token-flag">--end</span> <span class="token-string">2026-03-08T10:30:00Z</span> <span class="token-flag">--format</span> <span class="token-string">json</span> <span class="token-flag">--snapshot-name</span> <span class="token-string">baseline-weekly-orders</span> <span class="token-flag">--workload-id</span> <span class="token-string">orders-production</span>\n<span class="token-prompt">$</span> <span class="token-command">binlogviz trend</span> <span class="token-flag">--from-snapshots</span> <span class="token-string">\'incident-*\'</span> <span class="token-flag">--baseline-snapshot</span> <span class="token-string">baseline-weekly-orders</span> <span class="token-flag">--format</span> <span class="token-string">html</span> &gt; <span class="token-string">trend.html</span>',
             stats: {
               formats: '输出格式',
-              stream: '流式分析链路',
+              stream: '多核原生并行分析',
               hosted: '无需托管服务',
               share: '可浏览器分享报告'
             }
@@ -1526,18 +1526,18 @@ Built for DBA investigation, incident review, and shareable reporting.</p>
             cards: {
               single: { title: '先快速验证一个文件', desc: '用单个 binlog 证明链路可用，快速预览默认报告形态，并检查事件规模。同一条命令也可以读管道，或直接读存活服务器。' },
               window: { title: '收窄事故时间窗口', desc: '用时间、schema、table 过滤把噪音压下去，让报告聚焦在你真正关心的事件上。' },
-              handoff: { title: '撤销或重放误写的行', desc: '打印只反转选中 INSERT、UPDATE、DELETE 行镜像的 SQL，也可以把它们前滚重放。脚本给你审、由你执行，工具本身不会连库写入。' }
+              handoff: { title: '撤销或重放误写的行', desc: '打印只反转或前滚选中 INSERT、UPDATE、DELETE 行镜像的 SQL，并在逐行解码前先下推时间与表过滤以跳过无关表。脚本给你审、由你执行，工具本身不会连库写入。' }
             }
           },
           how: {
             label: '工作方式',
-            title: '解析文件、流式聚合、在合适的表面上渲染答案',
-            sub: '架构刻意保持直接：parse、normalize、analyze、finalize、render。\n这让工具更容易理解，也让产品故事聚焦在“更快得到洞察”，而不是基础设施复杂度。',
-            step1: '提供输入<span>单文件、目录范围、管道或存活服务器</span>',
-            step2: '应用过滤<span>时间、schema、table、对象聚焦</span>',
-            step3: '得到报告<span>alert、汇总、图表、导出</span>',
+            title: '多核并行切分、原生字节直扫、在合适的表面上渲染答案',
+            sub: 'BinlogViz 将零分配原生协议扫描器与面向本地文件的事务边界 Map-Reduce 相结合，\n同时为 flashback、redo 和行镜像采集保留完整的精确解码路径。',
+            step1: '提供输入<span>本地文件 mmap、目录范围、管道或存活服务器</span>',
+            step2: '并行直扫<span>事务边界分片、原生字节扫描、过滤条件下推</span>',
+            step3: '得到报告<span>确定性归约、告警、图表、SQL 导出</span>',
             points: {
-              stream: { title: '天然流式', desc: '解析、归一化、分析、汇总和渲染是向前流动的，不需要先把所有事件塞进一个巨大的内存缓冲。' },
+              stream: { title: '多 GB/s 并行引擎，内存有界', desc: '本地文件按事务边界切分、开启硬件 CRC32 校验，并以零分配稠密状态多核并行扫描；管道与远端存活服务器输入则无缝回退为流式读取。' },
               io: { title: '自动化友好的 I/O 契约', desc: '最终报告输出到 stdout，进度和运行状态输出到 stderr，因此重定向和脚本化更稳定。' }
             }
           },
