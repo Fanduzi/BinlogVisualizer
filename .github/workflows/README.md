@@ -16,6 +16,7 @@
   - `darwin/arm64` on `macos-15`
   - `linux/amd64` built in `quay.io/pypa/manylinux2014_x86_64`
   - `linux/arm64` built in `quay.io/pypa/manylinux2014_aarch64`
+- Release builds give `go mod download` up to three attempts before compiling. The Linux container reuses the runner's Go module cache, which `setup-go` keys on `go.sum` across workflows. The Ubuntu runner retries the Go tarball and checksum downloads because manylinux2014's curl lacks `--retry-all-errors`.
 - The tag-triggered `release.yml` workflow is the only trusted release path. Local GoReleaser usage is limited to `goreleaser check` and optional single-target validation on the current host.
 - Use manual `release.yml` runs to validate the pipeline before cutting a tag. Manual runs exercise the release-prep self-test and the same Homebrew tap write check as tag runs. Official publishing requires a `v*` tag ref.
 - Cloudflare Pages is an external GitHub integration, not a repository workflow. A successful deployment check on the release-preparation commit publishes `docs/landing/index.html` to `https://binlogviz.pages.dev`.
