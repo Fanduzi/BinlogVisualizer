@@ -156,9 +156,10 @@ func mapAnalysisChunks(chunks []mappedChunk, input analysisInput, schema binlog.
 func analyzeMappedChunk(chunk mappedChunk, opts analyzer.Options, schema binlog.FlashSchemaResolver) mappedChunkResult {
 	a := analyzer.New(opts)
 	feed := &streamFeed{analyzer: a}
+	var ev model.NormalizedEvent
 	var consumeErr error
-	err := binlog.ParseMappedChunk(chunk.file, chunk.span, schema, func(raw binlog.RawEvent) error {
-		consumeErr = feed.handle(raw)
+	err := binlog.ParseMappedChunkPtr(chunk.file, chunk.span, schema, func(raw *binlog.RawEvent) error {
+		consumeErr = feed.handleMapped(raw, &ev)
 		return consumeErr
 	})
 	return mappedChunkResult{analyzer: a, rawEvents: feed.rawEvents, observer: feed.observer, err: err, consumeErr: consumeErr != nil}

@@ -476,40 +476,66 @@ type streamFeed struct {
 }
 
 func (f *streamFeed) handle(raw binlog.RawEvent) error {
+	return f.consume(&raw, nil)
+}
+
+// handleMapped is handle for a parser that reuses its event and for a worker
+// that reuses one normalized event across calls.
+func (f *streamFeed) handleMapped(raw *binlog.RawEvent, dst *model.NormalizedEvent) error {
+	return f.consume(raw, dst)
+}
+
+func (f *streamFeed) consume(raw *binlog.RawEvent, dst *model.NormalizedEvent) error {
 	f.positions.Observe(raw)
-	f.observer.Observe(raw)
+	f.observer.Observe(*raw)
 	f.rawEvents++
-	var ev model.NormalizedEvent
 	if f.normalize != nil {
-		normalized, err := f.normalize(raw)
+		normalized, err := f.normalize(*raw)
 		if err != nil {
-			return clierr.Errorf(clierr.KindError, "%s", i18n.Tf("error.normalizeError", map[string]any{"Position": raw.Position, "Error": err.Error()}))
+			return normalizeEventError(raw, err)
 		}
 		if normalized == nil {
-			noteSkippedIgnoredQuery(f.analyzer, raw)
+			noteSkippedIgnoredQuery(f.analyzer, *raw)
 			return nil
 		}
-		ev = *normalized
+		dst = normalized
 	} else {
-		ok, err := binlog.NormalizeRawEventInto(raw, &ev)
+		if dst == nil {
+			dst = &model.NormalizedEvent{}
+		}
+		ok, err := binlog.NormalizeRawEventPtrInto(raw, dst)
 		if err != nil {
-			return clierr.Errorf(clierr.KindError, "%s", i18n.Tf("error.normalizeError", map[string]any{"Position": raw.Position, "Error": err.Error()}))
+			return normalizeEventError(raw, err)
 		}
 		if !ok {
-			noteSkippedIgnoredQuery(f.analyzer, raw)
+			noteSkippedIgnoredQuery(f.analyzer, *raw)
 			return nil
 		}
 	}
-	if err := f.analyzer.Consume(ev); err != nil {
-		if operatorGroupError(err) {
-			return err
-		}
-		if resource := analyzerResourceError(err); resource != nil {
-			return resource
-		}
-		return clierr.Errorf(clierr.KindError, "%s", i18n.Tf("error.analysisConsumeError", map[string]any{"Error": err.Error()}))
+	return f.consumeNormalized(dst)
+}
+
+func (f *streamFeed) consumeNormalized(ev *model.NormalizedEvent) error {
+	var err error
+	if fast, ok := f.analyzer.(*analyzer.Analyzer); ok {
+		err = fast.ConsumePtr(ev)
+	} else {
+		err = f.analyzer.Consume(*ev)
 	}
-	return nil
+	if err == nil {
+		return nil
+	}
+	if operatorGroupError(err) {
+		return err
+	}
+	if resource := analyzerResourceError(err); resource != nil {
+		return resource
+	}
+	return clierr.Errorf(clierr.KindError, "%s", i18n.Tf("error.analysisConsumeError", map[string]any{"Error": err.Error()}))
+}
+
+func normalizeEventError(raw *binlog.RawEvent, err error) error {
+	return clierr.Errorf(clierr.KindError, "%s", i18n.Tf("error.normalizeError", map[string]any{"Position": raw.Position, "Error": err.Error()}))
 }
 
 // finalizeAnalysisError maps an analyzer finalize error to its kind.

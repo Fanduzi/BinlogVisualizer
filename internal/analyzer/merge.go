@@ -121,8 +121,16 @@ func latestTime(a, b time.Time) time.Time {
 }
 
 func (a *activityStore) mergeFrom(src *activityStore) error {
+	// Resolve each source table once; a record merge then needs no name.
+	ids := make([]uint32, len(src.names))
+	for i, id := range src.names {
+		ids[i] = a.idOf(id)
+	}
 	add := func(minute int64, rec actRec) {
-		if dst := a.touch(time.Unix(0, minute).UTC(), src.names[rec.id]); dst != nil {
+		if rec.id < uint32(len(ids)) {
+			rec.id = ids[rec.id]
+		}
+		if dst := a.touchNanos(minute, rec.id); dst != nil {
 			addAct(dst, rec)
 		}
 	}
@@ -209,7 +217,8 @@ func (a *hotRowAggregator) mergeFrom(src *hotRowAggregator) {
 		to.inherited += from.inherited
 		to.schemaTouches += from.schemaTouches
 		to.txns += from.txns
-		to.lastAt, to.lastGTID = from.lastAt, from.lastGTID
+		to.lastAt = from.lastAt
+		to.lastGTID, to.lastGTIDSID, to.lastGTIDGNO = from.lastGTID, from.lastGTIDSID, from.lastGTIDGNO
 		to.lastFile, to.lastPos = from.lastFile, from.lastPos
 	}
 	for key, from := range src.byKey {

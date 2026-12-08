@@ -7,10 +7,13 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/go-mysql-org/go-mysql/replication"
+
+	"binlogviz/internal/model"
 )
 
 // TestChunkedParseMatchesSerial reads every fixture through the chunk indexer
@@ -28,7 +31,7 @@ func TestChunkedParseMatchesSerial(t *testing.T) {
 			var got []RawEvent
 			var gotErr error
 			for _, chunk := range chunks {
-				gotErr = parseChunk(mf, chunk, func(raw RawEvent) { got = append(got, raw) })
+				gotErr = parseChunk(mf, chunk, func(raw RawEvent) { got = append(got, carriedEvent(t, raw)) })
 				if gotErr != nil {
 					break
 				}
@@ -43,6 +46,7 @@ func TestChunkedParseMatchesSerial(t *testing.T) {
 				t.Fatalf("%d chunks produced %d events, serial produced %d", len(chunks), len(got), len(want))
 			}
 			for i := range want {
+				want[i] = carriedEvent(t, want[i])
 				if !reflect.DeepEqual(want[i], got[i]) {
 					t.Fatalf("event %d differs\nserial  %+v\nchunked %+v", i, want[i], got[i])
 				}
@@ -140,6 +144,32 @@ func TestOpenMappedFileFallsBackWithoutMapping(t *testing.T) {
 	}
 }
 
+// carriedEvent maps the reused-event form onto the serial form and copies the
+// row-key scratch a chunked handler shares with the next event.
+func carriedEvent(t *testing.T, raw RawEvent) RawEvent {
+	t.Helper()
+	if raw.GTIDSID != "" {
+		text := model.GTIDText(raw.GTIDSID, raw.GTIDGNO)
+		if raw.GTID != "" && raw.GTID != text {
+			t.Fatalf("compact GTID %q disagrees with text %q", text, raw.GTID)
+		}
+		raw.GTID, raw.GTIDSID, raw.GTIDGNO = text, "", 0
+	}
+	if raw.XIDUint != 0 {
+		text := strconv.FormatUint(raw.XIDUint, 10)
+		if raw.XID != "" && raw.XID != text {
+			t.Fatalf("compact XID %q disagrees with text %q", text, raw.XID)
+		}
+		raw.XID, raw.XIDUint = text, 0
+	}
+	if raw.RawQuerySQL != nil {
+		raw.QuerySQL, raw.RawQuerySQL = string(raw.RawQuerySQL), nil
+	}
+	raw.RowKeys = append([]string(nil), raw.RowKeys...)
+	raw.FastPKs.Values = append([]uint64(nil), raw.FastPKs.Values...)
+	return raw
+}
+
 func collectSerialEvents(t *testing.T, path string) ([]RawEvent, error) {
 	t.Helper()
 	var out []RawEvent
@@ -174,8 +204,8 @@ func parseChunks(t *testing.T, mf *MappedFile, chunks []FileChunk, handler func(
 }
 
 func parseChunk(mf *MappedFile, chunk FileChunk, handler func(RawEvent)) error {
-	return ParseMappedChunk(mf, chunk, nil, func(raw RawEvent) error {
-		handler(raw)
+	return ParseMappedChunkPtr(mf, chunk, nil, func(raw *RawEvent) error {
+		handler(*raw)
 		return nil
 	})
 }
@@ -280,4 +310,60 @@ func appendTestChunkEvent(dst []byte, eventType replication.EventType, body []by
 	n := size - replication.BinlogChecksumLength
 	binary.LittleEndian.PutUint32(frame[n:], crc32.ChecksumIEEE(frame[:n]))
 	return dst
+}
+
+// TestMappedChunkPtrMatchesSerial reads a fixture through the pointer handler,
+// which shares one event and one row-key scratch, and requires the serial
+// events byte for byte.
+func TestMappedChunkPtrMatchesSerial(t *testing.T) {
+	for _, name := range []string{"mysql-8.0.46-dml-full.binlog", "mysql-8.0.46-hot-rows-full.binlog", "mysql-8.4.11-wide-full.binlog"} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join("testdata", name)
+			want, wantErr := collectSerialEvents(t, path)
+			mf := mapChunkFixture(t, path)
+			var got []RawEvent
+			var gotErr error
+			for _, chunk := range IndexMappedChunks(mf, 4, 1024) {
+				gotErr = ParseMappedChunkPtr(mf, chunk, nil, func(raw *RawEvent) error {
+					got = append(got, carriedEvent(t, *raw))
+					return nil
+				})
+				if gotErr != nil {
+					break
+				}
+			}
+			if (wantErr == nil) != (gotErr == nil) || (wantErr != nil && wantErr.Error() != gotErr.Error()) {
+				t.Fatalf("serial error %v, chunked error %v", wantErr, gotErr)
+			}
+			if len(got) != len(want) {
+				t.Fatalf("pointer handler produced %d events, serial produced %d", len(got), len(want))
+			}
+			for i := range want {
+				want[i] = carriedEvent(t, want[i])
+				if !reflect.DeepEqual(want[i], got[i]) {
+					t.Fatalf("event %d differs\nserial  %+v\nchunked %+v", i, want[i], got[i])
+				}
+			}
+		})
+	}
+}
+
+func TestParseFilesReusedEventMatchesValues(t *testing.T) {
+	path := filepath.Join("testdata", "mysql-8.0.46-dml-full.binlog")
+	want, wantErr := collectSerialEvents(t, path)
+	p := NewParser()
+	p.(EventReuseParser).SetEventReuse(true)
+	var got []RawEvent
+	gotErr := p.ParseFiles([]string{path}, func(raw RawEvent) error {
+		got = append(got, carriedEvent(t, raw))
+		return nil
+	})
+	if (wantErr == nil) != (gotErr == nil) || len(got) != len(want) {
+		t.Fatalf("reused parse produced %d events (error %v), want %d (error %v)", len(got), gotErr, len(want), wantErr)
+	}
+	for i := range want {
+		if want[i] = carriedEvent(t, want[i]); !reflect.DeepEqual(want[i], got[i]) {
+			t.Fatalf("event %d differs\nvalues %+v\nreused %+v", i, want[i], got[i])
+		}
+	}
 }

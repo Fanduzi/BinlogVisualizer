@@ -2,6 +2,8 @@
 package analyzer
 
 import (
+	"bytes"
+	"strings"
 	"time"
 
 	"binlogviz/internal/model"
@@ -15,10 +17,39 @@ type applyDelayTracker struct {
 	maxUs        int64
 	maxImmediate time.Time
 	has          bool
-	top          *topN[model.ApplyDelayTxn]
+	top          *topN[delayCand]
 }
 
-func (t *applyDelayTracker) add(txn model.Transaction, limit int) {
+// delayCand is a ranked delay whose GTID stays compact, so a transaction the
+// heap rejects never formats one.
+type delayCand struct {
+	txn model.ApplyDelayTxn
+	sid string
+	gno int64
+}
+
+func (c delayCand) gtidText() string {
+	if c.txn.GTID == "" && c.sid != "" {
+		return model.GTIDText(c.sid, c.gno)
+	}
+	return c.txn.GTID
+}
+
+func (c delayCand) materialize() model.ApplyDelayTxn {
+	c.txn.GTID = c.gtidText()
+	return c.txn
+}
+
+// gtidBytes is the GTID for an ordering comparison: the text, or the pair
+// formatted into the caller's stack buffer.
+func (c delayCand) gtidBytes(buf []byte) (formatted []byte, text string) {
+	if c.txn.GTID != "" {
+		return nil, c.txn.GTID
+	}
+	return model.AppendGTID(buf[:0], c.sid, c.gno), ""
+}
+
+func (t *applyDelayTracker) add(txn model.Transaction, sid string, gno int64, limit int) {
 	if t == nil || txn.TotalRows <= 0 {
 		return
 	}
@@ -37,18 +68,18 @@ func (t *applyDelayTracker) add(txn model.Transaction, limit int) {
 	if t.top == nil {
 		t.top = newTopN(limit, applyDelayBetter)
 	}
-	cand := model.ApplyDelayTxn{
+	cand := delayCand{sid: sid, gno: gno, txn: model.ApplyDelayTxn{
 		GTID:            txn.GTID,
 		TxnStartPath:    txn.TxnStartPath,
 		TxnStartPos:     txn.TxnStartPos,
 		OriginalCommit:  model.UnixMicroTime(txn.OriginalCommitUs),
 		ImmediateCommit: immediate,
 		Delay:           delay,
-	}
+	}}
 	if !t.top.accepts(cand) {
 		return
 	}
-	cand.Tables = cloneDelayTables(txn.Tables)
+	cand.txn.Tables = cloneDelayTables(txn.Tables)
 	t.top.add(cand)
 }
 
@@ -71,7 +102,11 @@ func (t *applyDelayTracker) snapshot() *model.ApplyDelay {
 		PeakMinute: t.maxImmediate.UTC().Truncate(time.Minute),
 	}
 	if origin == model.ApplyDelayReplica {
-		out.Transactions = append([]model.ApplyDelayTxn(nil), t.top.sorted()...)
+		ranked := t.top.sorted()
+		out.Transactions = make([]model.ApplyDelayTxn, len(ranked))
+		for i, cand := range ranked {
+			out.Transactions[i] = cand.materialize()
+		}
 	}
 	return out
 }
@@ -92,20 +127,36 @@ func percentile95(sorted []int64) int64 {
 	return sorted[nearestRank95(len(sorted))-1]
 }
 
-func applyDelayBetter(left, right model.ApplyDelayTxn) bool {
-	if left.Delay != right.Delay {
-		return left.Delay > right.Delay
+func applyDelayBetter(left, right delayCand) bool {
+	if left.txn.Delay != right.txn.Delay {
+		return left.txn.Delay > right.txn.Delay
 	}
-	if !left.ImmediateCommit.Equal(right.ImmediateCommit) {
-		return left.ImmediateCommit.Before(right.ImmediateCommit)
+	if !left.txn.ImmediateCommit.Equal(right.txn.ImmediateCommit) {
+		return left.txn.ImmediateCommit.Before(right.txn.ImmediateCommit)
 	}
-	if left.GTID != right.GTID {
-		return left.GTID < right.GTID
+	if cmp := compareDelayGTID(left, right); cmp != 0 {
+		return cmp < 0
 	}
-	if left.TxnStartPos != right.TxnStartPos {
-		return left.TxnStartPos < right.TxnStartPos
+	if left.txn.TxnStartPos != right.txn.TxnStartPos {
+		return left.txn.TxnStartPos < right.txn.TxnStartPos
 	}
-	return left.TxnStartPath < right.TxnStartPath
+	return left.txn.TxnStartPath < right.txn.TxnStartPath
+}
+
+func compareDelayGTID(left, right delayCand) int {
+	var leftBuf, rightBuf [64]byte
+	leftBytes, leftText := left.gtidBytes(leftBuf[:])
+	rightBytes, rightText := right.gtidBytes(rightBuf[:])
+	switch {
+	case leftText != "" && rightText != "":
+		return strings.Compare(leftText, rightText)
+	case leftText != "":
+		return compareStringBytes(leftText, rightBytes)
+	case rightText != "":
+		return -compareStringBytes(rightText, leftBytes)
+	default:
+		return bytes.Compare(leftBytes, rightBytes)
+	}
 }
 
 func cloneDelayTables(src map[string]int) map[string]int {

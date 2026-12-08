@@ -274,11 +274,10 @@ func validRowsExtra(extra []byte, update bool) bool {
 	}
 }
 
-func (r *eventReader) fastRows(eventType replication.EventType, body []byte) (RawEvent, bool, error) {
-	var raw RawEvent
+func (r *eventReader) fastRows(eventType replication.EventType, body []byte, raw *RawEvent) (bool, error) {
 	postHeader := r.postHeader
 	if int(eventType) > len(postHeader) {
-		return raw, false, nil
+		return false, nil
 	}
 	idSize := 6
 	if postHeader[eventType-1] == 6 {
@@ -290,35 +289,35 @@ func (r *eventReader) fastRows(eventType replication.EventType, body []byte) (Ra
 	header, ok := parseRowScanHeader(body, idSize, v2, update)
 	const knownFlags = replication.STMT_END_F | replication.NO_FOREIGN_KEY_CHECKS_F | replication.RELAXED_UNIQUE_CHECKS_F | replication.COMPLETE_ROWS_F | replication.USE_SQL_FOREIGN_KEY_F
 	if !ok || header.flags&^knownFlags != 0 {
-		return raw, false, nil
+		return false, nil
 	}
 	active, ok := (*r.activeMaps)[header.id]
 	if !ok {
-		return raw, true, nil // missingTableMap skips without emitting.
+		return true, nil // missingTableMap skips without emitting.
 	}
 	cached, ok := r.tableMaps[header.id]
 	if !ok || cached.event != active || !cached.plan.supported {
-		return raw, false, nil
+		return false, nil
 	}
 	if header.count != active.ColumnCount {
-		return raw, true, corruptCause(fmt.Sprintf("rows event has %d columns but its table map has %d", header.count, active.ColumnCount))
+		return true, corruptCause(fmt.Sprintf("rows event has %d columns but its table map has %d", header.count, active.ColumnCount))
 	}
 	key := scanKey{index: -1}
 	if !write {
 		key = r.fast.rowsKey(cached)
 		if key.fallback {
-			return raw, false, nil
+			return false, nil
 		}
 	}
 	raw.Schema, raw.Table, raw.KeyStatus = cached.name.schema, cached.name.table, cached.name.keyStatus
-	if !scanRowImages(&raw, header, cached.plan, key, update) {
-		return RawEvent{}, false, nil
+	if !scanRowImages(raw, header, cached.plan, key, update) {
+		return false, nil
 	}
 	if header.flags&replication.RowsEventStmtEndFlag != 0 {
 		clear(*r.activeMaps)
 	}
 	raw.EventType = canonicalEventType(eventType)
-	return raw, true, nil
+	return true, nil
 }
 
 func scanRowImages(raw *RawEvent, header rowScanHeader, plan *tableScanPlan, key scanKey, update bool) bool {

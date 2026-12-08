@@ -2,6 +2,8 @@
 package analyzer
 
 import (
+	"bytes"
+	"cmp"
 	"container/heap"
 	"sort"
 	"strconv"
@@ -84,7 +86,11 @@ type hotAcc struct {
 	firstAt       time.Time
 	lastAt        time.Time
 	firstGTID     string
+	firstGTIDSID  string
+	firstGTIDGNO  int64
 	lastGTID      string
+	lastGTIDSID   string
+	lastGTIDGNO   int64
 	firstFile     string
 	lastFile      string
 	firstPos      int64
@@ -150,13 +156,24 @@ func hotKeyLess(a, b hotKey) bool {
 // Compare prefix+suffix to other without copying a possibly long column name.
 func compareHotKeyTail(prefix string, suffix, other []byte) int {
 	n := min(len(prefix), len(other))
-	if cmp := strings.Compare(prefix[:n], string(other[:n])); cmp != 0 {
+	if cmp := compareStringBytes(prefix[:n], other[:n]); cmp != 0 {
 		return cmp
 	}
 	if n < len(prefix) {
 		return 1
 	}
-	return strings.Compare(string(suffix), string(other[n:]))
+	return bytes.Compare(suffix, other[n:])
+}
+
+// compareStringBytes orders s and b byte for byte, copying neither.
+func compareStringBytes(s string, b []byte) int {
+	n := min(len(s), len(b))
+	for i := 0; i < n; i++ {
+		if s[i] != b[i] {
+			return cmp.Compare(s[i], b[i])
+		}
+	}
+	return cmp.Compare(len(s), len(b))
 }
 
 type hotRowAggregator struct {
@@ -251,7 +268,7 @@ func (a *hotRowAggregator) observe(ev *model.NormalizedEvent, key hotKey, txn tx
 			acc.lastTxn = txn
 		}
 		acc.lastAt = ev.Timestamp
-		acc.lastGTID = ev.TxnGTID
+		acc.lastGTID, acc.lastGTIDSID, acc.lastGTIDGNO = ev.TxnGTID, ev.TxnGTIDSID, ev.TxnGTIDGNO
 		acc.lastFile = ev.TxnStartPath
 		acc.lastPos = ev.TxnStartPos
 		heap.Fix(&a.items, acc.heapIdx)
@@ -264,8 +281,8 @@ func (a *hotRowAggregator) observe(ev *model.NormalizedEvent, key hotKey, txn tx
 		lastTxn:   txn,
 		firstAt:   ev.Timestamp,
 		lastAt:    ev.Timestamp,
-		firstGTID: ev.TxnGTID,
-		lastGTID:  ev.TxnGTID,
+		firstGTID: ev.TxnGTID, firstGTIDSID: ev.TxnGTIDSID, firstGTIDGNO: ev.TxnGTIDGNO,
+		lastGTID: ev.TxnGTID, lastGTIDSID: ev.TxnGTIDSID, lastGTIDGNO: ev.TxnGTIDGNO,
 		firstFile: ev.TxnStartPath,
 		lastFile:  ev.TxnStartPath,
 		firstPos:  ev.TxnStartPos,
@@ -302,6 +319,14 @@ func (a *hotRowAggregator) observe(ev *model.NormalizedEvent, key hotKey, txn tx
 	heap.Fix(&a.items, 0)
 }
 
+// hotGTIDText formats a compact GTID for the snapshot only.
+func hotGTIDText(text, sid string, gno int64) string {
+	if text == "" && sid != "" {
+		return model.GTIDText(sid, gno)
+	}
+	return text
+}
+
 func (a *hotRowAggregator) noteUnavailable(schema, table, reason string) {
 	id := newTableIdentity(schema, table)
 	if _, ok := a.ranked[id]; ok {
@@ -333,10 +358,10 @@ func (a *hotRowAggregator) Snapshot() model.HotRowReport {
 			Transactions: acc.txns,
 			FirstTime:    acc.firstAt,
 			LastTime:     acc.lastAt,
-			FirstGTID:    acc.firstGTID,
+			FirstGTID:    hotGTIDText(acc.firstGTID, acc.firstGTIDSID, acc.firstGTIDGNO),
 			FirstFile:    acc.firstFile,
 			FirstPos:     acc.firstPos,
-			LastGTID:     acc.lastGTID,
+			LastGTID:     hotGTIDText(acc.lastGTID, acc.lastGTIDSID, acc.lastGTIDGNO),
 			LastFile:     acc.lastFile,
 			LastPos:      acc.lastPos,
 			Approximate:  acc.inherited > 0,

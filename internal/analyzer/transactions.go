@@ -3,7 +3,6 @@ package analyzer
 
 import (
 	"fmt"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -31,6 +30,12 @@ type TransactionBuilder struct {
 	statementScratch   []model.RetainedStatement
 	sourceScratch      []stmtSource
 	fingerprints       *fingerprintMemo
+	// materializeGTIDs formats a group's GTID when a selector or a sink reads
+	// it; the plain report path formats only what it retains.
+	materializeGTIDs bool
+	tableNames       map[tableIdentity]string
+	lastTable        tableIdentity
+	lastName         string
 }
 
 // ddlHold is the transaction identity of one DDL event: its GTID (empty when
@@ -49,8 +54,11 @@ type inFlightTxn struct {
 	serverVersion              string
 	serverFlavor               string
 	gtid                       string
+	gtidSID                    string
+	gtidGNO                    int64
 	threadID                   uint32
 	xid                        string
+	xidUint                    uint64
 	actorUser                  string
 	actorHost                  string
 	startedByGTID              bool
@@ -80,9 +88,11 @@ type inFlightTxn struct {
 	operations                 map[string]int
 	rowOperation               string
 	querySQL                   string // Bounded SQL from ROWS_QUERY event
+	rawSQL                     []byte // Mapped SQL while its file stays mapped
 	queryTruncated             bool
 	queryOriginalBytes         int // Original SQL byte count before truncation
 	retainedQuerySQL           string
+	retainedQueryRaw           []byte
 	retainedQueryTruncated     bool
 	retainedQueryOriginalBytes int
 	// stmtSeq increments on every ROWS_QUERY event so identical statements
@@ -115,7 +125,8 @@ const (
 // NewTransactionBuilder creates a new TransactionBuilder.
 func NewTransactionBuilder() *TransactionBuilder {
 	return &TransactionBuilder{
-		completed: make([]model.Transaction, 0),
+		completed:  make([]model.Transaction, 0),
+		tableNames: make(map[tableIdentity]string),
 	}
 }
 
@@ -307,82 +318,6 @@ func (b *TransactionBuilder) OpenDMLGroups() []model.OpenDMLGroup {
 	return append([]model.OpenDMLGroup(nil), b.openDML...)
 }
 
-func (b *TransactionBuilder) openBeginFailure(conflictAt time.Time) error {
-	e := &OpenBeginError{}
-	if b == nil || b.current == nil {
-		return e
-	}
-	e.SavepointRollback = b.current.sawSavepointRollback
-	if b.current.totalRows <= 0 {
-		return e
-	}
-	e.Rows = b.current.totalRows
-	e.Tables = joinedTxnTables(b.current.tables)
-	if e.Tables == "" {
-		e.Tables = "-"
-	}
-	start := b.current.startTime
-	end := b.current.endTime
-	if !conflictAt.IsZero() && (end.IsZero() || conflictAt.After(end)) {
-		end = conflictAt
-	}
-	if !start.IsZero() && !end.Before(start) {
-		e.Duration = end.Sub(start)
-	}
-	e.Location = openSpanLocation(b.current.binlogPathStart, b.current.binlogPathEnd, b.current.positionStart, b.current.positionEnd)
-	return e
-}
-
-func openDMLGroupFrom(t *inFlightTxn) model.OpenDMLGroup {
-	group := model.OpenDMLGroup{
-		TxnKey:          t.key(),
-		GTID:            t.gtid,
-		StartTime:       t.startTime,
-		EndTime:         t.endTime,
-		TotalRows:       t.totalRows,
-		Tables:          exportTxnTables(t.tables),
-		BinlogPathStart: t.binlogPathStart,
-		BinlogPathEnd:   t.binlogPathEnd,
-		PositionStart:   t.positionStart,
-		PositionEnd:     t.positionEnd,
-	}
-	if !t.startTime.IsZero() && !t.endTime.Before(t.startTime) {
-		group.Duration = t.endTime.Sub(t.startTime)
-	}
-	return group
-}
-
-func joinedTxnTables(tables map[tableIdentity]int) string {
-	if len(tables) == 0 {
-		return ""
-	}
-	names := make([]string, 0, len(tables))
-	for key := range tables {
-		names = append(names, key.String())
-	}
-	sort.Strings(names)
-	const maxNames = 8
-	if len(names) > maxNames {
-		return strings.Join(names[:maxNames], ",") + fmt.Sprintf(",+%d", len(names)-maxNames)
-	}
-	return strings.Join(names, ",")
-}
-
-func openSpanLocation(pathStart, pathEnd string, start, end int64) string {
-	switch {
-	case pathStart != "" && pathEnd != "" && pathStart == pathEnd && start != 0 && end != 0:
-		return fmt.Sprintf("%s:%d-%d", pathStart, start, end)
-	case pathStart != "" && start != 0 && end != 0:
-		return fmt.Sprintf("%s:%d-%d", pathStart, start, end)
-	case pathStart != "":
-		return pathStart
-	case start != 0 || end != 0:
-		return fmt.Sprintf("%d-%d", start, end)
-	default:
-		return "N/A"
-	}
-}
-
 func (b *TransactionBuilder) inFlightUnclassifiedError() error {
 	if b == nil || b.current == nil || !b.current.unclassifiedOnly() {
 		return nil
@@ -482,6 +417,7 @@ func (b *TransactionBuilder) clearCurrentQueryContext() {
 		return
 	}
 	b.current.querySQL = ""
+	b.current.rawSQL = nil
 	b.current.rowOperation = ""
 	b.current.queryTruncated = false
 	b.current.queryOriginalBytes = 0
@@ -512,17 +448,17 @@ func (b *TransactionBuilder) handleBegin(ev *model.NormalizedEvent, relation win
 
 func (b *TransactionBuilder) handleGTID(ev *model.NormalizedEvent, relation windowRelation) error {
 	if b.current != nil {
-		if b.current.gtid != "" && ev.GTID != "" && ev.GTID != b.current.gtid && b.current.unclassifiedOnly() {
+		if b.current.hasGTID() && eventHasGTID(ev) && !b.current.holdsGTID(ev.GTID, ev.GTIDSID, ev.GTIDGNO) && b.current.unclassifiedOnly() {
 			return unclassifiedQueryError(b.current.unclassifiedPrefix)
 		}
-		if b.current.gtid == "" {
+		if !b.current.hasGTID() {
 			if err := b.inFlightUnclassifiedError(); err != nil {
 				return err
 			}
 		}
 		if b.releasesOnGTID(ev) {
 			b.finalizeTransaction()
-		} else if b.current.gtid == "" && b.current.isExplicit {
+		} else if !b.current.hasGTID() && b.current.isExplicit {
 			if b.current.xaXID == "" {
 				return b.openBeginFailure(ev.Timestamp)
 			}
@@ -589,7 +525,7 @@ func txnStartPos(t *inFlightTxn) int64 {
 func (b *TransactionBuilder) noteDDLHold(ev *model.NormalizedEvent) {
 	hold := ddlHold{path: ev.BinlogPath, pos: ev.PositionStart}
 	if b.current != nil {
-		hold.gtid = b.current.gtid
+		hold.gtid = b.current.gtidString()
 		if b.current.fullPositionStart > 0 {
 			hold.pos = b.current.fullPositionStart
 			if b.current.fullBinlogPathStart != "" {
@@ -613,7 +549,7 @@ func (b *TransactionBuilder) takeDDLHold() (gtid, path string, pos int64, ok boo
 }
 
 func (b *TransactionBuilder) nextGTIDGroupError(ev *model.NormalizedEvent) error {
-	if b.current == nil || b.current.gtid == "" || ev.GTID == "" || ev.GTID == b.current.gtid {
+	if b.current == nil || !b.current.hasGTID() || !eventHasGTID(ev) || b.current.holdsGTID(ev.GTID, ev.GTIDSID, ev.GTIDGNO) {
 		return nil
 	}
 	if b.current.isExplicit && b.current.xaXID == "" {
@@ -630,18 +566,17 @@ func (b *TransactionBuilder) releasesOnGTID(ev *model.NormalizedEvent) bool {
 		return false
 	}
 	if b.current.suspendedAtXAEnd {
-		sameNamed := b.current.gtid != "" && ev.GTID == b.current.gtid
-		return !sameNamed
+		return !b.current.holdsGTID(ev.GTID, ev.GTIDSID, ev.GTIDGNO)
 	}
-	return b.current.gtid == "" && !b.current.isExplicit
+	return !b.current.hasGTID() && !b.current.isExplicit
 }
 
 func (b *TransactionBuilder) mergeProvenance(ev *model.NormalizedEvent) error {
 	if b.current == nil {
 		return nil
 	}
-	if b.current.gtid != "" && ev.GTID != "" && b.current.gtid != ev.GTID {
-		return fmt.Errorf("conflicting GTID %q for transaction %s with canonical GTID %q", ev.GTID, b.current.key(), b.current.gtid)
+	if b.current.hasGTID() && eventHasGTID(ev) && !b.current.holdsGTID(ev.GTID, ev.GTIDSID, ev.GTIDGNO) {
+		return fmt.Errorf("conflicting GTID %q for transaction %s with canonical GTID %q", ev.GTIDString(), b.current.key(), b.current.gtidString())
 	}
 	if b.current.serverID == 0 {
 		b.current.serverID = ev.ServerID
@@ -652,14 +587,17 @@ func (b *TransactionBuilder) mergeProvenance(ev *model.NormalizedEvent) error {
 	if b.current.serverFlavor == "" {
 		b.current.serverFlavor = ev.ServerFlavor
 	}
-	if b.current.gtid == "" {
-		b.current.gtid = ev.GTID
+	if !b.current.hasGTID() {
+		b.current.gtid, b.current.gtidSID, b.current.gtidGNO = ev.GTID, ev.GTIDSID, ev.GTIDGNO
+		if b.materializeGTIDs {
+			b.current.gtidString()
+		}
 	}
 	if b.current.threadID == 0 {
 		b.current.threadID = ev.ThreadID
 	}
-	if b.current.xid == "" {
-		b.current.xid = ev.XID
+	if b.current.xid == "" && b.current.xidUint == 0 {
+		b.current.xid, b.current.xidUint = ev.XID, ev.XIDUint
 	}
 	if b.current.xaXID == "" {
 		b.current.xaXID = ev.XAXID
@@ -691,8 +629,10 @@ func (b *TransactionBuilder) handleRowsQuery(ev *model.NormalizedEvent, relation
 	}
 	b.observeEvent(ev, relation)
 
-	// Capture the SQL context (already bounded at normalize layer)
+	// Capture the SQL context: bounded text, or the mapped bytes the analyzer
+	// copies only when a transaction materializes.
 	b.current.querySQL = ev.QuerySQL
+	b.current.rawSQL = ev.RawQuerySQL
 	b.current.rowOperation = ev.Operation
 	b.current.queryTruncated = ev.QueryTruncated
 	b.current.queryOriginalBytes = ev.QueryOriginalBytes
@@ -734,6 +674,7 @@ func (b *TransactionBuilder) accumulateRowEvent(ev *model.NormalizedEvent, relat
 	b.current.totalRows += ev.RowCount
 	b.current.eventCount++
 	b.current.retainedQuerySQL = b.current.querySQL
+	b.current.retainedQueryRaw = b.current.rawSQL
 	b.current.retainedQueryTruncated = b.current.queryTruncated
 	b.current.retainedQueryOriginalBytes = b.current.queryOriginalBytes
 

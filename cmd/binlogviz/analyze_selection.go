@@ -40,7 +40,7 @@ func newPositionBoundaryValidator(paths []string, opts analyzer.Options) (*posit
 	}, nil
 }
 
-func (v *positionBoundaryValidator) Observe(raw binlog.RawEvent) {
+func (v *positionBoundaryValidator) Observe(raw *binlog.RawEvent) {
 	if v == nil {
 		return
 	}

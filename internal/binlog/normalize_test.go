@@ -762,3 +762,36 @@ func makeLongString(targetLen int) string {
 	}
 	return result + "'"
 }
+
+func TestNormalizeRowsQueryBytesMatchText(t *testing.T) {
+	long := strings.Repeat("é", model.MaxStoredSQLBytes/2+1)
+	cases := []string{"", "INSERT INTO t VALUES (1)", long, long + "x", "LOAD DATA INFILE 'x' INTO TABLE t", "LOADING DATA", "  load data x"}
+	for _, sql := range cases {
+		text, err := NormalizeRawEvent(RawEvent{EventType: kindRowsQuery, QuerySQL: sql})
+		if err != nil {
+			t.Fatalf("%q: %v", sql, err)
+		}
+		mapped, err := NormalizeRawEvent(RawEvent{EventType: kindRowsQuery, RawQuerySQL: []byte(sql)})
+		if err != nil {
+			t.Fatalf("%q: %v", sql, err)
+		}
+		if text == nil || mapped == nil || text.EventType != mapped.EventType || text.Operation != mapped.Operation ||
+			text.QueryTruncated != mapped.QueryTruncated || text.QueryOriginalBytes != mapped.QueryOriginalBytes {
+			t.Fatalf("%q: text %+v, bytes %+v", sql, text, mapped)
+		}
+		if mapped.QuerySQL != "" {
+			t.Fatalf("%q: mapped SQL was copied eagerly: %q", sql, mapped.QuerySQL)
+		}
+		// The analyzer copies the bytes through the same bounding helper.
+		stored := model.NewQueryContext(string(mapped.RawQuerySQL))
+		if text.QuerySQL == "" {
+			if stored != nil {
+				t.Fatalf("%q: stored %+v for an empty statement", sql, stored)
+			}
+			continue
+		}
+		if stored == nil || stored.SQL != text.QuerySQL || stored.Truncated != text.QueryTruncated || stored.OriginalBytes != text.QueryOriginalBytes {
+			t.Fatalf("%q: stored %+v, text %+v", sql, stored, text)
+		}
+	}
+}

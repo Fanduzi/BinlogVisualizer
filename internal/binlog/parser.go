@@ -20,6 +20,7 @@ type parser struct {
 	captureRedo   bool
 	flashSchema   FlashSchemaResolver
 	nativeAnalyze bool
+	reuseEvents   bool
 }
 
 type cachedTableName struct {
@@ -59,6 +60,15 @@ func (e *CorruptEventError) Error() string {
 // NewParser creates a new binlog parser.
 func NewParser() Parser {
 	return &parser{nativeAnalyze: true}
+}
+
+// SetEventReuse keeps one event struct on the reader. The consumer must handle
+// each event before the next one arrives.
+func (p *parser) SetEventReuse(on bool) {
+	if p == nil {
+		return
+	}
+	p.reuseEvents = on
 }
 
 // SetCaptureRowImages keeps bounded cell values on ROW events.
@@ -130,7 +140,9 @@ func (p *parser) parseFiles(paths []string, startOffset int64, onProgress func(P
 		sids = make(map[[16]byte]string)
 	}
 	for index, path := range paths {
-		err := p.decodeFile(path, startOffset, startOffset != 0, "", progressForFile(path, index, onProgress), schemaKeys, sids, handler, func(consumed *int64, inHandler *bool, onEvent replication.OnEventFunc, fast *fastAnalyze) error {
+		err := p.decodeFile(path, startOffset, startOffset != 0, "", progressForFile(path, index, onProgress), schemaKeys, sids, false, func(raw *RawEvent) error {
+			return handler(*raw)
+		}, func(consumed *int64, inHandler *bool, onEvent replication.OnEventFunc, fast *fastAnalyze) error {
 			return parseFileGuarded(bp, path, startOffset, consumed, inHandler, fault, onEvent, fast)
 		})
 		if err != nil {
@@ -192,7 +204,7 @@ func progressForFile(path string, index int, progress func(ParseProgress)) func(
 }
 
 // decodeFile shares event conversion between the serial reader and mapped chunks.
-func (p *parser) decodeFile(path string, start int64, seek bool, serverVersion string, progress func(int64), schemaKeys map[string]definitionKey, sids map[[16]byte]string, handler func(RawEvent) error, read func(*int64, *bool, replication.OnEventFunc, *fastAnalyze) error) error {
+func (p *parser) decodeFile(path string, start int64, seek bool, serverVersion string, progress func(int64), schemaKeys map[string]definitionKey, sids map[[16]byte]string, mapped bool, handler func(*RawEvent) error, read func(*int64, *bool, replication.OnEventFunc, *fastAnalyze) error) error {
 	tableNames := make(map[uint64]cachedTableName)
 	flavor := serverFlavor(serverVersion)
 	cursor := max(start, binlogMagicSize)
@@ -204,7 +216,7 @@ func (p *parser) decodeFile(path string, start int64, seek bool, serverVersion s
 	inHandler := false
 	// emittedAny is true once a payload has handed on its first inner event.
 	emittedAny := false
-	consume := func(raw RawEvent) error {
+	consume := func(raw *RawEvent) error {
 		inHandler = true
 		err := handler(raw)
 		inHandler = false
@@ -226,10 +238,17 @@ func (p *parser) decodeFile(path string, start int64, seek bool, serverVersion s
 	}
 	var fast *fastAnalyze
 	if sids != nil {
-		fast = &fastAnalyze{schema: p.flashSchema, schemaKeys: schemaKeys, tableNames: tableNames, sids: sids}
-		fast.emit = func(header replication.EventHeader, raw RawEvent) error {
-			stamp(header, &raw)
-			return consume(raw)
+		fast = &fastAnalyze{schema: p.flashSchema, schemaKeys: schemaKeys, tableNames: tableNames, sids: sids, reuse: p.reuseEvents, mapped: mapped}
+		if fast.reuse {
+			fast.emitPtr = func(header replication.EventHeader, raw *RawEvent) error {
+				stamp(header, raw)
+				return consume(raw)
+			}
+		} else {
+			fast.emit = func(header replication.EventHeader, raw RawEvent) error {
+				stamp(header, &raw)
+				return consume(&raw)
+			}
 		}
 	}
 	if err := read(&consumed, &inHandler, func(ev *replication.BinlogEvent) error {
@@ -247,7 +266,7 @@ func (p *parser) decodeFile(path string, start int64, seek bool, serverVersion s
 				if inner.ServerVersion != "" {
 					serverVersion, flavor = inner.ServerVersion, inner.ServerFlavor
 				}
-				return consume(inner)
+				return consume(&inner)
 			})
 			emittedAny = false
 			if err != nil {
@@ -266,7 +285,7 @@ func (p *parser) decodeFile(path string, start int64, seek bool, serverVersion s
 				if inners[i].ServerVersion != "" {
 					serverVersion, flavor = inners[i].ServerVersion, inners[i].ServerFlavor
 				}
-				if err := consume(inners[i]); err != nil {
+				if err := consume(&inners[i]); err != nil {
 					return err
 				}
 			}
@@ -278,7 +297,7 @@ func (p *parser) decodeFile(path string, start int64, seek bool, serverVersion s
 			serverVersion, flavor = raw.ServerVersion, raw.ServerFlavor
 		}
 
-		return consume(raw)
+		return consume(&raw)
 	}, fast); err != nil {
 		return err
 	}

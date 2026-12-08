@@ -105,18 +105,24 @@ func (a *Analyzer) NoteIgnoredQuery() {
 // Events outside the configured time window are observed only for transaction boundaries.
 // Once an error is returned, the analyzer remains failed and future Consume/Finalize calls return that error.
 func (a *Analyzer) Consume(ev model.NormalizedEvent) error {
+	return a.ConsumePtr(&ev)
+}
+
+// ConsumePtr is Consume for a caller that owns one event and finishes with it
+// before the next one arrives: the analyzer keeps no reference after the call.
+func (a *Analyzer) ConsumePtr(ev *model.NormalizedEvent) error {
 	if a.err != nil {
 		return a.err
 	}
 	if a.finalized {
 		return errors.New("analyzer already finalized")
 	}
-	relation, err := a.eventWindowRelation(&ev)
+	relation, err := a.eventWindowRelation(ev)
 	if err != nil {
 		a.err = err
 		return err
 	}
-	if err := a.consume(&ev, relation); err != nil {
+	if err := a.consume(ev, relation); err != nil {
 		a.err = err
 		return err
 	}
@@ -279,6 +285,7 @@ func (a *Analyzer) observeGTIDFlavor(ev *model.NormalizedEvent) error {
 // If TransactionBuilder returns an error (e.g., boundary violation),
 // fan-out to other aggregators is stopped to prevent inconsistent state.
 func (a *Analyzer) consume(ev *model.NormalizedEvent, relation windowRelation) error {
+	a.materializeRawQuery(ev)
 	a.ddlAgg.syntax.enrich(ev)
 	if a.opts.EventSink != nil {
 		a.observeSink(*ev)
@@ -326,7 +333,7 @@ func (a *Analyzer) consume(ev *model.NormalizedEvent, relation windowRelation) e
 		// group after any group this event closed. That is the order the
 		// old per-group buffer replayed them in.
 		if ev.TxnKey != a.txnBuilder.CurrentTxnKey() {
-			if err := a.retainSelectedGroupEvent(*ev); err != nil {
+			if err := a.retainSelectedGroupEvent(ev); err != nil {
 				return err
 			}
 			return a.persistCompletedTransactions()
@@ -334,7 +341,7 @@ func (a *Analyzer) consume(ev *model.NormalizedEvent, relation windowRelation) e
 		if err := a.persistCompletedTransactions(); err != nil {
 			return err
 		}
-		return a.retainSelectedGroupEvent(*ev)
+		return a.retainSelectedGroupEvent(ev)
 	}
 	if relation != insideWindow {
 		return a.persistCompletedTransactions()
@@ -370,8 +377,8 @@ func (a *Analyzer) noteFilteredDDL(ev model.NormalizedEvent) error {
 	return nil
 }
 
-func (a *Analyzer) aggregateRetainedEvent(ev model.NormalizedEvent) error {
-	a.aggregateRetainedEventAt(&ev, truncateToMinute(ev.Timestamp))
+func (a *Analyzer) aggregateRetainedEvent(ev *model.NormalizedEvent) error {
+	a.aggregateRetainedEventAt(ev, truncateToMinute(ev.Timestamp))
 	return nil
 }
 
@@ -438,10 +445,12 @@ func (a *Analyzer) withDDLHold(ev *model.NormalizedEvent) {
 }
 
 func (a *Analyzer) withTxnLocation(ev *model.NormalizedEvent) {
-	gtid, path, pos := a.txnBuilder.touchLocation()
-	ev.TxnGTID = gtid
-	ev.TxnStartPath = path
-	ev.TxnStartPos = pos
+	b := a.txnBuilder
+	gtid, path, pos := b.touchLocation()
+	ev.TxnGTID, ev.TxnStartPath, ev.TxnStartPos = gtid, path, pos
+	if b.current != nil {
+		ev.TxnGTIDSID, ev.TxnGTIDGNO = b.current.gtidSID, b.current.gtidGNO
+	}
 }
 
 // withCurrentTxnKey names the transaction for the consumers that key their own
@@ -471,6 +480,7 @@ func (a *Analyzer) reset() {
 	a.txnBuilder = NewTransactionBuilder()
 	a.txnBuilder.streaming = true
 	a.txnBuilder.groupKeys = a.opts.HasGTIDSelectors() || a.opts.HasThreadIDSelector()
+	a.txnBuilder.materializeGTIDs = a.opts.HasGTIDSelectors() || a.opts.EventSink != nil
 	a.activity = newActivityStore()
 	a.tableAgg = NewTableAggregator()
 	a.tableAgg.series = a.activity
