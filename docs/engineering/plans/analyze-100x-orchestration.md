@@ -7,14 +7,14 @@ Branch base: `perf/analyze-100x` (stacked on PR #510 `Fanduzi/fix-509-decouple-b
 
 Raise `binlogviz analyze` end-to-end parsing and analysis throughput from the measured **18.7–69.9 MB/s** baseline toward the hardware roofline (**0.8–1.8 GB/s** single-core; **3.5–6.5 GB/s** multi-core on warm cache / NVMe — **100x–280x** speedup) without adding hardware resources or sacrificing functionality, correctness, safety, stability, or maintainability.
 
-## Worker Model & Anti-Over-Defense Discipline
+## Implementation Discipline
 
-Workers run via Orca orchestration using `--agent pi --model magpie/group/smart-split` (a hybrid of `gpt-6.2-sol` and `deepseek-v4.1-flash`). Because GPT-family models tend to over-defend, every worker spec MUST enforce:
+Every phase enforces four engineering constraints:
 
 1. **No speculative guards or defensive bloat**: Do not add nil checks on private invariants guaranteed by the caller, redundant double-validation, speculative fallback branches, or unused configuration knobs.
-2. **Simplicity & Surgical Changes (AGENTS.md Rules 2 & 3)**: Minimum code that solves the assigned scope; do not refactor untouched adjacent files.
+2. **Simplicity & Surgical Changes**: Minimum code that solves the assigned scope; do not refactor untouched adjacent files.
 3. **Codehealth & Zero Deadcode**: Every new file <= 800 lines; every function complexity <= 40 (aim <= 25), <= 150 lines, <= 100 statements; zero issue-number references (`#123`, `issue 511`) in Go comments; zero unreachable functions (`make codehealth` and `make lint` MUST pass).
-4. **No Co-Authored-By trailers** in commits.
+4. **Clean commit hygiene**: Standard conventional commit subjects with maintainer attribution only.
 
 ## Phased Issue Map & Parallel Wave Schedule
 

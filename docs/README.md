@@ -34,6 +34,7 @@ page is the contract.
 |---|---|
 | [Coding standards](development/coding-standards.md) | Size and complexity limits, the ratchet, doc headers |
 | [ADRs](adr/) | Why each non-obvious surface decision was made |
+| [Engineering blog](blog/) | Deep dives on BinlogViz internals and performance work |
 | [Engineering records](engineering/) | Plans, delivery evidence, baselines, known code smells |
 
 `docs/engineering/` is the project's own record, not documentation for users. It is kept as
