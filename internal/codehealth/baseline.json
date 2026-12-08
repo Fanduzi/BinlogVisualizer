@@ -12,7 +12,6 @@
     "internal/analyzer/transactions.go": 928,
     "internal/compare/html.go": 1600,
     "internal/detailstore/store_duckdb.go": 834,
-    "internal/guard/script.go": 1285,
     "internal/mysqlexpr/expr.go": 1400,
     "internal/mysqlexpr/schema.go": 1098,
     "internal/report/html_template.go": 2250,
