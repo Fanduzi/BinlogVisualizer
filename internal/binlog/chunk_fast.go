@@ -13,7 +13,9 @@ import (
 // 0, 1 and 2 mean INSERT, UPDATE and DELETE. Key slices are reused after the
 // call. SQL bytes remain valid until the mapping is closed.
 type FusedChunkSink interface {
-	RegisterTable(schema, table, keyStatus string) uint16
+	Selection() FusedChunkSelection
+	RegisterTable(schema, table string) (id uint16, allowed bool)
+	SkipTransactions(count uint64)
 	SetServer(serverID uint32, version, flavor string)
 	OnGTID(ts uint32, start, end, size int64, sid string, gno int64, original, immediate uint64)
 	OnAnonymousGTID(ts uint32, start, end, size int64, original, immediate uint64)
@@ -22,7 +24,14 @@ type FusedChunkSink interface {
 	OnXID(ts uint32, start, end, size int64, xid uint64)
 	OnRowsQuery(ts uint32, start, end, size int64, sql []byte)
 	OnTableMap(ts uint32, start, end, size int64, id uint16)
+	OnSkippedRows()
 	OnRows(ts uint32, start, end, size int64, id uint16, op uint8, count int, status, prefix string, signed bool, ints []uint64, strs []string, fromSchema bool)
+}
+
+// FusedChunkSelection holds inclusive Unix-second bounds and the allowed row operations.
+type FusedChunkSelection struct {
+	Start, End int64
+	OpMask     uint8
 }
 
 const (
@@ -38,27 +47,32 @@ type fusedTable struct {
 	status     string
 	generation uint64
 	dense      uint16
+	allowed    bool
 }
 
 type fusedChunk struct {
-	mf         *MappedFile
-	sink       FusedChunkSink
-	schema     FlashSchemaResolver
-	parser     *replication.BinlogParser
-	checksum   int64
-	flavor     string
-	server     uint32
-	serverSet  bool
-	state      uint8
-	generation uint64
-	lastID     uint64
-	last       *fusedTable
-	tables     map[uint64]*fusedTable
-	schemaKeys map[string]definitionKey
-	lastSID    [16]byte
-	sidText    string
-	sids       map[[16]byte]string
-	row        rowScanResult
+	mf          *MappedFile
+	sink        FusedChunkSink
+	schema      FlashSchemaResolver
+	parser      *replication.BinlogParser
+	checksum    int64
+	flavor      string
+	server      uint32
+	serverSet   bool
+	selection   FusedChunkSelection
+	inside      bool
+	groupInside bool
+	skippedTxns uint64
+	state       uint8
+	generation  uint64
+	lastID      uint64
+	last        *fusedTable
+	tables      map[uint64]*fusedTable
+	schemaKeys  map[string]definitionKey
+	lastSID     [16]byte
+	sidText     string
+	sids        map[[16]byte]string
+	row         rowScanResult
 }
 
 // ScanMappedChunkFused walks mapped binlog frames and verifies their CRCs.
@@ -69,7 +83,7 @@ func ScanMappedChunkFused(mf *MappedFile, chunk FileChunk, schema FlashSchemaRes
 		return 0, obs, false, nil
 	}
 	f := fusedChunk{
-		mf: mf, sink: sink, schema: schema, flavor: serverFlavor(mf.fde.ServerVersion),
+		mf: mf, sink: sink, schema: schema, flavor: serverFlavor(mf.fde.ServerVersion), selection: sink.Selection(),
 		tables: make(map[uint64]*fusedTable), generation: 1, row: rowScanResult{internKeys: true},
 	}
 	if mf.fde.ChecksumAlgorithm == replication.BINLOG_CHECKSUM_ALG_CRC32 {
@@ -135,6 +149,9 @@ func (f *fusedChunk) scan(chunk FileChunk, obs *FormatObserver) (int, bool) {
 		pos, cursor = pos+size, end
 		rawEvents++
 	}
+	if f.skippedTxns != 0 {
+		f.sink.SkipTransactions(f.skippedTxns)
+	}
 	if rawEvents != 0 {
 		obs.ServerVersion = f.mf.fde.ServerVersion
 	}
@@ -158,36 +175,45 @@ func (f *fusedChunk) event(kind replication.EventType, frame, body []byte, pos, 
 		return f.state == fusedClosed && len(body) >= 8
 	}
 
-	if id := binary.LittleEndian.Uint32(frame[5:9]); !f.serverSet || id != f.server {
-		f.server, f.serverSet = id, true
-		f.sink.SetServer(id, f.mf.fde.ServerVersion, f.flavor)
-	}
 	ts, size := binary.LittleEndian.Uint32(frame[:4]), end-start
+	f.inside = int64(ts) >= f.selection.Start && int64(ts) <= f.selection.End
+	if f.inside {
+		if f.skippedTxns != 0 {
+			f.sink.SkipTransactions(f.skippedTxns)
+			f.skippedTxns = 0
+		}
+		if id := binary.LittleEndian.Uint32(frame[5:9]); !f.serverSet || id != f.server {
+			f.server, f.serverSet = id, true
+			f.sink.SetServer(id, f.mf.fde.ServerVersion, f.flavor)
+		}
+	}
 	switch kind {
 	case replication.GTID_EVENT, replication.ANONYMOUS_GTID_EVENT:
 		return f.gtid(kind, body, ts, start, end, size)
 	case replication.QUERY_EVENT:
 		return f.query(body, ts, start, end, size)
 	case replication.XID_EVENT:
-		if len(body) < 8 {
+		if len(body) < 8 || !f.closeGroup() {
 			return false
 		}
-		f.sink.OnXID(ts, start, end, size, binary.LittleEndian.Uint64(body[:8]))
-		f.state = fusedClosed
+		if f.inside {
+			f.sink.OnXID(ts, start, end, size, binary.LittleEndian.Uint64(body[:8]))
+		}
 	case replication.ROWS_QUERY_EVENT:
-		if len(body) == 0 || hasLoadDataPrefixBytes(body[1:]) {
+		if len(body) == 0 || hasLoadDataPrefixBytes(body[1:]) || !f.observeGroup(fusedOpen) {
 			return false
 		}
-		f.sink.OnRowsQuery(ts, start, end, size, body[1:])
-		if f.state == fusedClosed {
-			f.state = fusedOpen
+		if f.inside {
+			f.sink.OnRowsQuery(ts, start, end, size, body[1:])
 		}
 	case replication.TABLE_MAP_EVENT:
 		table := f.tableMap(frame, body)
-		if table == nil {
+		if table == nil || (f.state != fusedClosed && f.inside != f.groupInside) {
 			return false
 		}
-		f.sink.OnTableMap(ts, start, end, size, table.dense)
+		if f.inside {
+			f.sink.OnTableMap(ts, start, end, size, table.dense)
+		}
 	case replication.WRITE_ROWS_EVENTv1, replication.WRITE_ROWS_EVENTv2,
 		replication.UPDATE_ROWS_EVENTv1, replication.UPDATE_ROWS_EVENTv2,
 		replication.DELETE_ROWS_EVENTv1, replication.DELETE_ROWS_EVENTv2:
@@ -201,23 +227,47 @@ func (f *fusedChunk) event(kind replication.EventType, frame, body []byte, pos, 
 	return true
 }
 
+// Mixed groups need the exact transaction builder's partial-window coverage.
+func (f *fusedChunk) observeGroup(next uint8) bool {
+	if f.state == fusedClosed {
+		f.groupInside = f.inside
+		if !f.inside {
+			f.skippedTxns++
+		}
+		f.state = next
+	}
+	return f.inside == f.groupInside
+}
+
+func (f *fusedChunk) closeGroup() bool {
+	if f.state != fusedClosed && f.inside != f.groupInside {
+		return false
+	}
+	f.state = fusedClosed
+	return true
+}
+
 func (f *fusedChunk) gtid(kind replication.EventType, body []byte, ts uint32, start, end, size int64) bool {
 	const at = 1 + replication.SidLength
 	if len(body) < at+8 || f.state != fusedClosed {
 		return false
 	}
 	original, immediate, ok := readGTIDTimestamps(body[at+8:])
-	if !ok {
+	if !ok || !f.observeGroup(fusedGTID) {
 		return false
 	}
-	f.state = fusedGTID
 	if kind == replication.ANONYMOUS_GTID_EVENT {
-		f.sink.OnAnonymousGTID(ts, start, end, size, original, immediate)
+		if f.inside {
+			f.sink.OnAnonymousGTID(ts, start, end, size, original, immediate)
+		}
 		return true
 	}
 	gno := int64(binary.LittleEndian.Uint64(body[at : at+8]))
 	if gno <= 0 || gno == math.MaxInt64 {
 		return false
+	}
+	if !f.inside {
+		return true
 	}
 	sid := [16]byte(body[1:at])
 	if f.sidText == "" || f.lastSID != sid {
@@ -247,14 +297,20 @@ func (f *fusedChunk) query(body []byte, ts uint32, start, end, size int64) bool 
 	thread := binary.LittleEndian.Uint32(body[:4])
 	switch string(body[schemaEnd+1:]) {
 	case "BEGIN":
-		if f.state == fusedOpen {
+		if f.state == fusedOpen || !f.observeGroup(fusedOpen) {
 			return false
 		}
-		f.sink.OnBegin(ts, start, end, size, thread)
 		f.state = fusedOpen
+		if f.inside {
+			f.sink.OnBegin(ts, start, end, size, thread)
+		}
 	case "COMMIT":
-		f.sink.OnCommit(ts, start, end, size, thread)
-		f.state = fusedClosed
+		if !f.closeGroup() {
+			return false
+		}
+		if f.inside {
+			f.sink.OnCommit(ts, start, end, size, thread)
+		}
 	default:
 		return false
 	}
@@ -284,7 +340,7 @@ func (f *fusedChunk) tableMap(frame, body []byte) *fusedTable {
 		if table == nil || !table.plan.supported {
 			return nil
 		}
-		table.dense = f.sink.RegisterTable(string(table.event.Schema), string(table.event.Table), table.status)
+		table.dense, table.allowed = f.sink.RegisterTable(string(table.event.Schema), string(table.event.Table))
 		if table.dense == math.MaxUint16 {
 			return nil
 		}
@@ -336,28 +392,39 @@ func (f *fusedChunk) rows(kind replication.EventType, body []byte, ts uint32, st
 	if table == nil || table.generation != f.generation || header.count != table.event.ColumnCount {
 		return false
 	}
-	key, op := scanKey{index: -1}, uint8(0)
-	if !write {
-		key, op = f.rowsKey(table), 2
-		if update {
-			op = 1
+	op := uint8(0)
+	if update {
+		op = 1
+	} else if !write {
+		op = 2
+	}
+	selected := f.inside && table.allowed && f.selection.OpMask&(1<<op) != 0
+	key := scanKey{index: -1}
+	if selected && !write {
+		key = f.rowsKey(table)
+		if key.fallback {
+			return false
 		}
 	}
-	if key.fallback {
-		return false
-	}
+	// The keyless scan still checks malformed images, including binary JSON.
 	r := &f.row
 	r.RowCount, r.FastPKs.Prefix = 0, ""
 	r.FastPKs.Values, r.RowKeys = r.FastPKs.Values[:0], r.RowKeys[:0]
 	if !scanRowImagesInto(header, table.plan, key, update, r) {
 		return false
 	}
-	f.sink.OnRows(ts, start, end, size, table.dense, op, r.RowCount, table.status, r.FastPKs.Prefix, r.FastPKs.Signed, r.FastPKs.Values, r.RowKeys, key.fromSchema)
 	if header.flags&replication.RowsEventStmtEndFlag != 0 {
 		f.generation++
 	}
-	if f.state == fusedClosed {
-		f.state = fusedOpen
+	if f.inside && !selected {
+		f.sink.OnSkippedRows()
+		return true
+	}
+	if !f.observeGroup(fusedOpen) {
+		return false
+	}
+	if selected {
+		f.sink.OnRows(ts, start, end, size, table.dense, op, r.RowCount, table.status, r.FastPKs.Prefix, r.FastPKs.Signed, r.FastPKs.Values, r.RowKeys, key.fromSchema)
 	}
 	return true
 }

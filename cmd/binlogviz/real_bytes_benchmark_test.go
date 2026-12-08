@@ -80,8 +80,42 @@ func benchmarkRealBytesWorkload(b *testing.B, fixture string, target, fileCount 
 	}
 }
 
+func BenchmarkRealBytesFiltered(b *testing.B) {
+	fixture := filepath.Join("..", "..", "internal", "binlog", "testdata", "mysql-8.4.11-wide-full.binlog")
+	paths, size, _ := writeScaledBinlogs(b, fixture, 20_000_000, 1)
+	selection := mapReduceFixtureSelection(b, paths[0])
+	duration := selection.end.Sub(selection.start)
+	start, end := selection.start.Add(45*duration/100), selection.end.Add(-45*duration/100)
+	cases := []struct {
+		name string
+		set  func(*analyzer.Options)
+	}{
+		{"Table", func(o *analyzer.Options) { o.IncludeTables = []string{"shop.heap"} }},
+		{"DML", func(o *analyzer.Options) { o.IncludeDML = []string{"DELETE"} }},
+		{"TimeWindow", func(o *analyzer.Options) { o.Start, o.End = &start, &end }},
+	}
+	for _, tc := range cases {
+		b.Run(tc.name, func(b *testing.B) {
+			opts := analyzer.DefaultOptions()
+			tc.set(&opts)
+			b.SetBytes(size)
+			b.ReportAllocs()
+			b.ResetTimer()
+			for range b.N {
+				summary, err := analyzeRealBytesWithOptions(paths, opts)
+				if err != nil || summary.TotalRows == 0 {
+					b.Fatalf("filtered analyze: %d rows, %v", summary.TotalRows, err)
+				}
+			}
+		})
+	}
+}
+
 func analyzeRealBytesOnce(paths []string) (model.WorkloadSummary, error) {
-	opts := analyzer.DefaultOptions()
+	return analyzeRealBytesWithOptions(paths, analyzer.DefaultOptions())
+}
+
+func analyzeRealBytesWithOptions(paths []string, opts analyzer.Options) (model.WorkloadSummary, error) {
 	files, err := analyzeFilesFast(analysisInput{paths: paths, opts: opts, parser: binlog.NewParser()}, analyzer.New(opts))
 	if err != nil {
 		return model.WorkloadSummary{}, err

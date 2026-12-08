@@ -13,13 +13,20 @@ var fusedOperations = [...]string{"INSERT", "UPDATE", "DELETE"}
 // format. All retained strings are owned before the mapping is closed.
 func (f *FastChunk) ExportAnalyzer() (*Analyzer, error) {
 	a := f.a
-	if f.eventCount > 0 {
-		a.startTime = time.Unix(int64(f.startTS), 0)
-		a.endTime = time.Unix(int64(f.endTS), 0)
-		a.reportAgg.startTime, a.reportAgg.endTime = a.startTime, a.endTime
+	a.eventCount = f.events.count
+	if f.events.count > 0 {
+		a.startTime = time.Unix(int64(f.events.startTS), 0)
+		a.endTime = time.Unix(int64(f.events.endTS), 0)
 	}
-	a.eventCount = f.eventCount
-	a.reportAgg.totalEvents = f.eventCount
+	counted := f.events
+	if f.workloadOnly {
+		counted = f.workloadEvents
+	}
+	if counted.count > 0 {
+		a.reportAgg.startTime = time.Unix(int64(counted.startTS), 0)
+		a.reportAgg.endTime = time.Unix(int64(counted.endTS), 0)
+	}
+	a.reportAgg.totalEvents = counted.count
 	a.txnBuilder.txnCounter = f.seq
 	f.exportTables()
 	f.exportMinutes()

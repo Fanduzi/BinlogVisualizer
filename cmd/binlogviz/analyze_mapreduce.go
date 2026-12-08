@@ -177,7 +177,7 @@ func advanceChunkProgress(progress *aggregateProgress, mu *sync.Mutex, chunk map
 }
 
 func analyzeMappedChunk(chunk mappedChunk, opts analyzer.Options, schema binlog.FlashSchemaResolver) mappedChunkResult {
-	if isUnfilteredStandardAnalyze(opts) {
+	if isFusedStandardAnalyze(opts) {
 		if fused, ok := analyzeMappedChunkFused(chunk, opts, schema); ok {
 			return fused
 		}
@@ -193,16 +193,14 @@ func analyzeMappedChunk(chunk mappedChunk, opts analyzer.Options, schema binlog.
 	return mappedChunkResult{analyzer: a, rawEvents: feed.rawEvents, observer: feed.observer, err: err, consumeErr: consumeErr != nil}
 }
 
-// isUnfilteredStandardAnalyze reports the plain analyze run a fused worker
-// handles. Other callers keep the exact mapped worker.
-func isUnfilteredStandardAnalyze(opts analyzer.Options) bool {
-	return !opts.HasSelectionFilters() && !opts.HasObjectFilters() && !opts.HasDMLFilter() &&
+// isFusedStandardAnalyze reports whether the fused worker supports the options.
+func isFusedStandardAnalyze(opts analyzer.Options) bool {
+	return !opts.HasGTIDSelectors() && !opts.HasPositionSelectors() && !opts.HasThreadIDSelector() &&
 		opts.EventSink == nil && !opts.CaptureRowImages && opts.DetailStoreMode != analyzer.DetailStoreDuckDB
 }
 
-// analyzeMappedChunkFused scans one chunk straight from the mapping. A chunk
-// that holds anything outside the plain OLTP set, or that ends inside a
-// group, is left to the exact reader.
+// analyzeMappedChunkFused scans one chunk straight from the mapping. The exact
+// reader handles unsupported events, open groups and partial-window groups.
 func analyzeMappedChunkFused(chunk mappedChunk, opts analyzer.Options, schema binlog.FlashSchemaResolver) (mappedChunkResult, bool) {
 	fast := analyzer.NewFastChunk(opts, chunk.file.Path())
 	rawEvents, observer, ok, err := binlog.ScanMappedChunkFused(chunk.file, chunk.span, schema, fast)
