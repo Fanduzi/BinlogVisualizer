@@ -9,7 +9,7 @@ import (
 )
 
 // TestFlashbackRoundTripMySQL80BinaryPad is the v0.32.0 BINARY(n) padding
-// bug. A short value is stored padded with 0x00. The name matches the 8.0
+// bug. A short value is stored padded with 0x00. The name matches the CI
 // e2e filter; 5.7 applies the same literals from a hand script.
 func TestFlashbackRoundTripMySQL80BinaryPad(t *testing.T) {
 	if os.Getenv("BINLOGVIZ_FLASHBACK_E2E") == "" {
@@ -18,12 +18,12 @@ func TestFlashbackRoundTripMySQL80BinaryPad(t *testing.T) {
 	forceEnglishRuntimeOutput(t)
 	ver := mysqlVersion(e2eMySQL(t, "SELECT @@version"))
 	switch {
-	case strings.HasPrefix(ver, "8.0"):
+	case e2eMySQL80or84(ver):
 		flashbackBinaryMySQL80(t)
 	case strings.HasPrefix(ver, "5.7"):
 		flashbackBinaryMySQL57(t)
 	default:
-		t.Fatalf("MySQL 8.0 or 5.7 required, got %s", ver)
+		t.Fatalf("MySQL 8.0, 8.4, or 5.7 required, got %s", ver)
 	}
 }
 
