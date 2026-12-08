@@ -115,6 +115,43 @@ func (p *parser) ParseFilesWithProgress(paths []string, onProgress func(ParsePro
 }
 
 func (p *parser) parseFiles(paths []string, startOffset int64, onProgress func(ParseProgress), handler func(RawEvent) error) error {
+	bp, fault := p.newEventParser()
+	if startOffset < 0 {
+		startOffset = 0
+	}
+	// Each parallel parse worker owns its cache of definition keys.
+	var schemaKeys map[string]definitionKey
+	if p.flashSchema != nil {
+		schemaKeys = make(map[string]definitionKey)
+	}
+
+	var sids map[[16]byte]string
+	if p.nativeAnalyze && !p.captureRows && !p.captureFlash && !p.captureRedo {
+		sids = make(map[[16]byte]string)
+	}
+	for index, path := range paths {
+		err := p.decodeFile(path, startOffset, startOffset != 0, "", progressForFile(path, index, onProgress), schemaKeys, sids, handler, func(consumed *int64, inHandler *bool, onEvent replication.OnEventFunc, fast *fastAnalyze) error {
+			return parseFileGuarded(bp, path, startOffset, consumed, inHandler, fault, onEvent, fast)
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// MappedAnalysisSchema identifies the native analyze parser and its resolver.
+func MappedAnalysisSchema(input Parser) (FlashSchemaResolver, bool) {
+	p, ok := input.(*parser)
+	if !ok || !p.nativeAnalyze || p.captureRows || p.captureFlash || p.captureRedo {
+		return nil, false
+	}
+	return p.flashSchema, true
+}
+
+// newEventParser builds the go-mysql parser one file read uses: UTC timestamp
+// strings, and a bounded rows decoder that reports corruption through fault.
+func (p *parser) newEventParser() (*replication.BinlogParser, *rowsFault) {
 	bp := replication.NewBinlogParser()
 	// TIMESTAMP is a UTC instant. With parseTime off, go-mysql prints it via time.Unix,
 	// whose location is time.Local, so the string followed the process zone. DATETIME
@@ -131,130 +168,127 @@ func (p *parser) parseFiles(paths []string, startOffset int64, onProgress func(P
 	// table map or loop without consuming bytes.
 	fault := &rowsFault{}
 	bp.SetRowsEventDecodeFunc(boundedRowsDecode(decodeRows, fault))
-	if startOffset < 0 {
-		startOffset = 0
+	return bp, fault
+}
+
+func progressForFile(path string, index int, progress func(ParseProgress)) func(int64) {
+	if progress == nil {
+		return nil
 	}
-	// Each parallel parse worker owns its cache of definition keys.
-	var schemaKeys map[string]definitionKey
-	if p.flashSchema != nil {
-		schemaKeys = make(map[string]definitionKey)
+	var size, last int64
+	if info, err := os.Stat(path); err == nil {
+		size = info.Size()
 	}
-
-	var sids map[[16]byte]string
-	if p.nativeAnalyze && !p.captureRows && !p.captureFlash && !p.captureRedo {
-		sids = make(map[[16]byte]string)
+	return func(offset int64) {
+		if offset < 0 {
+			if size > 0 {
+				progress(ParseProgress{Path: path, Index: index, Offset: size})
+			}
+			return
+		}
+		last = maxInt64(last, clampProgressOffset(offset, size))
+		progress(ParseProgress{Path: path, Index: index, Offset: last})
 	}
-	for index, path := range paths {
-		tableNames := make(map[uint64]cachedTableName)
-		serverVersion, flavor := "", ""
-		fileSize := int64(0)
-		if onProgress != nil {
-			if info, err := os.Stat(path); err == nil {
-				fileSize = info.Size()
-			}
-		}
-		lastOffset := int64(0)
-		cursor := startOffset
-		if cursor == 0 {
-			cursor = binlogMagicSize
-		}
-		// Bytes actually handed to the callback. LogPos can run ahead of the
-		// file after a fixture is edited, so the tail check uses this sum.
-		consumed := cursor
-		// inHandler is true while a downstream consumer runs. A panic there is
-		// a bug in BinlogViz and keeps panicking; any other panic comes from
-		// decoding the event bytes and means the event is corrupt.
-		inHandler := false
-		// emittedAny is true once a payload has handed on its first inner event.
-		emittedAny := false
-		consume := func(raw RawEvent) error {
-			inHandler = true
-			err := handler(raw)
-			inHandler = false
-			return err
-		}
-		stamp := func(header replication.EventHeader, raw *RawEvent) {
-			if startOffset > binlogMagicSize {
-				cursor = consumed
-			}
-			consumed += int64(header.EventSize)
-			raw.BinlogPath, raw.ServerVersion, raw.ServerFlavor = path, serverVersion, flavor
-			raw.Timestamp, raw.ServerID = time.Unix(int64(header.Timestamp), 0), header.ServerID
-			raw.flashSchema, raw.schemaKeys = p.flashSchema, schemaKeys
-			raw.PositionStart, raw.PositionEnd, raw.BinlogBytes, cursor = deriveEventPositionRange(&header, cursor)
-			raw.Position = uint32(raw.PositionEnd)
-			if onProgress != nil {
-				offset := clampProgressOffset(raw.PositionEnd, fileSize)
-				lastOffset = maxInt64(lastOffset, offset)
-				onProgress(ParseProgress{Path: path, Index: index, Offset: lastOffset})
-			}
-		}
-		var fast *fastAnalyze
-		if sids != nil {
-			fast = &fastAnalyze{schema: p.flashSchema, schemaKeys: schemaKeys, tableNames: tableNames, sids: sids}
-			fast.emit = func(header replication.EventHeader, raw RawEvent) error {
-				stamp(header, &raw)
-				return consume(raw)
-			}
-		}
-		if err := parseFileGuarded(bp, path, startOffset, &consumed, &inHandler, fault, func(ev *replication.BinlogEvent) error {
-			raw := RawEvent{EventType: canonicalEventType(ev.Header.EventType)}
-			stamp(*ev.Header, &raw)
+}
 
-			if payload, ok := ev.Event.(*streamedPayload); ok {
-				emitted, err := streamTransactionPayload(payload, path, serverVersion, tableNames, p.flashSchema, schemaKeys, p.captureRows, p.captureFlash, p.captureRedo, func(inner RawEvent) error {
-					inner.PositionStart, inner.PositionEnd, inner.Position = raw.PositionStart, raw.PositionEnd, uint32(raw.PositionEnd)
-					inner.BinlogBytes = 0
-					if !emittedAny {
-						inner.BinlogBytes = raw.BinlogBytes
-					}
-					emittedAny = true
-					if inner.ServerVersion != "" {
-						serverVersion, flavor = inner.ServerVersion, inner.ServerFlavor
-					}
-					return consume(inner)
-				})
-				emittedAny = false
-				if err != nil {
-					if cause, ok := err.(corruptCause); ok {
-						return &CorruptEventError{Path: path, Offset: raw.PositionStart, Cause: string(cause)}
-					}
-					return err
-				}
-				if emitted > 0 {
-					return nil
-				}
-			}
-			if inners, ok := expandTransactionPayload(ev, path, serverVersion, tableNames, p.flashSchema, schemaKeys, p.captureRows, p.captureFlash, p.captureRedo); ok {
-				assignPayloadWrapperFileSpan(inners, raw.PositionStart, raw.PositionEnd, raw.BinlogBytes)
-				for i := range inners {
-					if inners[i].ServerVersion != "" {
-						serverVersion, flavor = inners[i].ServerVersion, inners[i].ServerFlavor
-					}
-					if err := consume(inners[i]); err != nil {
-						return err
-					}
-				}
-				return nil
-			}
-
-			applyBinlogEventMetadata(&raw, ev.Header.EventType, ev.Event, tableNames, p.captureRows, p.captureFlash, p.captureRedo)
-			if raw.ServerVersion != "" {
-				serverVersion, flavor = raw.ServerVersion, raw.ServerFlavor
-			}
-
+// decodeFile shares event conversion between the serial reader and mapped chunks.
+func (p *parser) decodeFile(path string, start int64, seek bool, serverVersion string, progress func(int64), schemaKeys map[string]definitionKey, sids map[[16]byte]string, handler func(RawEvent) error, read func(*int64, *bool, replication.OnEventFunc, *fastAnalyze) error) error {
+	tableNames := make(map[uint64]cachedTableName)
+	flavor := serverFlavor(serverVersion)
+	cursor := max(start, binlogMagicSize)
+	// LogPos can run ahead of the file after a fixture is edited.
+	consumed := cursor
+	// inHandler is true while a downstream consumer runs. A panic there is
+	// a bug in BinlogViz and keeps panicking; any other panic comes from
+	// decoding the event bytes and means the event is corrupt.
+	inHandler := false
+	// emittedAny is true once a payload has handed on its first inner event.
+	emittedAny := false
+	consume := func(raw RawEvent) error {
+		inHandler = true
+		err := handler(raw)
+		inHandler = false
+		return err
+	}
+	stamp := func(header replication.EventHeader, raw *RawEvent) {
+		if seek && start > binlogMagicSize {
+			cursor = consumed
+		}
+		consumed += int64(header.EventSize)
+		raw.BinlogPath, raw.ServerVersion, raw.ServerFlavor = path, serverVersion, flavor
+		raw.Timestamp, raw.ServerID = time.Unix(int64(header.Timestamp), 0), header.ServerID
+		raw.flashSchema, raw.schemaKeys = p.flashSchema, schemaKeys
+		raw.PositionStart, raw.PositionEnd, raw.BinlogBytes, cursor = deriveEventPositionRange(&header, cursor)
+		raw.Position = uint32(raw.PositionEnd)
+		if progress != nil {
+			progress(raw.PositionEnd)
+		}
+	}
+	var fast *fastAnalyze
+	if sids != nil {
+		fast = &fastAnalyze{schema: p.flashSchema, schemaKeys: schemaKeys, tableNames: tableNames, sids: sids}
+		fast.emit = func(header replication.EventHeader, raw RawEvent) error {
+			stamp(header, &raw)
 			return consume(raw)
-		}, fast); err != nil {
-			return err
 		}
-		if startOffset == 0 {
-			if err := unreadBinlogTail(path, consumed); err != nil {
+	}
+	if err := read(&consumed, &inHandler, func(ev *replication.BinlogEvent) error {
+		raw := RawEvent{EventType: canonicalEventType(ev.Header.EventType)}
+		stamp(*ev.Header, &raw)
+
+		if payload, ok := ev.Event.(*streamedPayload); ok {
+			emitted, err := streamTransactionPayload(payload, path, serverVersion, tableNames, p.flashSchema, schemaKeys, p.captureRows, p.captureFlash, p.captureRedo, func(inner RawEvent) error {
+				inner.PositionStart, inner.PositionEnd, inner.Position = raw.PositionStart, raw.PositionEnd, uint32(raw.PositionEnd)
+				inner.BinlogBytes = 0
+				if !emittedAny {
+					inner.BinlogBytes = raw.BinlogBytes
+				}
+				emittedAny = true
+				if inner.ServerVersion != "" {
+					serverVersion, flavor = inner.ServerVersion, inner.ServerFlavor
+				}
+				return consume(inner)
+			})
+			emittedAny = false
+			if err != nil {
+				if cause, ok := err.(corruptCause); ok {
+					return &CorruptEventError{Path: path, Offset: raw.PositionStart, Cause: string(cause)}
+				}
 				return err
 			}
+			if emitted > 0 {
+				return nil
+			}
 		}
-		if onProgress != nil && fileSize > 0 {
-			onProgress(ParseProgress{Path: path, Index: index, Offset: fileSize})
+		if inners, ok := expandTransactionPayload(ev, path, serverVersion, tableNames, p.flashSchema, schemaKeys, p.captureRows, p.captureFlash, p.captureRedo); ok {
+			assignPayloadWrapperFileSpan(inners, raw.PositionStart, raw.PositionEnd, raw.BinlogBytes)
+			for i := range inners {
+				if inners[i].ServerVersion != "" {
+					serverVersion, flavor = inners[i].ServerVersion, inners[i].ServerFlavor
+				}
+				if err := consume(inners[i]); err != nil {
+					return err
+				}
+			}
+			return nil
 		}
+
+		applyBinlogEventMetadata(&raw, ev.Header.EventType, ev.Event, tableNames, p.captureRows, p.captureFlash, p.captureRedo)
+		if raw.ServerVersion != "" {
+			serverVersion, flavor = raw.ServerVersion, raw.ServerFlavor
+		}
+
+		return consume(raw)
+	}, fast); err != nil {
+		return err
+	}
+	if start == 0 {
+		if err := unreadBinlogTail(path, consumed); err != nil {
+			return err
+		}
+	}
+	if progress != nil {
+		progress(-1)
 	}
 	return nil
 }
@@ -262,7 +296,13 @@ func (p *parser) parseFiles(paths []string, startOffset int64, onProgress func(P
 // parseFileGuarded runs readEvents and turns a decoder panic into a
 // CorruptEventError at the offset of the event being read. consumed is the
 // running byte count; during a decode it is where that event starts.
-func parseFileGuarded(bp *replication.BinlogParser, path string, offset int64, consumed *int64, inHandler *bool, fault *rowsFault, onEvent replication.OnEventFunc, fast ...*fastAnalyze) (err error) {
+func parseFileGuarded(bp *replication.BinlogParser, path string, offset int64, consumed *int64, inHandler *bool, fault *rowsFault, onEvent replication.OnEventFunc, fast ...*fastAnalyze) error {
+	return guardFileDecode(path, consumed, inHandler, func() error {
+		return readEvents(bp, path, offset, consumed, fault, onEvent, fast...)
+	})
+}
+
+func guardFileDecode(path string, consumed *int64, inHandler *bool, read func() error) (err error) {
 	defer func() {
 		r := recover()
 		if r == nil {
@@ -274,7 +314,7 @@ func parseFileGuarded(bp *replication.BinlogParser, path string, offset int64, c
 		// The panic text is Go runtime detail, not a fact about the file.
 		err = &CorruptEventError{Path: path, Offset: *consumed, Cause: "event decoder failed on malformed event bytes"}
 	}()
-	return readEvents(bp, path, offset, consumed, fault, onEvent, fast...)
+	return read()
 }
 
 // unreadBinlogTail reports a short read the upstream parser treats as a clean EOF.

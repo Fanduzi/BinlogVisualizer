@@ -439,88 +439,22 @@ func runAnalysisStreamingWithSnapshotDeps(
 		}()
 	}
 
-	streamAnalyzer := newAnalyzer(opts, store)
-	var formatObserver binlog.FormatObserver
-	rawEvents := 0
-
-	handler := func(raw binlog.RawEvent) error {
-		positionValidator.Observe(raw)
-		formatObserver.Observe(raw)
-		rawEvents++
-		var ev model.NormalizedEvent
-		if normalize != nil {
-			normalized, err := normalize(raw)
-			if err != nil {
-				return clierr.Errorf(clierr.KindError, "%s", i18n.Tf("error.normalizeError", map[string]any{"Position": raw.Position, "Error": err.Error()}))
-			}
-			if normalized == nil {
-				noteSkippedIgnoredQuery(streamAnalyzer, raw)
-				return nil
-			}
-			ev = *normalized
-		} else {
-			ok, err := binlog.NormalizeRawEventInto(raw, &ev)
-			if err != nil {
-				return clierr.Errorf(clierr.KindError, "%s", i18n.Tf("error.normalizeError", map[string]any{"Position": raw.Position, "Error": err.Error()}))
-			}
-			if !ok {
-				noteSkippedIgnoredQuery(streamAnalyzer, raw)
-				return nil
-			}
-		}
-		if err := streamAnalyzer.Consume(ev); err != nil {
-			if operatorGroupError(err) {
-				return err
-			}
-			if resource := analyzerResourceError(err); resource != nil {
-				return resource
-			}
-			return clierr.Errorf(clierr.KindError, "%s", i18n.Tf("error.analysisConsumeError", map[string]any{"Error": err.Error()}))
-		}
-		return nil
-	}
-
-	if progressParser, ok := parser.(binlog.ProgressParser); ok {
-		if err := parseFilesWithProgressParallelOrdered(paths, progressParser, defaultAnalyzeProbeWorkers(len(paths)), func(progressEvent binlog.ParseProgress) {
-			progress.Advance(progressEvent)
-		}, handler); err != nil {
-			return wrapParseError(err)
-		}
-		for index := range paths {
-			progress.FinishFile(index)
-		}
-	} else {
-		if err := parser.ParseFiles(paths, handler); err != nil {
-			return wrapParseError(err)
-		}
-	}
-	if err := positionValidator.Validate(); err != nil {
-		return err
-	}
-	progress.FinishParse()
-	progress.Finalizing()
-
-	result, err := streamAnalyzer.Finalize()
+	files, err := analyzeFilesFast(analysisInput{
+		paths: paths, opts: opts, parser: parser, normalize: normalize,
+		progress: progress, positions: positionValidator,
+		serial: sql.flashback != nil || sql.redo != nil || len(pathAliases) != 0,
+	}, newAnalyzer(opts, store))
 	if err != nil {
-		if localized := localizedOperatorGroupError(err); localized != nil {
-			return localized
-		}
-		if resource := analyzerResourceError(err); resource != nil {
-			return resource
-		}
-		if spill := asSpill(err); spill != nil {
-			return spill
-		}
-		return clierr.Errorf(clierr.KindError, "%s", i18n.Tf("error.analysisFinalizeError", map[string]any{"Error": err.Error()}))
+		return err
 	}
 	return finishStreamingRun(streamingRun{
 		paths:          paths,
 		opts:           opts,
 		reportOpts:     reportOpts,
 		format:         format,
-		rawEvents:      rawEvents,
-		formatObserver: formatObserver,
-		result:         result,
+		rawEvents:      files.rawEvents,
+		formatObserver: files.observer,
+		result:         files.result,
 		snapshotMeta:   snapshotMeta,
 		fileCoverage:   fileCoverage,
 		snapshotName:   snapshotName,
@@ -529,6 +463,67 @@ func runAnalysisStreamingWithSnapshotDeps(
 		pathAliases:    pathAliases,
 		sql:            sql,
 	})
+}
+
+// streamFeed is the per-parse handler: it observes progress metadata,
+// normalizes each raw event, and feeds one analyzer.
+type streamFeed struct {
+	positions *positionBoundaryValidator
+	observer  binlog.FormatObserver
+	rawEvents int
+	normalize normalizeRawEventFunc
+	analyzer  commandAnalyzer
+}
+
+func (f *streamFeed) handle(raw binlog.RawEvent) error {
+	f.positions.Observe(raw)
+	f.observer.Observe(raw)
+	f.rawEvents++
+	var ev model.NormalizedEvent
+	if f.normalize != nil {
+		normalized, err := f.normalize(raw)
+		if err != nil {
+			return clierr.Errorf(clierr.KindError, "%s", i18n.Tf("error.normalizeError", map[string]any{"Position": raw.Position, "Error": err.Error()}))
+		}
+		if normalized == nil {
+			noteSkippedIgnoredQuery(f.analyzer, raw)
+			return nil
+		}
+		ev = *normalized
+	} else {
+		ok, err := binlog.NormalizeRawEventInto(raw, &ev)
+		if err != nil {
+			return clierr.Errorf(clierr.KindError, "%s", i18n.Tf("error.normalizeError", map[string]any{"Position": raw.Position, "Error": err.Error()}))
+		}
+		if !ok {
+			noteSkippedIgnoredQuery(f.analyzer, raw)
+			return nil
+		}
+	}
+	if err := f.analyzer.Consume(ev); err != nil {
+		if operatorGroupError(err) {
+			return err
+		}
+		if resource := analyzerResourceError(err); resource != nil {
+			return resource
+		}
+		return clierr.Errorf(clierr.KindError, "%s", i18n.Tf("error.analysisConsumeError", map[string]any{"Error": err.Error()}))
+	}
+	return nil
+}
+
+// finalizeAnalysisError maps an analyzer finalize error to its kind.
+func finalizeAnalysisError(err error) error {
+	if localized := localizedOperatorGroupError(err); localized != nil {
+		return localized
+	}
+	if resource := analyzerResourceError(err); resource != nil {
+		return resource
+	}
+	if spill := asSpill(err); spill != nil {
+		return spill
+	}
+	return clierr.Errorf(clierr.KindError, "%s", i18n.Tf("error.analysisFinalizeError", map[string]any{"Error": err.Error()}))
 }
 
 // asSpill maps a failed activity-spill read to kind spill. Analysis finalize

@@ -63,27 +63,15 @@ func benchmarkRealBytes(b *testing.B, fixture string, target, fileCount int) {
 }
 
 func analyzeRealBytesOnce(paths []string) (model.WorkloadSummary, error) {
-	a := analyzer.New(analyzer.DefaultOptions())
-	parser := binlog.NewParser().(binlog.ProgressParser)
-	handler := func(raw binlog.RawEvent) error {
-		var normalized model.NormalizedEvent
-		ok, err := binlog.NormalizeRawEventInto(raw, &normalized)
-		if err != nil || !ok {
-			return err
-		}
-		return a.Consume(normalized)
-	}
-	if err := parseFilesWithProgressParallelOrdered(paths, parser, defaultAnalyzeProbeWorkers(len(paths)), nil, handler); err != nil {
-		return model.WorkloadSummary{}, err
-	}
-	result, err := a.Finalize()
+	opts := analyzer.DefaultOptions()
+	files, err := analyzeFilesFast(analysisInput{paths: paths, opts: opts, parser: binlog.NewParser()}, analyzer.New(opts))
 	if err != nil {
 		return model.WorkloadSummary{}, err
 	}
-	return result.Summary, nil
+	return files.result.Summary, nil
 }
 
-func writeScaledBinlogs(b *testing.B, path string, target, fileCount int) ([]string, int64, int) {
+func writeScaledBinlogs(b testing.TB, path string, target, fileCount int) ([]string, int64, int) {
 	b.Helper()
 	source, err := os.ReadFile(path)
 	if err != nil {
@@ -126,7 +114,7 @@ func writeScaledBinlogs(b *testing.B, path string, target, fileCount int) ([]str
 // precede the GNO in the event body.
 const benchmarkGNOOffset = replication.EventHeaderSize + 1 + 16
 
-func repeatableBinlogFrames(b *testing.B, source []byte) ([]byte, [][]byte, uint32) {
+func repeatableBinlogFrames(b testing.TB, source []byte) ([]byte, [][]byte, uint32) {
 	b.Helper()
 	var prefix []byte
 	var frames [][]byte

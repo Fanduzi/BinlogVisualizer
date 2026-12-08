@@ -101,6 +101,8 @@ type matchedGTIDSet struct {
 	// mysqlCost is the MySQL part of it.
 	cost      int
 	mysqlCost int
+	// peak bounds the interval pressure of every prefix during ordered reduction.
+	peak int
 
 	exactTotal  int
 	sharedTotal int
@@ -181,6 +183,7 @@ func (m *matchedGTIDSet) read(identity string, keep bool) error {
 	d := m.domain(domain)
 	delta, present := d.seen.add(seq)
 	m.seenTotal += delta
+	m.peak = max(m.peak, m.seenTotal)
 	repeat := present && !d.conflict
 	if repeat {
 		d.conflict = true
@@ -228,6 +231,7 @@ func (m *matchedGTIDSet) add(identity string) error {
 			d.servers[server] = struct{}{}
 			m.sharedTotal += delta
 		}
+		m.peak = max(m.peak, m.exactTotal, m.sharedTotal)
 		// The identity is already in the forms. A seen overflow drops the
 		// shared form first: that form is no longer trusted, and its
 		// rendered cost (ranges times servers) is looser than the
@@ -265,6 +269,7 @@ func (m *matchedGTIDSet) add(identity string) error {
 	delta, _ := ranges.add(seq)
 	m.cost += delta
 	m.mysqlCost += delta
+	m.peak = max(m.peak, m.mysqlCost)
 	if m.cost > MatchedGTIDIntervalLimit {
 		return m.stopError()
 	}
