@@ -53,6 +53,7 @@ type RawEvent struct {
 	RowKeys []string
 	// RowKeysFromSchema marks keys the definition supplied (ADR 0032).
 	RowKeysFromSchema bool
+	FastPKs           model.IntegerRowKeys
 	// schemaKeys is the parser's per-run key cache, shared by every event.
 	schemaKeys map[string]definitionKey
 	Position   uint32 // Legacy next-event position retained for existing callers and error messages.

@@ -1,0 +1,421 @@
+package binlog
+
+import (
+	"encoding/binary"
+	"fmt"
+
+	"github.com/go-mysql-org/go-mysql/mysql"
+	"github.com/go-mysql-org/go-mysql/replication"
+)
+
+type tableScanPlan struct {
+	columns      []wireColumn
+	fixedRowSize int
+	allFixed     bool
+	hasJSON      bool
+	hasDecimal   bool
+	supported    bool
+	keyReady     bool
+	key          scanKey
+}
+
+type scanKey struct {
+	index      int
+	prefix     string
+	unsigned   *bool
+	fromSchema bool
+	fallback   bool
+}
+
+func newTableScanPlan(table *replication.TableMapEvent, pk pkMeta) *tableScanPlan {
+	plan := &tableScanPlan{
+		columns: make([]wireColumn, len(table.ColumnType)), allFixed: true, supported: true,
+		keyReady: len(pk.indexes) > 0, key: compileScanKey(table, pk, false),
+	}
+	for i, typ := range table.ColumnType {
+		meta := columnMeta(table, i)
+		wire, ok := cellWire(typ, meta)
+		plan.supported = plan.supported && ok && !wire.tier2
+		plan.columns[i] = wire
+		plan.allFixed = plan.allFixed && wire.prefix == 0
+		plan.hasJSON = plan.hasJSON || wire.json
+		plan.hasDecimal = plan.hasDecimal || wire.decimal != 0
+		plan.fixedRowSize += wire.fixed
+	}
+	return plan
+}
+
+func compileScanKey(table *replication.TableMapEvent, key pkMeta, fromSchema bool) scanKey {
+	if len(key.indexes) == 0 {
+		return scanKey{index: -1}
+	}
+	if len(key.indexes) != 1 {
+		return scanKey{fallback: true}
+	}
+	i := key.indexes[0]
+	if i < 0 || i >= len(table.ColumnType) {
+		return scanKey{fallback: true}
+	}
+	bits := integerBits(table.ColumnType[i])
+	if bits == 0 || (key.types[0] != 0 && key.types[0] != table.ColumnType[i]) {
+		return scanKey{fallback: true}
+	}
+	return scanKey{index: i, prefix: key.names[0] + "=", unsigned: key.sign[0], fromSchema: fromSchema}
+}
+
+// Schema resolution records definition use, so defer it until an event asks
+// for a key, as the decoded rows path does.
+func (f *fastAnalyze) rowsKey(cached cachedTableMap) scanKey {
+	plan := cached.plan
+	if !plan.keyReady {
+		table := cached.event
+		row := replication.RowsEvent{Table: table, TableID: table.TableID, ColumnCount: table.ColumnCount}
+		key, fromSchema := definitionKeyFor(f.schema, f.schemaKeys, &row, f.tableNames)
+		plan.key = compileScanKey(table, key, fromSchema)
+		plan.keyReady = true
+	}
+	return plan.key
+}
+
+type wireColumn struct {
+	fixed   int
+	prefix  int
+	decimal uint16
+	json    bool
+	tier2   bool
+}
+
+// cellWire is shared with the flashback and partial-update JSON walker.
+func cellWire(typ byte, meta uint16) (wireColumn, bool) {
+	length := int(meta)
+	if typ == mysql.MYSQL_TYPE_STRING && meta >= 256 {
+		hi, lo := byte(meta>>8), byte(meta)
+		length, typ = int(lo), hi
+		if hi&0x30 != 0x30 {
+			length |= int((hi&0x30)^0x30) << 4
+			typ = hi | 0x30
+		}
+	}
+	switch typ {
+	case mysql.MYSQL_TYPE_NULL:
+		return wireColumn{}, true
+	case mysql.MYSQL_TYPE_TINY, mysql.MYSQL_TYPE_YEAR:
+		return wireColumn{fixed: 1}, true
+	case mysql.MYSQL_TYPE_SHORT:
+		return wireColumn{fixed: 2}, true
+	case mysql.MYSQL_TYPE_INT24, mysql.MYSQL_TYPE_TIME, mysql.MYSQL_TYPE_DATE:
+		return wireColumn{fixed: 3}, true
+	case mysql.MYSQL_TYPE_NEWDATE:
+		return wireColumn{fixed: 3, tier2: true}, true
+	case mysql.MYSQL_TYPE_LONG, mysql.MYSQL_TYPE_FLOAT, mysql.MYSQL_TYPE_TIMESTAMP:
+		return wireColumn{fixed: 4}, true
+	case mysql.MYSQL_TYPE_LONGLONG, mysql.MYSQL_TYPE_DOUBLE, mysql.MYSQL_TYPE_DATETIME:
+		return wireColumn{fixed: 8}, true
+	case mysql.MYSQL_TYPE_TIMESTAMP2:
+		return wireColumn{fixed: 4 + int((meta+1)/2), tier2: meta > 6}, true
+	case mysql.MYSQL_TYPE_DATETIME2:
+		return wireColumn{fixed: 5 + int((meta+1)/2), tier2: meta > 6}, true
+	case mysql.MYSQL_TYPE_TIME2:
+		return wireColumn{fixed: 3 + int((meta+1)/2), tier2: meta > 6}, true
+	case mysql.MYSQL_TYPE_NEWDECIMAL:
+		precision, scale := int(meta>>8), int(byte(meta))
+		if precision < 1 || scale > precision {
+			return wireColumn{}, false
+		}
+		return wireColumn{fixed: decimalBinarySize(precision, scale), decimal: meta}, true
+	case mysql.MYSQL_TYPE_BIT:
+		n := (int(meta>>8)*8 + int(byte(meta)) + 7) / 8
+		return wireColumn{fixed: n, tier2: n > 8}, n > 0
+	case mysql.MYSQL_TYPE_ENUM:
+		n := int(byte(meta))
+		return wireColumn{fixed: n}, n == 1 || n == 2
+	case mysql.MYSQL_TYPE_SET:
+		n := int(byte(meta))
+		return wireColumn{fixed: n, tier2: n > 8}, n > 0
+	case mysql.MYSQL_TYPE_BLOB, mysql.MYSQL_TYPE_GEOMETRY, mysql.MYSQL_TYPE_VECTOR:
+		return wireColumn{prefix: int(meta)}, meta > 0 && meta <= 4
+	case mysql.MYSQL_TYPE_JSON:
+		return wireColumn{prefix: int(meta), json: true, tier2: meta > 4}, meta > 0
+	case mysql.MYSQL_TYPE_VARCHAR, mysql.MYSQL_TYPE_VAR_STRING, mysql.MYSQL_TYPE_STRING:
+		if length < 256 {
+			return wireColumn{prefix: 1}, true
+		}
+		return wireColumn{prefix: 2}, true
+	default:
+		return wireColumn{}, false
+	}
+}
+
+func (c wireColumn) size(data []byte) (int, bool) {
+	if c.prefix == 0 {
+		return c.fixed, c.fixed <= len(data)
+	}
+	if c.prefix > len(data) {
+		return 0, false
+	}
+	n := mysql.FixedLengthInt(data[:c.prefix])
+	if n > uint64(len(data)-c.prefix) {
+		return 0, false
+	}
+	return c.prefix + int(n), true
+}
+
+// boundedLengthInt matches go-mysql's interpretation of length-encoded ints.
+func boundedLengthInt(data []byte) (uint64, int, bool) {
+	if len(data) == 0 {
+		return 0, 0, false
+	}
+	width := 1
+	switch data[0] {
+	case 0xfc:
+		width = 3
+	case 0xfd:
+		width = 4
+	case 0xfe:
+		width = 9
+	}
+	if len(data) < width {
+		return 0, 0, false
+	}
+	n, _, _ := mysql.LengthEncodedInt(data)
+	return n, width, true
+}
+
+type rowScanHeader struct {
+	id     uint64
+	flags  uint16
+	count  uint64
+	before []byte
+	after  []byte
+	images []byte
+}
+
+func parseRowScanHeader(body []byte, idSize int, v2, update bool) (rowScanHeader, bool) {
+	var header rowScanHeader
+	pos := idSize + 2
+	if len(body) < pos {
+		return header, false
+	}
+	header.id = mysql.FixedLengthInt(body[:idSize])
+	header.flags = binary.LittleEndian.Uint16(body[idSize:])
+	if v2 {
+		if len(body)-pos < 2 {
+			return header, false
+		}
+		extra := int(binary.LittleEndian.Uint16(body[pos:]))
+		if extra < 2 || extra > len(body)-pos || !validRowsExtra(body[pos+2:pos+extra], update) {
+			return header, false
+		}
+		pos += extra
+	}
+	count, width, ok := boundedLengthInt(body[pos:])
+	if !ok || count > uint64(len(body)-pos-width)*8 {
+		return header, false
+	}
+	header.count = count
+	pos += width
+	n := int((count + 7) / 8)
+	header.before = body[pos : pos+n]
+	pos += n
+	if update {
+		if n > len(body)-pos {
+			return header, false
+		}
+		header.after = body[pos : pos+n]
+		pos += n
+	}
+	header.images = body[pos:]
+	return header, true
+}
+
+func validRowsExtra(extra []byte, update bool) bool {
+	if len(extra) == 0 {
+		return true
+	}
+	switch extra[0] {
+	case replication.ENUM_EXTRA_ROW_INFO_TYPECODE_NDB:
+		return len(extra) >= 3 && extra[1] >= 2 && int(extra[1])+1 <= len(extra)
+	case replication.ENUM_EXTRA_ROW_INFO_TYPECODE_PARTITION:
+		return len(extra) >= 5 || (!update && len(extra) >= 3)
+	default:
+		return false
+	}
+}
+
+func (r *eventReader) fastRows(eventType replication.EventType, body []byte) (RawEvent, bool, error) {
+	var raw RawEvent
+	postHeader := r.postHeader
+	if int(eventType) > len(postHeader) {
+		return raw, false, nil
+	}
+	idSize := 6
+	if postHeader[eventType-1] == 6 {
+		idSize = 4
+	}
+	update := eventType == replication.UPDATE_ROWS_EVENTv1 || eventType == replication.UPDATE_ROWS_EVENTv2
+	write := eventType == replication.WRITE_ROWS_EVENTv1 || eventType == replication.WRITE_ROWS_EVENTv2
+	v2 := eventType == replication.WRITE_ROWS_EVENTv2 || eventType == replication.UPDATE_ROWS_EVENTv2 || eventType == replication.DELETE_ROWS_EVENTv2
+	header, ok := parseRowScanHeader(body, idSize, v2, update)
+	const knownFlags = replication.STMT_END_F | replication.NO_FOREIGN_KEY_CHECKS_F | replication.RELAXED_UNIQUE_CHECKS_F | replication.COMPLETE_ROWS_F | replication.USE_SQL_FOREIGN_KEY_F
+	if !ok || header.flags&^knownFlags != 0 {
+		return raw, false, nil
+	}
+	active, ok := (*r.activeMaps)[header.id]
+	if !ok {
+		return raw, true, nil // missingTableMap skips without emitting.
+	}
+	cached, ok := r.tableMaps[header.id]
+	if !ok || cached.event != active || !cached.plan.supported {
+		return raw, false, nil
+	}
+	if header.count != active.ColumnCount {
+		return raw, true, corruptCause(fmt.Sprintf("rows event has %d columns but its table map has %d", header.count, active.ColumnCount))
+	}
+	key := scanKey{index: -1}
+	if !write {
+		key = r.fast.rowsKey(cached)
+		if key.fallback {
+			return raw, false, nil
+		}
+	}
+	raw.Schema, raw.Table, raw.KeyStatus = cached.name.schema, cached.name.table, cached.name.keyStatus
+	if !scanRowImages(&raw, header, cached.plan, key, update) {
+		return RawEvent{}, false, nil
+	}
+	if header.flags&replication.RowsEventStmtEndFlag != 0 {
+		clear(*r.activeMaps)
+	}
+	raw.EventType = canonicalEventType(eventType)
+	return raw, true, nil
+}
+
+func scanRowImages(raw *RawEvent, header rowScanHeader, plan *tableScanPlan, key scanKey, update bool) bool {
+	beforeBits, afterBits := setBits(header.before, header.count), setBits(header.after, header.count)
+	data := header.images
+	if key.index < 0 && !update && plan.allFixed && !plan.hasDecimal && beforeBits == len(plan.columns) {
+		if count, ok := countFixedRows(data, (beforeBits+7)/8, plan.fixedRowSize); ok {
+			raw.RowCount = count
+			raw.RowKeysFromSchema = key.fromSchema
+			return true
+		}
+	}
+	if key.prefix != "" && len(data) > 0 {
+		raw.FastPKs.Prefix = key.prefix
+		raw.FastPKs.Signed = key.unsigned != nil && !*key.unsigned
+	}
+	raw.RowKeysFromSchema = key.fromSchema
+	for len(data) > 0 {
+		n, pk, present := scanRowImage(data, header.before, beforeBits, plan, key)
+		if n <= 0 {
+			return false
+		}
+		data = data[n:]
+		if update {
+			// A zero-width after-image consumes zero bytes in go-mysql; the
+			// before-image already advanced the event in that case.
+			n, _, _ = scanRowImage(data, header.after, afterBits, plan, scanKey{index: -1})
+			if n < 0 {
+				return false
+			}
+			data = data[n:]
+		}
+		if present {
+			raw.FastPKs.Values = append(raw.FastPKs.Values, pk)
+		}
+		raw.RowCount++
+	}
+	return true
+}
+
+func countFixedRows(data []byte, nullLen, rowSize int) (int, bool) {
+	stride := nullLen + rowSize
+	if stride == 0 || len(data)%stride != 0 {
+		return 0, false
+	}
+	for pos := 0; pos < len(data); pos += stride {
+		for _, b := range data[pos : pos+nullLen] {
+			if b != 0 {
+				return 0, false
+			}
+		}
+	}
+	return len(data) / stride, true
+}
+
+func scanRowImage(data, bitmap []byte, present int, plan *tableScanPlan, key scanKey) (int, uint64, bool) {
+	pos := (present + 7) / 8
+	if pos > len(data) {
+		return -1, 0, false
+	}
+	nulls := data[:pos]
+	var pk uint64
+	keyPresent := false
+	nullIndex := 0
+	for i, column := range plan.columns {
+		if bitmap[i>>3]&(1<<uint(i&7)) == 0 {
+			continue
+		}
+		isNull := nulls[nullIndex>>3]&(1<<uint(nullIndex&7)) != 0
+		nullIndex++
+		if isNull {
+			if i == key.index {
+				return -1, 0, false // The legacy key renders a present SQL NULL as col=NULL.
+			}
+			continue
+		}
+		n, ok := column.size(data[pos:])
+		if !ok || (column.decimal != 0 && !decimalWireFits(data[pos:pos+n], column.decimal)) {
+			return -1, 0, false
+		}
+		if plan.hasJSON && column.json {
+			var needsDecode bool
+			if err := validateJSONBinary(data[pos+column.prefix:pos+n], &needsDecode); err != nil || needsDecode {
+				return -1, 0, false
+			}
+		}
+		if i == key.index {
+			pk, ok = scanIntegerKey(data[pos:pos+n], key.unsigned)
+			if !ok {
+				return -1, 0, false
+			}
+			keyPresent = true
+		}
+		pos += n
+	}
+	return pos, pk, keyPresent
+}
+
+func scanIntegerKey(data []byte, unsigned *bool) (uint64, bool) {
+	v := mysql.FixedLengthInt(data)
+	negative := data[len(data)-1]&0x80 != 0
+	if !negative || (unsigned != nil && *unsigned) {
+		return v, true
+	}
+	if unsigned == nil {
+		return 0, false // The legacy formatter prints both readings.
+	}
+	shift := 64 - uint(len(data))*8
+	return uint64(int64(v<<shift) >> shift), true
+}
+
+// The decimal decoder formats each full word into a nine-digit buffer. An
+// oversized later word needs the legacy decoder's error path.
+func decimalWireFits(data []byte, meta uint16) bool {
+	integral, fraction := int(meta>>8)-int(byte(meta)), int(byte(meta))
+	pos := jsonDecimalSizes[integral%9]
+	mask := uint32(0)
+	if data[0]&0x80 == 0 {
+		mask = ^uint32(0)
+	}
+	for range integral/9 + fraction/9 {
+		word := binary.BigEndian.Uint32(data[pos:]) ^ mask
+		if pos == 0 {
+			word ^= 1 << 31
+		}
+		if word > 999_999_999 {
+			return false
+		}
+		pos += 4
+	}
+	return true
+}

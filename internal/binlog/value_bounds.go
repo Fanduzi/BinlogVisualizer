@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync"
 
 	"github.com/go-mysql-org/go-mysql/mysql"
 	"github.com/go-mysql-org/go-mysql/replication"
@@ -31,15 +32,22 @@ const maxPayloadWindow = 1 << 27
 // the walk visits no more nodes than the document has bytes (so values shared
 // through offsets cannot blow up). An empty document is the JSON null go-mysql
 // returns for it.
-func validateJSONBinary(doc []byte) error {
+func validateJSONBinary(doc []byte, needsDecode ...*bool) error {
 	if len(doc) == 0 {
 		return nil
 	}
 	c := jsonCheck{budget: len(doc) + 1}
-	return c.value(doc[0], doc[1:], 0)
+	err := c.value(doc[0], doc[1:], 0)
+	if len(needsDecode) > 0 {
+		*needsDecode[0] = c.needsDecode
+	}
+	return err
 }
 
-type jsonCheck struct{ budget int }
+type jsonCheck struct {
+	budget      int
+	needsDecode bool
+}
 
 func jsonBad(format string, args ...any) error {
 	return corruptCause("JSON value: " + fmt.Sprintf(format, args...))
@@ -62,12 +70,20 @@ func (c *jsonCheck) value(tp byte, data []byte, depth int) error {
 		object := tp == replication.JSONB_SMALL_OBJECT || tp == replication.JSONB_LARGE_OBJECT
 		return c.container(data, small, object, depth+1)
 	case replication.JSONB_LITERAL:
+		if len(data) > 0 && data[0] > replication.JSONB_FALSE_LITERAL {
+			c.needsDecode = true
+		}
 		return need(1)
 	case replication.JSONB_INT16, replication.JSONB_UINT16:
 		return need(2)
 	case replication.JSONB_INT32, replication.JSONB_UINT32:
 		return need(4)
-	case replication.JSONB_INT64, replication.JSONB_UINT64, replication.JSONB_DOUBLE:
+	case replication.JSONB_INT64, replication.JSONB_UINT64:
+		return need(8)
+	case replication.JSONB_DOUBLE:
+		if len(data) >= 8 && (binary.LittleEndian.Uint64(data)>>52)&0x7ff == 0x7ff {
+			c.needsDecode = true // go-mysql's JSON marshal rejects non-finite numbers.
+		}
 		return need(8)
 	case replication.JSONB_STRING:
 		n, w, ok := jsonVarLen(data)
@@ -82,6 +98,12 @@ func (c *jsonCheck) value(tp byte, data []byte, depth int) error {
 		n, w, ok := jsonVarLen(data[1:])
 		if !ok || 1+w+n > len(data) {
 			return jsonBad("opaque length exceeds the value")
+		}
+		switch data[0] {
+		case mysql.MYSQL_TYPE_NEWDECIMAL:
+			c.needsDecode = true
+		case mysql.MYSQL_TYPE_TIME, mysql.MYSQL_TYPE_DATE, mysql.MYSQL_TYPE_DATETIME, mysql.MYSQL_TYPE_TIMESTAMP:
+			c.needsDecode = c.needsDecode || n < 8
 		}
 		return nil
 	default:
@@ -140,9 +162,8 @@ func (c *jsonCheck) container(data []byte, small, object bool, depth int) error 
 		}
 		tp := data[at]
 		if jsonInline(tp, small) {
-			c.budget--
-			if c.budget < 0 {
-				return jsonBad("offsets reference more values than the document holds")
+			if err := c.value(tp, data[at+1:at+valueEntry], depth); err != nil {
+				return err
 			}
 			continue
 		}
@@ -248,40 +269,62 @@ const payloadEventChunk = 1 << 20
 // its largest event. MySQL maps each table a transaction touches once.
 const maxPayloadTableMaps = 1 << 16
 
-// streamedPayload is a transaction payload checked by decodePayload whose
-// inner events are not held: each decodes the frame again and hands the
-// inner events to fn one at a time, so a consumer never holds more than the
-// event it is given. Events stays nil.
+const payloadStageLimit = 4 << 20
+
+var payloadDecoders = sync.Pool{New: func() any {
+	decoder, err := zstd.NewReader(nil, zstd.WithDecoderConcurrency(1), zstd.WithDecoderLowmem(true), zstd.WithDecoderMaxWindow(maxPayloadWindow))
+	if err != nil {
+		panic(err)
+	}
+	return decoder
+}}
+
+// streamedPayload replays a fully checked payload. Its embedded Events slice
+// stays nil. Small payloads replay staged events, and large ones stream again
+// so nothing is emitted until the whole payload has passed validation.
 type streamedPayload struct {
 	replication.TransactionPayloadEvent
 	each func(fn func(*replication.BinlogEvent) error) error
 }
 
-// decodePayload checks a MySQL 8 transaction payload in place of go-mysql,
-// which decompresses with no size limit and keeps every inner event. The
-// header fields are net_field_length values and the declared uncompressed
-// size must be at most 1 GiB. Then the whole frame is walked once as a
-// bounded stream (walkPayload) and every inner event decoded and dropped;
-// only if all of it passes does the caller get a streamedPayload, whose each
-// walks the same bytes again and hands the events on. Nothing of a payload
-// is emitted before all of it is known good, so a corrupt event anywhere
-// fails the payload before its first event reaches analyze or flashback.
-// That includes an inner rows event with no table map before it: go-mysql
-// failed the whole payload on it (an outer such event is skipped, an inner
-// one never was), and so does this. The cost is decompressing twice; memory stays the largest inner
-// event plus a constant. A nil event and nil error mean a compression type
-// go-mysql refuses itself.
-func decodePayload(body []byte, fde []byte) (*streamedPayload, error) {
+func decodePayload(body []byte, fde []byte, streamOnly ...bool) (*streamedPayload, error) {
 	ev, limit, hasDeclared, err := parsePayloadHeader(body)
 	if err != nil || ev == nil {
 		return nil, err
 	}
-	if err := walkPayload(ev, limit, hasDeclared, fde, nil); err != nil {
+	stage := (len(streamOnly) == 0 || !streamOnly[0]) && (!hasDeclared || limit <= payloadStageLimit)
+	var staged []*replication.BinlogEvent
+	var total uint64
+	var collect func(*replication.BinlogEvent) error
+	if stage {
+		collect = func(inner *replication.BinlogEvent) error {
+			total += uint64(inner.Header.EventSize)
+			if total > payloadStageLimit {
+				stage, staged = false, nil
+			}
+			if stage {
+				staged = append(staged, inner)
+			}
+			return nil
+		}
+	}
+	if err := walkPayload(ev, limit, hasDeclared, fde, collect); err != nil {
 		return nil, err
 	}
 	sp := &streamedPayload{TransactionPayloadEvent: *ev}
-	sp.each = func(fn func(*replication.BinlogEvent) error) error {
-		return walkPayload(ev, limit, hasDeclared, fde, fn)
+	if stage {
+		sp.each = func(fn func(*replication.BinlogEvent) error) error {
+			for _, inner := range staged {
+				if err := fn(inner); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	} else {
+		sp.each = func(fn func(*replication.BinlogEvent) error) error {
+			return walkPayload(ev, limit, hasDeclared, fde, fn)
+		}
 	}
 	return sp, nil
 }
@@ -348,14 +391,15 @@ func parsePayloadHeader(body []byte) (*replication.TransactionPayloadEvent, uint
 // or as soon as the frame yields a byte past limit; with a declared size the
 // total must equal it. An error from fn is returned as is.
 func walkPayload(ev *replication.TransactionPayloadEvent, limit uint64, hasDeclared bool, fde []byte, fn func(*replication.BinlogEvent) error) error {
-	decoder, err := zstd.NewReader(bytes.NewReader(ev.Payload),
-		zstd.WithDecoderConcurrency(1),
-		zstd.WithDecoderLowmem(true),
-		zstd.WithDecoderMaxWindow(maxPayloadWindow))
-	if err != nil {
+	decoder := payloadDecoders.Get().(*zstd.Decoder)
+	defer func() {
+		if decoder.Reset(nil) == nil {
+			payloadDecoders.Put(decoder)
+		}
+	}()
+	if err := decoder.Reset(bytes.NewReader(ev.Payload)); err != nil {
 		return corruptCause("payload is not a zstd frame: " + err.Error())
 	}
-	defer decoder.Close()
 	stream := &payloadStream{r: decoder, left: limit}
 
 	vp := replication.NewBinlogParser()

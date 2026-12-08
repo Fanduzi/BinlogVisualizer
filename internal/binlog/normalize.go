@@ -99,6 +99,7 @@ func fillNormalizedEvent(dst *model.NormalizedEvent, raw RawEvent) {
 		RowImagesOmitted:  raw.RowImagesOmitted,
 		RowKeys:           raw.RowKeys,
 		RowKeysFromSchema: raw.RowKeysFromSchema,
+		FastPKs:           raw.FastPKs,
 		FlashRows:         raw.FlashRows,
 		RedoRows:          raw.RedoRows,
 	}

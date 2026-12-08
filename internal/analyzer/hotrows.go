@@ -4,6 +4,8 @@ package analyzer
 import (
 	"container/heap"
 	"sort"
+	"strconv"
+	"strings"
 	"time"
 
 	"binlogviz/internal/model"
@@ -21,7 +23,56 @@ const HotRowTrackLimit = 8192
 type hotKey struct {
 	schema string
 	table  string
-	pk     string
+	pk     string // full text, or the prefix ending in '=' for an integer
+	value  uint64
+	mode   hotKeyMode
+}
+
+type hotKeyMode uint8
+
+const (
+	hotKeyText hotKeyMode = iota
+	hotKeyUint
+	hotKeyNegative
+)
+
+func (k hotKey) appendNumber(dst []byte) []byte {
+	switch k.mode {
+	case hotKeyUint:
+		return strconv.AppendUint(dst, k.value, 10)
+	case hotKeyNegative:
+		return strconv.AppendInt(dst, int64(k.value), 10)
+	default:
+		return dst
+	}
+}
+
+func (k hotKey) text() string {
+	var buf [64]byte
+	return k.pk + string(k.appendNumber(buf[:0]))
+}
+
+// Fallback events can describe a key already seen on the native path. A
+// canonical decimal suffix has the same map identity in either representation.
+func hotTextKey(schema, table, pk string) hotKey {
+	key := hotKey{schema: schema, table: table, pk: pk}
+	i := strings.LastIndexByte(pk, '=')
+	if i < 0 || i == len(pk)-1 {
+		return key
+	}
+	digits := pk[i+1:]
+	if digits[0] == '-' {
+		if len(digits) > 1 && digits[1] >= '1' && digits[1] <= '9' {
+			if v, err := strconv.ParseInt(digits, 10, 64); err == nil {
+				key.pk, key.value, key.mode = pk[:i+1], uint64(v), hotKeyNegative
+			}
+		}
+	} else if digits[0] >= '0' && digits[0] <= '9' && (len(digits) == 1 || digits[0] != '0') {
+		if v, err := strconv.ParseUint(digits, 10, 64); err == nil {
+			key.pk, key.value, key.mode = pk[:i+1], v, hotKeyUint
+		}
+	}
+	return key
 }
 
 type hotAcc struct {
@@ -81,7 +132,31 @@ func hotKeyLess(a, b hotKey) bool {
 	if a.table != b.table {
 		return a.table < b.table
 	}
-	return a.pk < b.pk
+	if a.mode == hotKeyText && b.mode == hotKeyText {
+		return a.pk < b.pk
+	}
+	n := min(len(a.pk), len(b.pk))
+	if a.pk[:n] != b.pk[:n] {
+		return a.pk[:n] < b.pk[:n]
+	}
+	var left, right [64]byte
+	as, bs := a.appendNumber(left[:0]), b.appendNumber(right[:0])
+	if len(a.pk) > n {
+		return compareHotKeyTail(a.pk[n:], as, bs) < 0
+	}
+	return compareHotKeyTail(b.pk[n:], bs, as) > 0
+}
+
+// Compare prefix+suffix to other without copying a possibly long column name.
+func compareHotKeyTail(prefix string, suffix, other []byte) int {
+	n := min(len(prefix), len(other))
+	if cmp := strings.Compare(prefix[:n], string(other[:n])); cmp != 0 {
+		return cmp
+	}
+	if n < len(prefix) {
+		return 1
+	}
+	return strings.Compare(string(suffix), string(other[n:]))
 }
 
 type hotRowAggregator struct {
@@ -121,7 +196,7 @@ func (a *hotRowAggregator) Consume(ev *model.NormalizedEvent) {
 	default:
 		// The binlog could not name the key; a definition can, and the report
 		// says so (ADR 0032). key_status and the no-key alert stay metadata-only.
-		if !ev.RowKeysFromSchema || len(ev.RowKeys) == 0 {
+		if !ev.RowKeysFromSchema || (len(ev.RowKeys) == 0 && ev.FastPKs.Prefix == "") {
 			a.noteUnavailable(ev.Schema, ev.Table, model.HotRowReasonMetadata)
 			return
 		}
@@ -146,6 +221,14 @@ func (a *hotRowAggregator) observeKeys(ev *model.NormalizedEvent) {
 		if key == "" {
 			continue
 		}
+		a.observe(ev, hotTextKey(ev.Schema, ev.Table, key))
+		added++
+	}
+	for _, value := range ev.FastPKs.Values {
+		key := hotKey{schema: ev.Schema, table: ev.Table, pk: ev.FastPKs.Prefix, value: value, mode: hotKeyUint}
+		if ev.FastPKs.Signed && int64(value) < 0 {
+			key.mode = hotKeyNegative
+		}
 		a.observe(ev, key)
 		added++
 	}
@@ -156,8 +239,7 @@ func (a *hotRowAggregator) observeKeys(ev *model.NormalizedEvent) {
 	}
 }
 
-func (a *hotRowAggregator) observe(ev *model.NormalizedEvent, pk string) {
-	key := hotKey{schema: ev.Schema, table: ev.Table, pk: pk}
+func (a *hotRowAggregator) observe(ev *model.NormalizedEvent, key hotKey) {
 	if acc, ok := a.byKey[key]; ok {
 		if ev.RowKeysFromSchema {
 			acc.schemaTouches++
@@ -245,7 +327,7 @@ func (a *hotRowAggregator) Snapshot() model.HotRowReport {
 		rows = append(rows, model.HotRow{
 			Schema:       acc.key.schema,
 			Table:        acc.key.table,
-			PrimaryKey:   acc.key.pk,
+			PrimaryKey:   acc.key.text(),
 			Touches:      acc.touches,
 			Transactions: acc.txns,
 			FirstTime:    acc.firstAt,

@@ -15,10 +15,11 @@ import (
 
 // parser implements Parser using go-mysql-org/go-mysql/replication.
 type parser struct {
-	captureRows  bool
-	captureFlash bool
-	captureRedo  bool
-	flashSchema  FlashSchemaResolver
+	captureRows   bool
+	captureFlash  bool
+	captureRedo   bool
+	flashSchema   FlashSchemaResolver
+	nativeAnalyze bool
 }
 
 type cachedTableName struct {
@@ -57,7 +58,7 @@ func (e *CorruptEventError) Error() string {
 
 // NewParser creates a new binlog parser.
 func NewParser() Parser {
-	return &parser{}
+	return &parser{nativeAnalyze: true}
 }
 
 // SetCaptureRowImages keeps bounded cell values on ROW events.
@@ -139,9 +140,13 @@ func (p *parser) parseFiles(paths []string, startOffset int64, onProgress func(P
 		schemaKeys = make(map[string]definitionKey)
 	}
 
+	var sids map[[16]byte]string
+	if p.nativeAnalyze && !p.captureRows && !p.captureFlash && !p.captureRedo {
+		sids = make(map[[16]byte]string)
+	}
 	for index, path := range paths {
 		tableNames := make(map[uint64]cachedTableName)
-		serverVersion := ""
+		serverVersion, flavor := "", ""
 		fileSize := int64(0)
 		if onProgress != nil {
 			if info, err := os.Stat(path); err == nil {
@@ -168,28 +173,33 @@ func (p *parser) parseFiles(paths []string, startOffset int64, onProgress func(P
 			inHandler = false
 			return err
 		}
-		if err := parseFileGuarded(bp, path, startOffset, &consumed, &inHandler, fault, func(ev *replication.BinlogEvent) error {
-			if ev == nil {
-				return nil
-			}
+		stamp := func(header replication.EventHeader, raw *RawEvent) {
 			if startOffset > binlogMagicSize {
 				cursor = consumed
 			}
-			if ev.Header != nil {
-				consumed += int64(ev.Header.EventSize)
-			}
-
-			raw := rawEventFromHeader(ev.Header, path, serverVersion)
-			raw.flashSchema = p.flashSchema
-			raw.schemaKeys = schemaKeys
-			raw.PositionStart, raw.PositionEnd, raw.BinlogBytes, cursor = deriveEventPositionRange(ev.Header, cursor)
+			consumed += int64(header.EventSize)
+			raw.BinlogPath, raw.ServerVersion, raw.ServerFlavor = path, serverVersion, flavor
+			raw.Timestamp, raw.ServerID = time.Unix(int64(header.Timestamp), 0), header.ServerID
+			raw.flashSchema, raw.schemaKeys = p.flashSchema, schemaKeys
+			raw.PositionStart, raw.PositionEnd, raw.BinlogBytes, cursor = deriveEventPositionRange(&header, cursor)
 			raw.Position = uint32(raw.PositionEnd)
-
 			if onProgress != nil {
 				offset := clampProgressOffset(raw.PositionEnd, fileSize)
 				lastOffset = maxInt64(lastOffset, offset)
 				onProgress(ParseProgress{Path: path, Index: index, Offset: lastOffset})
 			}
+		}
+		var fast *fastAnalyze
+		if sids != nil {
+			fast = &fastAnalyze{schema: p.flashSchema, schemaKeys: schemaKeys, tableNames: tableNames, sids: sids}
+			fast.emit = func(header replication.EventHeader, raw RawEvent) error {
+				stamp(header, &raw)
+				return consume(raw)
+			}
+		}
+		if err := parseFileGuarded(bp, path, startOffset, &consumed, &inHandler, fault, func(ev *replication.BinlogEvent) error {
+			raw := RawEvent{EventType: canonicalEventType(ev.Header.EventType)}
+			stamp(*ev.Header, &raw)
 
 			if payload, ok := ev.Event.(*streamedPayload); ok {
 				emitted, err := streamTransactionPayload(payload, path, serverVersion, tableNames, p.flashSchema, schemaKeys, p.captureRows, p.captureFlash, p.captureRedo, func(inner RawEvent) error {
@@ -200,7 +210,7 @@ func (p *parser) parseFiles(paths []string, startOffset int64, onProgress func(P
 					}
 					emittedAny = true
 					if inner.ServerVersion != "" {
-						serverVersion = inner.ServerVersion
+						serverVersion, flavor = inner.ServerVersion, inner.ServerFlavor
 					}
 					return consume(inner)
 				})
@@ -219,7 +229,7 @@ func (p *parser) parseFiles(paths []string, startOffset int64, onProgress func(P
 				assignPayloadWrapperFileSpan(inners, raw.PositionStart, raw.PositionEnd, raw.BinlogBytes)
 				for i := range inners {
 					if inners[i].ServerVersion != "" {
-						serverVersion = inners[i].ServerVersion
+						serverVersion, flavor = inners[i].ServerVersion, inners[i].ServerFlavor
 					}
 					if err := consume(inners[i]); err != nil {
 						return err
@@ -230,11 +240,11 @@ func (p *parser) parseFiles(paths []string, startOffset int64, onProgress func(P
 
 			applyBinlogEventMetadata(&raw, ev.Header.EventType, ev.Event, tableNames, p.captureRows, p.captureFlash, p.captureRedo)
 			if raw.ServerVersion != "" {
-				serverVersion = raw.ServerVersion
+				serverVersion, flavor = raw.ServerVersion, raw.ServerFlavor
 			}
 
 			return consume(raw)
-		}); err != nil {
+		}, fast); err != nil {
 			return err
 		}
 		if startOffset == 0 {
@@ -252,7 +262,7 @@ func (p *parser) parseFiles(paths []string, startOffset int64, onProgress func(P
 // parseFileGuarded runs readEvents and turns a decoder panic into a
 // CorruptEventError at the offset of the event being read. consumed is the
 // running byte count; during a decode it is where that event starts.
-func parseFileGuarded(bp *replication.BinlogParser, path string, offset int64, consumed *int64, inHandler *bool, fault *rowsFault, onEvent replication.OnEventFunc) (err error) {
+func parseFileGuarded(bp *replication.BinlogParser, path string, offset int64, consumed *int64, inHandler *bool, fault *rowsFault, onEvent replication.OnEventFunc, fast ...*fastAnalyze) (err error) {
 	defer func() {
 		r := recover()
 		if r == nil {
@@ -264,7 +274,7 @@ func parseFileGuarded(bp *replication.BinlogParser, path string, offset int64, c
 		// The panic text is Go runtime detail, not a fact about the file.
 		err = &CorruptEventError{Path: path, Offset: *consumed, Cause: "event decoder failed on malformed event bytes"}
 	}()
-	return readEvents(bp, path, offset, consumed, fault, onEvent)
+	return readEvents(bp, path, offset, consumed, fault, onEvent, fast...)
 }
 
 // unreadBinlogTail reports a short read the upstream parser treats as a clean EOF.
