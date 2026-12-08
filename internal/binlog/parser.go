@@ -26,17 +26,19 @@ type cachedTableName struct {
 	table     string
 	keyStatus string
 	pk        pkMeta
+	unsigned  map[int]bool
+	event     *replication.TableMapEvent
 }
 
 func cachedFromTable(table *replication.TableMapEvent) cachedTableName {
-	if table == nil {
-		return cachedTableName{}
-	}
+	unsigned := unsignedMap(table)
 	return cachedTableName{
 		schema:    string(table.Schema),
 		table:     string(table.Table),
 		keyStatus: tableKeyStatus(table),
-		pk:        pkMetaFrom(table),
+		pk:        pkMetaWithSignedness(table, unsigned),
+		unsigned:  unsigned,
+		event:     table,
 	}
 }
 
@@ -169,6 +171,9 @@ func (p *parser) parseFiles(paths []string, startOffset int64, onProgress func(P
 		if err := parseFileGuarded(bp, path, startOffset, &consumed, &inHandler, fault, func(ev *replication.BinlogEvent) error {
 			if ev == nil {
 				return nil
+			}
+			if startOffset > binlogMagicSize {
+				cursor = consumed
 			}
 			if ev.Header != nil {
 				consumed += int64(ev.Header.EventSize)
@@ -326,19 +331,24 @@ func applyBinlogEventMetadata(raw *RawEvent, et replication.EventType, event any
 	case *replication.MariadbAnnotateRowsEvent:
 		raw.QuerySQL = string(e.Query)
 	case *replication.TableMapEvent:
-		name := cachedFromTable(e)
-		raw.Schema = name.schema
-		raw.Table = name.table
-		raw.KeyStatus = name.keyStatus
-		if tableNames != nil {
-			tableNames[e.TableID] = name
+		// A raw-body hit in the reader reuses the decoded event's identity.
+		name := tableNames[e.TableID]
+		if name.event != e {
+			name = cachedFromTable(e)
+			if tableNames != nil {
+				tableNames[e.TableID] = name
+			}
 		}
+		raw.Schema, raw.Table, raw.KeyStatus = name.schema, name.table, name.keyStatus
 	case *replication.RowsEvent:
-		applyRowsEventTableName(raw, e, tableNames)
-		raw.KeyStatus = rowsKeyStatus(e, tableNames)
+		name := applyRowsEventTableName(raw, e, tableNames)
+		raw.KeyStatus = name.keyStatus
+		if raw.KeyStatus == "" {
+			raw.KeyStatus = rowsKeyStatus(e, tableNames)
+		}
 		raw.RowCount = logicalRowCount(et, len(e.Rows))
 		if capture {
-			raw.RowImages, raw.RowImagesOmitted = captureRowImages(e, raw.EventType, raw.Schema, raw.Table, raw.flashSchema)
+			raw.RowImages, raw.RowImagesOmitted = captureRowImages(e, raw.EventType, raw.Schema, raw.Table, raw.flashSchema, name.unsigned)
 		}
 		if flash {
 			raw.FlashRows = captureFlashbackRows(e, raw.EventType, raw.Schema, raw.Table, raw.flashSchema)
@@ -350,6 +360,7 @@ func applyBinlogEventMetadata(raw *RawEvent, et replication.EventType, event any
 			raw.RowKeys, raw.RowKeysFromSchema = rowKeys(raw.flashSchema, raw.schemaKeys, e, raw.EventType, tableNames)
 		}
 	case *replication.FormatDescriptionEvent:
+		clear(tableNames)
 		raw.ServerVersion = e.ServerVersion
 		raw.ServerFlavor = serverFlavor(e.ServerVersion)
 	}
@@ -602,40 +613,31 @@ func pkMetaForRows(event *replication.RowsEvent, tableNames map[uint64]cachedTab
 		return pkMeta{}
 	}
 	if event.Table != nil {
+		if name, ok := tableNames[event.Table.TableID]; ok && name.event == event.Table {
+			return name.pk
+		}
 		return pkMetaFrom(event.Table)
 	}
-	if tableNames == nil {
-		return pkMeta{}
-	}
-	name, ok := tableNames[event.TableID]
-	if !ok {
-		return pkMeta{}
-	}
-	return name.pk
+	return tableNames[event.TableID].pk
 }
 
-func applyRowsEventTableName(raw *RawEvent, event *replication.RowsEvent, tableNames map[uint64]cachedTableName) {
+func applyRowsEventTableName(raw *RawEvent, event *replication.RowsEvent, tableNames map[uint64]cachedTableName) cachedTableName {
 	tableID := event.TableID
 	if tableID == 0 && event.Table != nil {
 		tableID = event.Table.TableID
 	}
-	if tableID != 0 {
-		if name, ok := tableNames[tableID]; ok {
-			raw.Schema = name.schema
-			raw.Table = name.table
-			return
+	name, ok := tableNames[tableID]
+	if event.Table != nil && name.event != event.Table {
+		name = cachedFromTable(event.Table)
+		if tableNames != nil {
+			tableNames[tableID] = name
 		}
-	}
-	if event.Table == nil {
-		return
+	} else if !ok {
+		return cachedTableName{}
 	}
 
-	name := cachedFromTable(event.Table)
-	raw.Schema = name.schema
-	raw.Table = name.table
-	if tableNames != nil && tableID != 0 {
-		tableNames[tableID] = name
-	}
+	raw.Schema, raw.Table = name.schema, name.table
+	return name
 }
 
 // binlogMagicSize is the 4-byte BINLOG magic at the start of every file.
