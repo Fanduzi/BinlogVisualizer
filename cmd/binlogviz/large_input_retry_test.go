@@ -12,8 +12,9 @@ const testByteRatio = 8.0
 // syntheticAnalyzePair is a clean analyze pair shaped like the measured
 // runs, with the CPU seconds given.
 func syntheticAnalyzePair(cpuSmall, cpuLarge float64) (largeRun, largeRun) {
-	small := largeRun{txns: 38437, events: 192185, minutes: 641, peak: 11_450_000, cpu: cpuSmall, alloc: 192185 * 1966, file: 13107174, spill: 262144}
-	large := largeRun{txns: 307500, events: 1537500, minutes: 5126, peak: 24_580_000, cpu: cpuLarge, alloc: 1537500 * 1966, file: 104857657, spill: 2424832}
+	const allocPerEvent = 825
+	small := largeRun{txns: 38437, events: 192185, minutes: 641, peak: 11_450_000, cpu: cpuSmall, alloc: 192185 * allocPerEvent, file: 13107174, spill: 262144}
+	large := largeRun{txns: 307500, events: 1537500, minutes: 5126, peak: 24_580_000, cpu: cpuLarge, alloc: 1537500 * allocPerEvent, file: 104857657, spill: 2424832}
 	return small, large
 }
 
@@ -69,7 +70,7 @@ func TestLargeInputCPURetry(t *testing.T) {
 	}
 	allocFail := func() []scriptedPair {
 		s, l := syntheticAnalyzePair(0.85, 6.6)
-		l.alloc *= 2
+		l.alloc *= 3
 		return []scriptedPair{{s, l}, pairOf(syntheticAnalyzePair(0.85, 6.6))}
 	}
 	heapSecond := func() []scriptedPair {
@@ -107,7 +108,7 @@ func TestLargeInputCPURetry(t *testing.T) {
 			wantAttempts: 2,
 		},
 		{name: "heap failure is not retried, even next to a CPU failure", pairs: heapFail(), wantErr: "attempt 1: analyze live heap grew", wantCheck: "extra_heap", wantAttempts: 1},
-		{name: "allocation failure is not retried", pairs: allocFail(), wantErr: "attempt 1: analyze allocated 3932 bytes/event", wantCheck: "alloc_ratio", wantAttempts: 1},
+		{name: "allocation failure is not retried", pairs: allocFail(), wantErr: "(ratio 3.00, limit 1.50); analyze allocated 2475 bytes/event; limit 1800", wantCheck: "alloc_ratio", wantAttempts: 1},
 		{name: "a second pair failing on heap fails", pairs: heapSecond(), wantErr: "attempt 2: analyze live heap", wantCheck: "extra_heap", wantAttempts: 2},
 	}
 	for _, tc := range cases {
