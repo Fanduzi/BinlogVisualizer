@@ -155,17 +155,12 @@ func readGTIDTimestamps(raw *RawEvent, ext []byte) bool {
 }
 
 func fastQuery(body []byte) (RawEvent, bool) {
-	const fixed = 13
-	if len(body) < fixed {
-		return RawEvent{}, false
-	}
-	statusEnd := fixed + int(binary.LittleEndian.Uint16(body[11:]))
-	schemaEnd := statusEnd + int(body[8])
-	if schemaEnd >= len(body) {
+	statusEnd, schemaEnd, ok := queryOffsets(body)
+	if !ok {
 		return RawEvent{}, false
 	}
 	raw := RawEvent{EventType: kindQuery, ThreadID: binary.LittleEndian.Uint32(body), Schema: string(body[statusEnd:schemaEnd])}
-	raw.ActorUser, raw.ActorHost, raw.SQLMode = queryEventActor(body[fixed:statusEnd])
+	raw.ActorUser, raw.ActorHost, raw.SQLMode = queryEventActor(body[13:statusEnd])
 	query := body[schemaEnd+1:]
 	switch string(query) {
 	case "BEGIN":
@@ -178,4 +173,14 @@ func fastQuery(body []byte) (RawEvent, bool) {
 		raw.Query = stripLeadingSQLComments(string(query))
 	}
 	return raw, true
+}
+
+func queryOffsets(body []byte) (statusEnd, schemaEnd int, ok bool) {
+	const fixed = 13
+	if len(body) < fixed {
+		return 0, 0, false
+	}
+	statusEnd = fixed + int(binary.LittleEndian.Uint16(body[11:]))
+	schemaEnd = statusEnd + int(body[8])
+	return statusEnd, schemaEnd, schemaEnd < len(body)
 }

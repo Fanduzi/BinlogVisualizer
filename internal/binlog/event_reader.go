@@ -99,7 +99,10 @@ func readEvents(bp *replication.BinlogParser, path string, offset int64, consume
 	} else {
 		offset = binlogMagicSize
 	}
-	pos := offset
+	return r.readFrom(offset, onEvent)
+}
+
+func (r *eventReader) readFrom(pos int64, onEvent replication.OnEventFunc) error {
 	for {
 		n, err := r.next(pos, onEvent)
 		if err != nil {
@@ -319,12 +322,16 @@ func (r *eventReader) resetTableMaps(fde *replication.FormatDescriptionEvent) {
 	r.tableMaps = make(map[uint64]cachedTableMap)
 	r.tableIDSize = 0
 	r.postHeader = fde.EventTypeHeaderLengths
-	if len(fde.EventTypeHeaderLengths) >= int(replication.TABLE_MAP_EVENT) {
-		r.tableIDSize = 6
-		if fde.EventTypeHeaderLengths[replication.TABLE_MAP_EVENT-1] == 6 {
-			r.tableIDSize = 4
-		}
+	if len(r.postHeader) >= int(replication.TABLE_MAP_EVENT) {
+		r.tableIDSize = eventTableIDSize(r.postHeader, replication.TABLE_MAP_EVENT)
 	}
+}
+
+func eventTableIDSize(postHeader []byte, kind replication.EventType) int {
+	if postHeader[kind-1] == 6 {
+		return 4
+	}
+	return 6
 }
 
 func (r *eventReader) parseTableMap(raw, body []byte) (*replication.BinlogEvent, error) {

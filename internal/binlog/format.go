@@ -52,6 +52,18 @@ func (o *FormatObserver) Observe(raw RawEvent) {
 	}
 }
 
+// Merge adds another observer's counts, keeping the first server version seen.
+func (o *FormatObserver) Merge(other FormatObserver) {
+	o.QueryDMLEvents += other.QueryDMLEvents
+	o.RowImageEvents += other.RowImageEvents
+	o.UnmappedEvents += other.UnmappedEvents
+	o.IgnoredQueryEvents += other.IgnoredQueryEvents
+	o.AdminQueryEvents += other.AdminQueryEvents
+	if o.ServerVersion == "" {
+		o.ServerVersion = other.ServerVersion
+	}
+}
+
 // Guess returns ROW, STATEMENT, MIXED, or empty when there is not enough signal.
 func (o FormatObserver) Guess() string {
 	return GuessInputFormat(o.QueryDMLEvents, o.RowImageEvents)

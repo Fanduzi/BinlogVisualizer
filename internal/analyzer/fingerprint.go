@@ -642,6 +642,7 @@ func (a *ReportAggregator) consumeFingerprints(txn *model.Transaction, sources [
 				continue
 			}
 			g = &fingerprintGroup{tables: make(map[string]int, len(st.Tables))}
+			a.fingerprintOrder = append(a.fingerprintOrder, st.Fingerprint)
 			a.fingerprints[st.Fingerprint] = g
 		}
 		g.statements++

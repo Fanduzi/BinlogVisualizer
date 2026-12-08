@@ -70,6 +70,7 @@ type ReportAggregator struct {
 	patternOps          []string
 	fingerprints        map[string]*fingerprintGroup
 	fingerprintOverflow int
+	fingerprintOrder    []string
 	txnSize             txnSizeTracker
 	operationCounts     map[time.Time]*operationMinuteStats
 	lastOperationMinute time.Time

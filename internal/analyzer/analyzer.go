@@ -133,12 +133,7 @@ func (a *Analyzer) Finalize() (*model.AnalysisResult, error) {
 		return a.result, nil
 	}
 
-	if err := a.txnBuilder.inFlightUnclassifiedError(); err != nil {
-		a.err = err
-		return nil, err
-	}
-	a.txnBuilder.Flush()
-	if err := a.persistCompletedTransactions(); err != nil {
+	if err := a.flushTransactions(); err != nil {
 		a.err = err
 		return nil, err
 	}
@@ -191,6 +186,14 @@ func (a *Analyzer) Finalize() (*model.AnalysisResult, error) {
 	}
 	a.finalized = true
 	return a.result, nil
+}
+
+func (a *Analyzer) flushTransactions() error {
+	if err := a.txnBuilder.inFlightUnclassifiedError(); err != nil {
+		return err
+	}
+	a.txnBuilder.Flush()
+	return a.persistCompletedTransactions()
 }
 
 func (a *Analyzer) windowRelation(ts time.Time) windowRelation {
