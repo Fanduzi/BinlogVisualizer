@@ -321,7 +321,7 @@ func TestProcedureDropsItselfBeforeRollbackSignal(t *testing.T) {
 	if !strings.Contains(body, "expected 0 or 1") {
 		t.Fatal("guard must reject a row count other than 0 or 1")
 	}
-	finish := finishBody(procedureName("0123456789abcdef"), 1)
+	finish := finishBody(procedureName("0123456789abcdef"), 1, DialectMySQL)
 	if strings.Contains(finish, "binlogviz: undo committed") {
 		t.Fatal("the commit marker literal must not be in the SQL")
 	}

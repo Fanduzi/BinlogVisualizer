@@ -63,7 +63,8 @@ type Planner struct {
 	flashKeyTables        map[string]struct{}
 	flashKeyOrder         []string
 	flashSchemaWarn       []model.FlashbackWarning
-	// flashMariaDB is set when a planned row event came from MariaDB.
+	// flashMariaDB is set when a planned row event came from MariaDB. It
+	// selects the MariaDB apply dialect of the script (ADR 0034).
 	flashMariaDB    bool
 	flashGenNotes   []genNote
 	flashReviewed   bool
@@ -216,9 +217,6 @@ func (a *Planner) noteFlashback(ev model.NormalizedEvent) {
 			return
 		}
 	}
-	if ev.ServerFlavor == "mariadb" {
-		a.flashMariaDB = true
-	}
 	res := a.flashCat.Resolve(ev.Schema, ev.Table)
 	label := refusalLabel(res, ev.Schema, ev.Table)
 	bind := flashBind{}
@@ -257,6 +255,7 @@ func (a *Planner) noteFlashback(ev model.NormalizedEvent) {
 		a.noteFlashSplit(ev.TxnKey, ev.TxnGTID, false)
 	}
 	if len(rows) > 0 {
+		a.flashMariaDB = a.flashMariaDB || ev.ServerFlavor == "mariadb"
 		a.noteSchemaKeyRows(rows)
 		a.appendFlashRows(ev, rows, bind)
 		a.noteFlashbackKept(ev)
@@ -623,8 +622,7 @@ func (a *Planner) keySourceNotes() []string {
 }
 
 // FlashbackWarningList reports schema-file notes, tables whose definitions
-// were not seen, transactions a table or --dml filter undid only in part,
-// then a MariaDB binlog (the script does not apply on MariaDB).
+// were not seen, then transactions a table or --dml filter undid only in part.
 // Empty when flashback has nothing to print.
 func (a *Planner) WarningList() []model.FlashbackWarning {
 	if a == nil {
@@ -660,10 +658,16 @@ func (a *Planner) WarningList() []model.FlashbackWarning {
 		}
 		out = append(out, model.NewFlashWarning(model.WarnPartialTransaction, "warning.flashbackFileSplit", map[string]any{"GTID": label}))
 	}
-	if a.flashMariaDB {
-		out = append(out, model.NewFlashWarning(model.WarnMariaDBApplyUnsupported, "warning.flashbackMariaDB", nil))
-	}
 	return out
+}
+
+// dialect is the apply dialect the kept rows need: a MariaDB binlog gets the
+// MariaDB script, every other binlog the MySQL one (ADR 0034).
+func (a *Planner) dialect() guard.Dialect {
+	if a.flashMariaDB {
+		return guard.DialectMariaDB
+	}
+	return guard.DialectMySQL
 }
 
 // FlashbackSQL returns undo SQL for the selected row changes.
@@ -729,7 +733,7 @@ func (a *Planner) WriteFlashback(w io.Writer) (int, error) {
 	}
 	err = writeFlashbackScript(w, func(fn func(*flashGroup) error) error {
 		return a.eachFlashGroup(true, fn)
-	}, append(genNoteTexts(a.flashGenNotes), a.keySourceNotes()...), cols, a.postImageGuard())
+	}, append(genNoteTexts(a.flashGenNotes), a.keySourceNotes()...), cols, a.postImageGuard(), a.dialect())
 	var rowErr *generatedRowRefusal
 	if errors.As(err, &rowErr) {
 		return 0, rowErr.named(a.refusalTable(rowErr.schema, rowErr.table))

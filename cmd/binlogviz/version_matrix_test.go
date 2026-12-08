@@ -173,7 +173,7 @@ func TestVersionMatrixFlashbackBoundary(t *testing.T) {
 				t.Fatalf("stderr:\n%s", stderr)
 			}
 			assertVersionMatrixUndo(t, stdout)
-			assertMariaDBStop(t, stdout, stderr, strings.HasPrefix(tc.file, "mariadb-"))
+			assertApplyDialect(t, stdout, stderr, strings.HasPrefix(tc.file, "mariadb-"))
 		})
 	}
 
@@ -192,28 +192,43 @@ func TestVersionMatrixFlashbackBoundary(t *testing.T) {
 		if strings.Contains(stdout, "CREATE TABLE") || strings.Contains(stdout, "ALTER ") || strings.Contains(stdout, "DROP TABLE") {
 			t.Fatalf("emitted DDL:\n%s", stdout)
 		}
-		assertMariaDBStop(t, stdout, stderr, true)
+		assertApplyDialect(t, stdout, stderr, true)
 	})
 }
 
-// assertMariaDBStop checks the MariaDB stop (guard.MariaDBStopSQL): every
-// script carries it right after the mode strip, before the finish
-// procedure, and a MariaDB binlog also warns at generation. On MySQL the
-// stop runs DO 0.
-func assertMariaDBStop(t *testing.T, sql, stderr string, mariadb bool) {
+// assertApplyDialect checks the script's apply dialect (ADR 0034). A MariaDB
+// binlog gets the MariaDB pieces: the stop that keeps the script off MySQL, the
+// procedure that reads plain GET DIAGNOSTICS, and the one-line flag after each
+// piece. A MySQL binlog keeps the MySQL pieces byte for byte. Neither warns.
+func assertApplyDialect(t *testing.T, sql, stderr string, mariadb bool) {
 	t.Helper()
-	stop := strings.Index(sql, guard.MariaDBStopSQL())
 	strip := strings.Index(sql, "PAD_CHAR_TO_FULL_LENGTH")
-	proc := strings.Index(sql, "CREATE PROCEDURE")
-	if stop < 0 || strip < 0 || proc < 0 || strip > stop || stop > proc {
-		t.Fatalf("MariaDB stop missing or misplaced (strip %d, stop %d, procedure %d)", strip, stop, proc)
+	proc := strings.Index(sql, "GET ")
+	stop := strings.Index(sql, guard.MySQLStopSQL())
+	if !mariadb {
+		stop = strings.Index(sql, guard.MariaDBStopSQL())
+	}
+	if stop < 0 || strip < 0 || strip > stop {
+		t.Fatalf("apply stop missing or misplaced (strip %d, stop %d)\n%s", strip, stop, sql)
 	}
 	if n := strings.Count(sql[strip:stop], "-- binlogviz-raw"); n != 1 {
-		t.Fatalf("%d pieces between the mode strip and the MariaDB stop, want 1", n)
+		t.Fatalf("%d pieces between the mode strip and the stop, want 1", n)
 	}
-	warned := strings.Contains(stderr, "cannot be applied on a MariaDB server")
-	if warned != mariadb {
-		t.Fatalf("MariaDB warning = %v, want %v; stderr:\n%s", warned, mariadb, stderr)
+	if mariadb {
+		if !strings.Contains(sql, "GET DIAGNOSTICS @binlogviz_ncond = NUMBER;") || strings.Contains(sql, "GET STACKED DIAGNOSTICS") {
+			t.Fatalf("MariaDB script does not use plain GET DIAGNOSTICS:\n%s", sql)
+		}
+		if !strings.Contains(sql, "binlogviz-flashback-v1-mariadb") {
+			t.Fatalf("MariaDB script lacks the MariaDB check line:\n%s", sql)
+		}
+		if proc < 0 {
+			t.Fatalf("MariaDB procedure missing:\n%s", sql)
+		}
+	} else if !strings.Contains(sql, "GET STACKED DIAGNOSTICS") || strings.Contains(sql, "binlogviz-flashback-v1-mariadb") {
+		t.Fatalf("MySQL script does not use the ADR 0014 diagnostics:\n%s", sql)
+	}
+	if strings.Contains(stderr, "mariadb_apply_unsupported") || strings.Contains(stderr, "cannot be applied on a MariaDB server") {
+		t.Fatalf("a MariaDB binlog still warns:\n%s", stderr)
 	}
 }
 

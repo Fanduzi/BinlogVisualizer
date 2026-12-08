@@ -114,7 +114,8 @@ func scrubMsg(expr string) string {
 // sql_mode value, so they become semicolons.
 var (
 	rollbackSelect = "SELECT CONCAT('" + rollbackMessage + "', IF(@binlogviz_errno IS NULL, '', CONCAT(' (ERROR ', @binlogviz_errno, IF(@binlogviz_errmsg IS NULL, '', CONCAT(': ', " + scrubMsg("@binlogviz_errmsg") + ")), ')'))) FROM DUAL WHERE NOT (@binlogviz_sealed <=> 1 AND @binlogviz_applied <=> 1 AND @binlogviz_want <=> 1);"
-	failAssign     = "SET @binlogviz_fail = IF(@binlogviz_sealed <=> 1 AND @binlogviz_applied <=> 1 AND @binlogviz_want <=> 1 OR @binlogviz_errno IS NULL, NULL, CONCAT('ERROR ', @binlogviz_errno, ': ', " + scrubMsg("REPLACE(IFNULL(@binlogviz_errmsg, 'undo rolled back'), ',', ';')") + "));"
+	failAssign     = "SET @binlogviz_fail = " + failExpr + ";"
+	failExpr       = "IF(@binlogviz_sealed <=> 1 AND @binlogviz_applied <=> 1 AND @binlogviz_want <=> 1 OR @binlogviz_errno IS NULL, NULL, CONCAT('ERROR ', @binlogviz_errno, ': ', " + scrubMsg("REPLACE(IFNULL(@binlogviz_errmsg, 'undo rolled back'), ',', ';')") + "))"
 )
 
 // VerifyError is a script verify will not commit. Reason is the stable
@@ -160,7 +161,7 @@ func (g Guard) Write(w io.Writer, render func(emit func(Piece) error) error) err
 	}
 
 	bw := bufio.NewWriter(w)
-	digest := sha256hex(digestDomain)
+	digest := sha256hex(g.dialect.domain())
 	started := false
 	write := func(s string) error {
 		_, err := bw.WriteString(s)
@@ -171,7 +172,7 @@ func (g Guard) Write(w io.Writer, render func(emit func(Piece) error) error) err
 			return nil
 		}
 		started = true
-		return write(digestInitSQL + "\n")
+		return write(g.dialect.initSQL() + "\n")
 	}
 	err := render(func(p Piece) error {
 		switch p.Kind {
@@ -190,12 +191,12 @@ func (g Guard) Write(w io.Writer, render func(emit func(Piece) error) error) err
 			}
 			stmt := strings.TrimSpace(sub(p.Text))
 			stmt = strings.TrimSuffix(stmt, ";")
-			return writeExec(write, &digest, stmt, token)
+			return writeExec(write, &digest, stmt, token, g)
 		case PieceRaw:
 			if err := ensure(); err != nil {
 				return err
 			}
-			return writeRaw(write, &digest, sub(p.Text))
+			return writeRaw(write, &digest, sub(p.Text), g)
 		default:
 			return fmt.Errorf("guard: unknown piece")
 		}
@@ -208,34 +209,10 @@ func (g Guard) Write(w io.Writer, render func(emit func(Piece) error) error) err
 			return err
 		}
 	}
-	if err := writeTrailer(write, digest, token); err != nil {
+	if err := writeTrailer(write, digest, token, g.dialect); err != nil {
 		return err
 	}
 	return bw.Flush()
-}
-
-// MariaDBStopMessage is the error a MariaDB session gets from a flashback
-// script. It is a sql_mode value, so it has no commas.
-const MariaDBStopMessage = "binlogviz: flashback apply does not support MariaDB; no rows were changed; see docs/concept/limitations.md"
-
-// MariaDBStopSQL stops a script on MariaDB before anything else runs. The
-// finish procedure and the client checks are MySQL syntax (GET STACKED
-// DIAGNOSTICS, and GET DIAGNOSTICS reads that MariaDB answers differently),
-// so on MariaDB the script used to stop at an unrelated ERROR 1064, or with
-// --force roll back with ERROR 1758. This piece marks the run failed with
-// its own reason, then raises ERROR 1231 with the message above. On MySQL
-// it runs DO 0. It is one raw piece: the check lines after it read only
-// DEALLOCATE, and on MariaDB they cannot be trusted, so the flag is set
-// here directly.
-func MariaDBStopSQL() string {
-	maria := "LOCATE('MariaDB', @@version) > 0"
-	return "SET @binlogviz_applied = IF(" + maria + ", 0, @binlogviz_applied), " +
-		"@binlogviz_errmsg = IF(" + maria + " AND @binlogviz_errno IS NULL, '" + MariaDBStopMessage + "', @binlogviz_errmsg), " +
-		"@binlogviz_errno = IF(" + maria + " AND @binlogviz_errno IS NULL, 1235, @binlogviz_errno);\n" +
-		"SET @binlogviz_maria_sql = IF(" + maria + ", 'SET SESSION sql_mode = ''" + MariaDBStopMessage + "''', 'DO 0');\n" +
-		"PREPARE binlogviz_fb_maria_x9q FROM @binlogviz_maria_sql;\n" +
-		"EXECUTE binlogviz_fb_maria_x9q;\n" +
-		"DEALLOCATE PREPARE binlogviz_fb_maria_x9q;\n"
 }
 
 // ProcedureSQL creates the finish procedure before the undo transaction.
@@ -249,12 +226,11 @@ func MariaDBStopSQL() string {
 // first. DELIMITER is a client command; the check for CREATE PROCEDURE is
 // after DELIMITER ;.
 func ProcedureSQL() string {
-	name := "binlogviz.binlogviz_fb_end_" + guardTokenMark
-	check := appliedRecordSQL()
-	// One procedure, three modes (ADR 0014). Mode 0 swallows a statement error
-	// so the client reaches the finish. Mode 2 returns after commit or
-	// rollback. It does not drop itself: that is ERROR 1357. The client
-	// statement after the CALL drops it. The XA id is the token.
+	return procedureSQL(appliedRecordSQL(), mysqlHandlerSQL(), "CONTINUE")
+}
+
+func procedureSQL(check, modeZero, xaStartHandler string) string {
+	name := procedureName(guardTokenMark)
 	return "SET @binlogviz_saved_notes = @@SESSION.sql_notes, SESSION sql_notes = 0;\n" +
 		check +
 		"CREATE DATABASE IF NOT EXISTS binlogviz;\n" +
@@ -266,7 +242,19 @@ func ProcedureSQL() string {
 		"SQL SECURITY INVOKER\n" +
 		"BEGIN\n" +
 		"  IF @binlogviz_mode <=> 0 THEN\n" +
-		"    BEGIN\n" +
+		modeZero +
+		"  ELSEIF @binlogviz_mode <=> 1 THEN\n" +
+		modeOneSQL(xaStartHandler) +
+		"  ELSE\n" +
+		modeTwoSQL() +
+		"  END IF;\n" +
+		"END$$\n" +
+		"DELIMITER ;\n" +
+		check
+}
+
+func mysqlHandlerSQL() string {
+	return "    BEGIN\n" +
 		"      DECLARE CONTINUE HANDLER FOR SQLEXCEPTION\n" +
 		"      BEGIN\n" +
 		"        GET STACKED DIAGNOSTICS @binlogviz_ncond = NUMBER;\n" +
@@ -279,7 +267,25 @@ func ProcedureSQL() string {
 		"        END IF;\n" +
 		"        SET @binlogviz_applied = 0;\n" +
 		"      END;\n" +
-		"      SET @binlogviz_use_mode = @binlogviz_next_mode;\n" +
+		modeZeroTailSQL()
+}
+
+// UndoOpenSQL opens the one undo transaction inside the MySQL procedure.
+func UndoOpenSQL() string {
+	return undoOpenSQL(appliedRecordSQL())
+}
+
+func undoOpenSQL(check string) string {
+	return "SET @binlogviz_mode = 1;\n" +
+		"CALL " + procedureName(guardTokenMark) + "();\n" + check
+}
+
+// modeZeroTailSQL is the rest of mode 0 after the handler: one undo
+// statement from @binlogviz_sql, ROW_COUNT() before DEALLOCATE, and the
+// E/G/T bookkeeping. The row that failed already set the flag to 0, so no
+// count below can turn a failure into a skip.
+func modeZeroTailSQL() string {
+	return "      SET @binlogviz_use_mode = @binlogviz_next_mode;\n" +
 		"      SET @binlogviz_next_mode = NULL;\n" +
 		"      IF @binlogviz_use_mode IS NOT NULL THEN\n" +
 		"        SET SESSION sql_mode = @binlogviz_use_mode;\n" +
@@ -312,10 +318,14 @@ func ProcedureSQL() string {
 		"      ELSEIF (@binlogviz_tally <=> 1 OR (@binlogviz_guard <=> 1 AND @binlogviz_rows <=> 1)) AND @binlogviz_applied <=> 1 THEN\n" +
 		"        SET @binlogviz_n = IFNULL(@binlogviz_n, 0) + 1;\n" +
 		"      END IF;\n" +
-		"    END;\n" +
-		"  ELSEIF @binlogviz_mode <=> 1 THEN\n" +
-		"    BEGIN\n" +
-		"      DECLARE CONTINUE HANDLER FOR SQLEXCEPTION\n" +
+		"    END;\n"
+}
+
+// modeOneSQL opens the XA. A failure leaves the run flagged, and the
+// procedure then makes the session read-only.
+func modeOneSQL(handler string) string {
+	return "    BEGIN\n" +
+		"      DECLARE " + handler + " HANDLER FOR SQLEXCEPTION\n" +
 		"      BEGIN\n" +
 		"        SET @binlogviz_applied = 0;\n" +
 		"        SET @binlogviz_xa = 0;\n" +
@@ -325,9 +335,13 @@ func ProcedureSQL() string {
 		"    END;\n" +
 		"    IF NOT (@binlogviz_xa <=> 1) THEN\n" +
 		"      SET SESSION TRANSACTION READ ONLY;\n" +
-		"    END IF;\n" +
-		"  ELSE\n" +
-		"    IF @binlogviz_sealed <=> 1 AND @binlogviz_applied <=> 1 AND @binlogviz_want <=> 1 THEN\n" +
+		"    END IF;\n"
+}
+
+// modeTwoSQL is the finish. It commits only when the seal, the sticky flag,
+// and @binlogviz_want are all 1; otherwise it rolls the XA back.
+func modeTwoSQL() string {
+	return "    IF @binlogviz_sealed <=> 1 AND @binlogviz_applied <=> 1 AND @binlogviz_want <=> 1 THEN\n" +
 		"      BEGIN\n" +
 		"        DECLARE EXIT HANDLER FOR SQLEXCEPTION\n" +
 		"        BEGIN\n" +
@@ -350,40 +364,29 @@ func ProcedureSQL() string {
 		"        XA END '" + guardTokenMark + "';\n" +
 		"        XA ROLLBACK '" + guardTokenMark + "';\n" +
 		"      END;\n" +
-		"    END IF;\n" +
-		"  END IF;\n" +
-		"END$$\n" +
-		"DELIMITER ;\n" +
-		check
-}
-
-// UndoOpenSQL opens the one undo transaction inside the finish procedure.
-// If XA START fails, that procedure sets the session read-only, so a later
-// statement cannot autocommit the undo.
-func UndoOpenSQL() string {
-	return "SET @binlogviz_mode = 1;\n" +
-		"CALL binlogviz.binlogviz_fb_end_" + guardTokenMark + "();\n" +
-		appliedRecordSQL()
+		"    END IF;\n"
 }
 
 func procedureName(token string) string {
 	return "binlogviz.binlogviz_fb_end_" + token
 }
 
-func finishBody(name string, want int) string {
-	return fmt.Sprintf("SET @binlogviz_want = %d;\nSET @binlogviz_mode = 2;\nCALL %s();\nDROP PROCEDURE IF EXISTS %s;\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n", want, name, name, commitSelect, skipCommitSelect, skipSelect, rollbackSelect, failAssign, failRestore, failApply)
+func finishBody(name string, want int, dialect Dialect) string {
+	var check string
+	failure := failAssign
+	if dialect == DialectMariaDB {
+		check = execCheckSQL + "\n"
+		failure = mariaFailAssign
+	}
+	return fmt.Sprintf("SET @binlogviz_want = %d;\nSET @binlogviz_mode = 2;\nCALL %s();\n%sDROP PROCEDURE IF EXISTS %s;\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n", want, name, check, name, commitSelect, skipCommitSelect, skipSelect, rollbackSelect, failure, failRestore, failApply)
 }
 
 func appliedRecordSQL() string {
 	return clientDiagSQL + "\n" + clientFlagSQL + "\n" + appliedCheckSQL + "\n"
 }
 
-func publishedSuffix(token string) string {
-	return finishBody(procedureName(token), 0) + noCommitSQL + "\n"
-}
-
-func applySuffix(token, nonce string) string {
-	return finishBody(procedureName(token)+"_"+nonce, 1)
+func publishedSuffix(token string, dialect Dialect) string {
+	return finishBody(procedureName(token), 0, dialect) + noCommitSQL + "\n"
 }
 
 // newApplyNonce is 16 hex characters, one per verify. Tests pin it.
@@ -395,27 +398,16 @@ var newApplyNonce = func() (string, error) {
 	return hex.EncodeToString(b[:]), nil
 }
 
-func suffixLen() int {
-	return len(publishedSuffix(strings.Repeat("0", 16)))
-}
-
-func parsePublishedSuffix(s string) (string, bool) {
+func parsePublishedSuffix(tail string, dialect Dialect) (string, bool) {
 	const head = "SET @binlogviz_want = 0;\nSET @binlogviz_mode = 2;\nCALL binlogviz.binlogviz_fb_end_"
-	if !strings.HasPrefix(s, head) || len(s) != suffixLen() {
+	if len(tail) < len(head)+16 || !strings.HasPrefix(tail, head) {
 		return "", false
 	}
-	token := s[len(head) : len(head)+16]
-	if strings.Trim(token, "0123456789abcdef") != "" {
-		return "", false
-	}
-	rest := "();\nDROP PROCEDURE IF EXISTS " + procedureName(token) + ";\n" + commitSelect + "\n" + skipCommitSelect + "\n" + skipSelect + "\n" + rollbackSelect + "\n" + failAssign + "\n" + failRestore + "\n" + failApply + "\n" + noCommitSQL + "\n"
-	if s[len(head)+16:] != rest {
-		return "", false
-	}
-	return token, true
+	token := tail[len(head) : len(head)+16]
+	return token, strings.Trim(token, "0123456789abcdef") == "" && tail == publishedSuffix(token, dialect)
 }
 
-func writeExec(write func(string) error, digest *string, stmt, token string) error {
+func writeExec(write func(string) error, digest *string, stmt, token string, g Guard) error {
 	if err := write(markerExec + "\n"); err != nil {
 		return err
 	}
@@ -427,12 +419,7 @@ func writeExec(write func(string) error, digest *string, stmt, token string) err
 	}
 	*digest = sha256hex(*digest + stmt)
 	call := "CALL " + procedureName(token) + "();"
-	lines := []string{"SET @binlogviz_mode = 0;", call, execCheckSQL}
-	// A statement that sets sql_mode inside the procedure can return warning
-	// 3090 on MySQL 5.7. @@error_count would treat that as a failure.
-	if strings.Contains(stmt, "@binlogviz_next_mode") {
-		lines = []string{"SET @binlogviz_mode = 0;", call, clientDiagSQL, clientFlagSQL, appliedCheckSQL}
-	}
+	lines := append([]string{"SET @binlogviz_mode = 0;", call}, g.dialect.checkLines(false, stmt)...)
 	for _, line := range lines {
 		if err := write(line + "\n"); err != nil {
 			return err
@@ -441,7 +428,7 @@ func writeExec(write func(string) error, digest *string, stmt, token string) err
 	return nil
 }
 
-func writeRaw(write func(string) error, digest *string, raw string) error {
+func writeRaw(write func(string) error, digest *string, raw string, g Guard) error {
 	if err := write(markerRaw + "\n"); err != nil {
 		return err
 	}
@@ -463,10 +450,10 @@ func writeRaw(write func(string) error, digest *string, raw string) error {
 			return err
 		}
 	}
-	return write(appliedRecordSQL())
+	return write(g.recordSQL())
 }
 
-func writeTrailer(write func(string) error, digest, token string) error {
+func writeTrailer(write func(string) error, digest, token string, dialect Dialect) error {
 	final := sha256hex(digest + trailerMark)
 	sealed := "SET @binlogviz_sealed = IF(@binlogviz_digest = '" + final + "' AND NOT (@binlogviz_bad <=> 1), 1, 0);"
 	for _, line := range []string{markerTrailer, trailerStepSQL, sealed} {
@@ -474,740 +461,12 @@ func writeTrailer(write func(string) error, digest, token string) error {
 			return err
 		}
 	}
-	return write(publishedSuffix(token))
+	return write(publishedSuffix(token, dialect))
 }
 
 func sha256hex(s string) string {
 	sum := sha256.Sum256([]byte(s))
 	return hex.EncodeToString(sum[:])
-}
-
-// Verify recomputes the apply digest from r. It reads the script once
-// and does not buffer it. It does not connect to MySQL.
-func Verify(r io.Reader) (Result, error) {
-	return verifyStream(r)
-}
-
-// CopyApply streams a verified script to w. It checks the no-commit suffix
-// before writing and renames the finish procedure with a per-call nonce.
-// The caller runs Verify first. n is the byte length of r.
-func CopyApply(w io.Writer, r io.ReadSeeker, n int64) error {
-	nSuffix := int64(suffixLen())
-	if n < nSuffix {
-		return &VerifyError{Reason: "missing_trailer"}
-	}
-	if _, err := r.Seek(n-nSuffix, io.SeekStart); err != nil {
-		return err
-	}
-	tail := make([]byte, nSuffix)
-	if _, err := io.ReadFull(r, tail); err != nil {
-		return err
-	}
-	token, ok := parsePublishedSuffix(string(tail))
-	if !ok {
-		return &VerifyError{Reason: "missing_trailer"}
-	}
-	nonce, err := newApplyNonce()
-	if err != nil {
-		return err
-	}
-	if _, err := r.Seek(0, io.SeekStart); err != nil {
-		return err
-	}
-	return rewriteApply(w, io.LimitReader(r, n), token, nonce)
-}
-
-// rewriteApply copies a verified script. The finish procedure payload is
-// renamed to procedureName(token)_nonce and the trailer hex is recomputed
-// from that payload. Every other payload is copied unchanged. The XA id is
-// the token and is not renamed.
-func rewriteApply(w io.Writer, r io.Reader, token, nonce string) error {
-	br := bufio.NewReaderSize(r, 64<<10)
-	bw := bufio.NewWriter(w)
-	digest := sha256hex(digestDomain)
-	for {
-		line, err := readScriptLine(br)
-		if err != nil {
-			return err
-		}
-		switch line {
-		case markerExec:
-			if err := writeScriptLine(bw, line); err != nil {
-				return err
-			}
-			payload, err := copyExecPiece(bw, br, token, nonce)
-			if err != nil {
-				return err
-			}
-			digest = chainStep(digest, payload)
-		case markerRaw:
-			payload, err := rewriteRawPiece(bw, br, token, nonce)
-			if err != nil {
-				return err
-			}
-			digest = chainStep(digest, payload)
-		case markerTrailer:
-			if err := writeApplyTrailer(bw, digest, token, nonce); err != nil {
-				return err
-			}
-			return bw.Flush()
-		default:
-			if err := writeScriptLine(bw, line); err != nil {
-				return err
-			}
-		}
-	}
-}
-
-func readScriptLine(br *bufio.Reader) (string, error) {
-	s, err := br.ReadString('\n')
-	if len(s) == 0 && err != nil {
-		return "", err
-	}
-	if err != nil && err != io.EOF {
-		return "", err
-	}
-	if !strings.HasSuffix(s, "\n") {
-		return "", io.ErrUnexpectedEOF
-	}
-	return strings.TrimSuffix(s, "\n"), nil
-}
-
-func writeScriptLine(w io.Writer, line string) error {
-	_, err := io.WriteString(w, line+"\n")
-	return err
-}
-
-func unquoteSQLLine(line string) (string, error) {
-	const pfx = "SET @binlogviz_sql = "
-	if !strings.HasPrefix(line, pfx) || !strings.HasSuffix(line, ";") {
-		return "", fmt.Errorf("guard: apply payload")
-	}
-	return sqlUnquote(strings.TrimSuffix(strings.TrimPrefix(line, pfx), ";"))
-}
-
-func copyExecPiece(w io.Writer, br *bufio.Reader, token, nonce string) (string, error) {
-	sqlLine, err := readScriptLine(br)
-	if err != nil {
-		return "", err
-	}
-	if err := writeScriptLine(w, sqlLine); err != nil {
-		return "", err
-	}
-	payload, err := unquoteSQLLine(sqlLine)
-	if err != nil {
-		return "", err
-	}
-	step, err := readScriptLine(br)
-	if err != nil {
-		return "", err
-	}
-	if step != digestStepSQL {
-		return "", fmt.Errorf("guard: apply digest step")
-	}
-	if err := writeScriptLine(w, step); err != nil {
-		return "", err
-	}
-	mode, err := readScriptLine(br)
-	if err != nil {
-		return "", err
-	}
-	if mode != "SET @binlogviz_mode = 0;" {
-		return "", fmt.Errorf("guard: apply exec piece")
-	}
-	if err := writeScriptLine(w, mode); err != nil {
-		return "", err
-	}
-	call, err := readScriptLine(br)
-	if err != nil {
-		return "", err
-	}
-	if _, ok := procedureCallToken(call); !ok || call != "CALL "+procedureName(token)+"();" {
-		return "", fmt.Errorf("guard: apply exec piece")
-	}
-	renamed := "CALL " + procedureName(token) + "_" + nonce + "();"
-	if err := writeScriptLine(w, renamed); err != nil {
-		return "", err
-	}
-	if strings.Contains(payload, "@binlogviz_next_mode") {
-		if err := copyApplied(w, br); err != nil {
-			return "", err
-		}
-		return payload, nil
-	}
-	line, err := readScriptLine(br)
-	if err != nil || line != execCheckSQL {
-		return "", fmt.Errorf("guard: apply exec piece")
-	}
-	if err := writeScriptLine(w, line); err != nil {
-		return "", err
-	}
-	return payload, nil
-}
-
-func rewriteRawPiece(w io.Writer, br *bufio.Reader, token, nonce string) (string, error) {
-	if err := writeScriptLine(w, markerRaw); err != nil {
-		return "", err
-	}
-	sqlLine, err := readScriptLine(br)
-	if err != nil {
-		return "", err
-	}
-	payload, err := unquoteSQLLine(sqlLine)
-	if err != nil {
-		return "", err
-	}
-	step, err := readScriptLine(br)
-	if err != nil {
-		return "", err
-	}
-	if step != digestStepSQL {
-		return "", fmt.Errorf("guard: apply digest step")
-	}
-	name := procedureName(token)
-	rewritten := payload
-	if strings.Contains(payload, name) {
-		rewritten = strings.ReplaceAll(payload, name, name+"_"+nonce)
-	}
-	if rewritten != payload {
-		if err := writeScriptLine(w, "SET @binlogviz_sql = "+payloadQuote(rewritten)+";"); err != nil {
-			return "", err
-		}
-	} else if err := writeScriptLine(w, sqlLine); err != nil {
-		return "", err
-	}
-	if err := writeScriptLine(w, step); err != nil {
-		return "", err
-	}
-	if rewritten != payload {
-		if _, err := io.WriteString(w, rewritten); err != nil {
-			return "", err
-		}
-		if !strings.HasSuffix(rewritten, "\n") {
-			if _, err := io.WriteString(w, "\n"); err != nil {
-				return "", err
-			}
-		}
-		if _, err := io.CopyN(io.Discard, br, int64(len(payload))); err != nil {
-			return "", err
-		}
-		if err := copyRawBreak(io.Discard, br, payload); err != nil {
-			return "", err
-		}
-	} else {
-		if _, err := io.CopyN(w, br, int64(len(payload))); err != nil {
-			return "", err
-		}
-		if err := copyRawBreak(w, br, payload); err != nil {
-			return "", err
-		}
-	}
-	if err := copyApplied(w, br); err != nil {
-		return "", err
-	}
-	return rewritten, nil
-}
-
-func copyApplied(w io.Writer, br *bufio.Reader) error {
-	for _, want := range []string{clientDiagSQL, clientFlagSQL, appliedCheckSQL} {
-		line, err := readScriptLine(br)
-		if err != nil || line != want {
-			return fmt.Errorf("guard: apply piece")
-		}
-		if err := writeScriptLine(w, line); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// copyRawBreak copies the line break that writeRaw adds after a payload
-// that does not itself end in a newline. That break is not part of the digest.
-func copyRawBreak(w io.Writer, br *bufio.Reader, payload string) error {
-	if strings.HasSuffix(payload, "\n") {
-		return nil
-	}
-	b, err := br.ReadByte()
-	if err != nil || b != '\n' {
-		return fmt.Errorf("guard: apply raw piece")
-	}
-	_, err = w.Write([]byte{'\n'})
-	return err
-}
-
-func writeApplyTrailer(w io.Writer, digest, token, nonce string) error {
-	final := chainStep(digest, trailerMark)
-	sealed := "SET @binlogviz_sealed = IF(@binlogviz_digest = '" + final + "' AND NOT (@binlogviz_bad <=> 1), 1, 0);"
-	for _, line := range []string{markerTrailer, trailerStepSQL, sealed} {
-		if err := writeScriptLine(w, line); err != nil {
-			return err
-		}
-	}
-	_, err := io.WriteString(w, applySuffix(token, nonce))
-	return err
-}
-
-func verifyStream(r io.Reader) (Result, error) {
-	p := &scrReader{br: bufio.NewReaderSize(r, 64<<10), armed: true}
-	found, err := p.seekInit()
-	if err != nil {
-		return Result{}, err
-	}
-	if !found {
-		if err := p.drain(); err != nil {
-			return Result{}, err
-		}
-		if p.hint {
-			return Result{}, &VerifyError{Reason: "truncated"}
-		}
-		return Result{}, &VerifyError{Reason: "not_flashback"}
-	}
-	p.armed = false
-	p.carry = ""
-	digest := sha256hex(digestDomain)
-	n := 0
-	for {
-		if err := p.skipGaps(); err != nil {
-			return Result{}, err
-		}
-		if !p.lined {
-			return Result{}, &VerifyError{Reason: "missing_trailer"}
-		}
-		ok, err := p.hasLine(markerTrailer)
-		if err != nil {
-			return Result{}, err
-		}
-		if ok {
-			hexDigest, err := p.trailer()
-			if err != nil {
-				return Result{}, err
-			}
-			if err := p.skipGaps(); err != nil {
-				return Result{}, err
-			}
-			ok, err = p.hasLine(noCommitSQL)
-			if err != nil {
-				return Result{}, err
-			}
-			if !ok {
-				return Result{}, &VerifyError{Reason: "missing_trailer"}
-			}
-			if err := p.skipGaps(); err != nil {
-				return Result{}, err
-			}
-			if p.lined {
-				return Result{}, &VerifyError{Reason: "appended"}
-			}
-			got := chainStep(digest, trailerMark)
-			if got != hexDigest {
-				return Result{}, &VerifyError{Reason: "digest_mismatch"}
-			}
-			return Result{Statements: n, Digest: got}, nil
-		}
-		ok, err = p.hasLine(markerExec)
-		if err != nil {
-			return Result{}, err
-		}
-		if ok {
-			payload, err := p.execPiece()
-			if err != nil {
-				return Result{}, err
-			}
-			digest = chainStep(digest, payload)
-			n++
-			continue
-		}
-		ok, err = p.hasLine(markerRaw)
-		if err != nil {
-			return Result{}, err
-		}
-		if ok {
-			payload, err := p.rawPiece()
-			if err != nil {
-				return Result{}, err
-			}
-			digest = chainStep(digest, payload)
-			n++
-			continue
-		}
-		return Result{}, &VerifyError{Reason: "appended"}
-	}
-}
-
-func chainStep(prev, payload string) string {
-	h := sha256.New()
-	_, _ = io.WriteString(h, prev)
-	_, _ = io.WriteString(h, payload)
-	return hex.EncodeToString(h.Sum(nil))
-}
-
-// scrReader walks a script forward. armed notes a few marker strings until
-// the digest init line is found, so a non-script is not buffered to decide
-// truncated versus not_flashback.
-type scrReader struct {
-	br      *bufio.Reader
-	line    string
-	lined   bool
-	eof     bool
-	readErr error
-	armed   bool
-	hint    bool
-	carry   string
-}
-
-func (p *scrReader) note(s string) {
-	if !p.armed || p.hint || s == "" {
-		return
-	}
-	const keep = 32
-	head := s
-	if len(head) > keep {
-		head = s[:keep]
-	}
-	buf := p.carry + head
-	for _, n := range []string{"binlogviz-digest", markerExec, "-- flashback reverses"} {
-		if strings.Contains(s, n) || strings.Contains(buf, n) {
-			p.hint = true
-			p.carry = ""
-			return
-		}
-	}
-	if len(s) >= keep {
-		p.carry = s[len(s)-keep:]
-		return
-	}
-	buf = p.carry + s
-	if len(buf) > keep {
-		p.carry = buf[len(buf)-keep:]
-	} else {
-		p.carry = buf
-	}
-}
-
-func (p *scrReader) readRaw() (string, error) {
-	if p.readErr != nil {
-		return "", p.readErr
-	}
-	s, err := p.br.ReadString('\n')
-	if len(s) > 0 {
-		p.note(s)
-	}
-	if err == io.EOF {
-		if len(s) == 0 {
-			p.eof = true
-			return "", io.EOF
-		}
-		return s, nil
-	}
-	if err != nil {
-		p.readErr = err
-		return "", err
-	}
-	return s, nil
-}
-
-func (p *scrReader) fill() error {
-	if p.lined || p.eof {
-		return nil
-	}
-	raw, err := p.readRaw()
-	if err == io.EOF {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	p.line = strings.TrimSuffix(raw, "\n")
-	p.lined = true
-	return nil
-}
-
-func (p *scrReader) drain() error {
-	p.lined = false
-	p.line = ""
-	for {
-		_, err := p.readRaw()
-		if err == io.EOF {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-	}
-}
-
-func (p *scrReader) hasLine(want string) (bool, error) {
-	if err := p.fill(); err != nil {
-		return false, err
-	}
-	if !p.lined || strings.TrimRight(p.line, "\r") != want {
-		return false, nil
-	}
-	p.lined = false
-	p.line = ""
-	return true, nil
-}
-
-func (p *scrReader) hasApplied() (bool, error) {
-	for _, line := range []string{clientDiagSQL, clientFlagSQL, appliedCheckSQL} {
-		ok, err := p.hasLine(line)
-		if err != nil || !ok {
-			return ok, err
-		}
-	}
-	return true, nil
-}
-
-func (p *scrReader) skipGaps() error {
-	for {
-		if err := p.fill(); err != nil {
-			return err
-		}
-		if !p.lined {
-			return nil
-		}
-		p.line = strings.TrimLeft(p.line, " \t\r")
-		if p.line == "" {
-			p.lined = false
-			continue
-		}
-		trim := strings.TrimSpace(p.line)
-		if strings.HasPrefix(trim, "--") && trim != markerExec && trim != markerRaw && trim != markerTrailer {
-			p.lined = false
-			p.line = ""
-			continue
-		}
-		return nil
-	}
-}
-
-func (p *scrReader) seekInit() (bool, error) {
-	if err := p.skipGaps(); err != nil {
-		return false, err
-	}
-	ok, err := p.hasLine(digestInitSQL)
-	if err != nil || ok {
-		return ok, err
-	}
-	if p.lined && strings.TrimRight(p.line, "\r") == digestInitV031 {
-		return false, &VerifyError{Reason: "old_format", Version: "v0.31.0 or earlier"}
-	}
-	return false, nil
-}
-
-func (p *scrReader) execPiece() (string, error) {
-	payload, err := p.sqlPayload()
-	if err != nil {
-		return "", err
-	}
-	ok, err := p.hasLine("SET @binlogviz_mode = 0;")
-	if err != nil {
-		return "", err
-	}
-	if !ok {
-		if p.lined && strings.TrimRight(p.line, "\r") == stmtPrepare {
-			return "", &VerifyError{Reason: "old_format", Version: "v0.32.0"}
-		}
-		return "", &VerifyError{Reason: "truncated"}
-	}
-	if err := p.fill(); err != nil {
-		return "", err
-	}
-	if !p.lined {
-		return "", &VerifyError{Reason: "truncated"}
-	}
-	if _, ok := procedureCallToken(p.line); !ok {
-		return "", &VerifyError{Reason: "truncated"}
-	}
-	p.lined = false
-	p.line = ""
-	if strings.Contains(payload, "@binlogviz_next_mode") {
-		ok, err = p.hasApplied()
-		if err != nil {
-			return "", err
-		}
-		if !ok {
-			return "", &VerifyError{Reason: "truncated"}
-		}
-		return payload, nil
-	}
-	ok, err = p.hasLine(execCheckSQL)
-	if err != nil {
-		return "", err
-	}
-	if !ok {
-		// An intact script from the build that wrote three diagnostics lines
-		// after every undo is old, not cut off.
-		if p.lined && strings.TrimRight(p.line, "\r") == clientDiagSQL {
-			return "", &VerifyError{Reason: "old_format", Version: "an unreleased build"}
-		}
-		return "", &VerifyError{Reason: "truncated"}
-	}
-	return payload, nil
-}
-
-// procedureCallToken parses CALL binlogviz.binlogviz_fb_end_<16 hex>();.
-func procedureCallToken(line string) (string, bool) {
-	const prefix = "CALL binlogviz.binlogviz_fb_end_"
-	const suffix = "();"
-	if !strings.HasPrefix(line, prefix) || !strings.HasSuffix(line, suffix) {
-		return "", false
-	}
-	token := strings.TrimSuffix(strings.TrimPrefix(line, prefix), suffix)
-	if len(token) != 16 || strings.Trim(token, "0123456789abcdef") != "" {
-		return "", false
-	}
-	return token, true
-}
-
-func (p *scrReader) rawPiece() (string, error) {
-	payload, err := p.sqlPayload()
-	if err != nil {
-		return "", err
-	}
-	buf := make([]byte, len(payload))
-	if _, err := io.ReadFull(p.br, buf); err != nil {
-		if err == io.EOF || err == io.ErrUnexpectedEOF {
-			return "", &VerifyError{Reason: "truncated"}
-		}
-		p.readErr = err
-		return "", err
-	}
-	if string(buf) != payload {
-		return "", &VerifyError{Reason: "digest_mismatch"}
-	}
-	if !strings.HasSuffix(payload, "\n") {
-		b, err := p.br.ReadByte()
-		if err != nil || b != '\n' {
-			return "", &VerifyError{Reason: "truncated"}
-		}
-	}
-	ok, err := p.hasApplied()
-	if err != nil {
-		return "", err
-	}
-	if !ok {
-		// r1 and r2 end every raw piece with the @@error_count line. The file
-		// is intact. A cut file does not have that line.
-		if p.lined && strings.TrimRight(p.line, "\r") == execCheckSQL {
-			return "", &VerifyError{Reason: "old_format", Version: "an unreleased build"}
-		}
-		return "", &VerifyError{Reason: "truncated"}
-	}
-	return payload, nil
-}
-
-func (p *scrReader) sqlPayload() (string, error) {
-	if err := p.fill(); err != nil {
-		return "", err
-	}
-	if !p.lined || !strings.HasPrefix(p.line, "SET @binlogviz_sql = ") {
-		return "", &VerifyError{Reason: "truncated"}
-	}
-	lit := strings.TrimSuffix(strings.TrimPrefix(p.line, "SET @binlogviz_sql = "), ";")
-	payload, err := sqlUnquote(lit)
-	if err != nil {
-		return "", &VerifyError{Reason: "truncated"}
-	}
-	p.lined = false
-	p.line = ""
-	ok, err := p.hasLine(digestStepSQL)
-	if err != nil {
-		return "", err
-	}
-	if !ok {
-		return "", &VerifyError{Reason: "truncated"}
-	}
-	return payload, nil
-}
-
-func (p *scrReader) trailer() (string, error) {
-	ok, err := p.hasLine(trailerStepSQL)
-	if err != nil {
-		return "", err
-	}
-	if !ok {
-		return "", &VerifyError{Reason: "truncated"}
-	}
-	if err := p.fill(); err != nil {
-		return "", err
-	}
-	if !p.lined {
-		return "", &VerifyError{Reason: "truncated"}
-	}
-	line := p.line
-	const prefix = "SET @binlogviz_sealed = IF(@binlogviz_digest = '"
-	const suffix = "' AND NOT (@binlogviz_bad <=> 1), 1, 0);"
-	if !strings.HasPrefix(line, prefix) || !strings.HasSuffix(line, suffix) {
-		return "", &VerifyError{Reason: "truncated"}
-	}
-	hexDigest := strings.TrimSuffix(strings.TrimPrefix(line, prefix), suffix)
-	if len(hexDigest) != 64 || strings.Trim(hexDigest, "0123456789abcdef") != "" {
-		return "", &VerifyError{Reason: "digest_mismatch"}
-	}
-	p.lined = false
-	p.line = ""
-	if err := p.publishedFinish(); err != nil {
-		return "", err
-	}
-	return hexDigest, nil
-}
-
-func (p *scrReader) publishedFinish() error {
-	ok, err := p.hasLine("SET @binlogviz_want = 0;")
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return &VerifyError{Reason: "truncated"}
-	}
-	ok, err = p.hasLine("SET @binlogviz_mode = 2;")
-	if err != nil {
-		return err
-	}
-	if !ok {
-		if p.lined {
-			if _, call := procedureCallToken(strings.TrimRight(p.line, "\r")); call {
-				return &VerifyError{Reason: "old_format", Version: "v0.32.0"}
-			}
-		}
-		return &VerifyError{Reason: "truncated"}
-	}
-	if err := p.fill(); err != nil {
-		return err
-	}
-	if !p.lined {
-		return &VerifyError{Reason: "truncated"}
-	}
-	token, call := procedureCallToken(p.line)
-	if !call {
-		return &VerifyError{Reason: "truncated"}
-	}
-	p.lined = false
-	p.line = ""
-	ok, err = p.hasLine("DROP PROCEDURE IF EXISTS " + procedureName(token) + ";")
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return &VerifyError{Reason: "truncated"}
-	}
-	for i, line := range []string{commitSelect, skipCommitSelect, skipSelect, rollbackSelect, failAssign, failRestore, failApply} {
-		ok, err = p.hasLine(line)
-		if err != nil {
-			return err
-		}
-		if !ok {
-			if i == 0 && p.lined {
-				got := strings.TrimRight(p.line, "\r")
-				if got == rollbackSelectUnreleased || got == commitSelectUnreleased {
-					return &VerifyError{Reason: "old_format", Version: "an unreleased build"}
-				}
-			}
-			return &VerifyError{Reason: "truncated"}
-		}
-	}
-	return nil
 }
 
 // captureCondition keeps the first diagnostics condition that is a real
@@ -1223,63 +482,4 @@ func captureCondition(n int) string {
 		"        IF @binlogviz_errno IS NULL AND @binlogviz_seen_errno IS NOT NULL AND NOT (@binlogviz_seen_errno <=> 1287) AND LEFT(IFNULL(@binlogviz_seen_sqlstate, ''), 2) NOT IN ('00', '01') THEN\n"+
 		"          SET @binlogviz_errno = @binlogviz_seen_errno, @binlogviz_errmsg = @binlogviz_seen_msg;\n"+
 		"        END IF;\n", n)
-}
-
-// payloadQuote is safe for the client to parse before the script has changed
-// sql_mode. A value with no backslash, newline, or NUL uses doubled quotes,
-// which MySQL accepts with NO_BACKSLASH_ESCAPES on or off. Anything else uses
-// backslash escapes and must run after the script has removed that mode.
-func payloadQuote(s string) string {
-	for i := 0; i < len(s); i++ {
-		switch s[i] {
-		case '\\', '\n', '\r', 0:
-			return sqlQuote(s)
-		}
-	}
-	var b strings.Builder
-	b.Grow(len(s) + 2)
-	b.WriteByte('\'')
-	for i := 0; i < len(s); i++ {
-		if s[i] == '\'' {
-			b.WriteByte('\'')
-		}
-		b.WriteByte(s[i])
-	}
-	b.WriteByte('\'')
-	return b.String()
-}
-
-func sqlUnquote(lit string) (string, error) {
-	if len(lit) < 2 || lit[0] != '\'' || lit[len(lit)-1] != '\'' {
-		return "", fmt.Errorf("guard: bad string")
-	}
-	var b strings.Builder
-	for i := 1; i < len(lit)-1; i++ {
-		if lit[i] == '\'' && i+1 < len(lit)-1 && lit[i+1] == '\'' {
-			b.WriteByte('\'')
-			i++
-			continue
-		}
-		if lit[i] != '\\' {
-			b.WriteByte(lit[i])
-			continue
-		}
-		if i+1 >= len(lit)-1 {
-			return "", fmt.Errorf("guard: bad escape")
-		}
-		i++
-		switch lit[i] {
-		case '\\', '\'', '"':
-			b.WriteByte(lit[i])
-		case 'n':
-			b.WriteByte('\n')
-		case 'r':
-			b.WriteByte('\r')
-		case '0':
-			b.WriteByte(0)
-		default:
-			b.WriteByte(lit[i])
-		}
-	}
-	return b.String(), nil
 }

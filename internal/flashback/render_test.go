@@ -78,7 +78,7 @@ func renderScript(t *testing.T, groups []flashGroup, notes []string) string {
 			}
 		}
 		return nil
-	}, notes, cols, false)
+	}, notes, cols, false, guard.DialectMySQL)
 	if err != nil {
 		t.Fatal(err)
 	}
