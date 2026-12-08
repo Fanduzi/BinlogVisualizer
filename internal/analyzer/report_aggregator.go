@@ -47,6 +47,7 @@ type ReportAggregator struct {
 	serverIDs           map[uint32]struct{}
 	serverVersions      map[string]struct{}
 	serverFlavors       map[string]struct{}
+	lastServer          serverProvenance
 
 	topTransactions     *topN[txnRank]
 	incompleteEvidence  *topN[txnRank]
@@ -67,6 +68,8 @@ type ReportAggregator struct {
 	patternTables       []string
 	tableNames          map[tableIdentity]string
 	tableRows           map[string]int
+	singleTableRows     reportCount
+	singleOpRows        reportCount
 	patternOps          []string
 	fingerprints        map[string]*fingerprintGroup
 	fingerprintOverflow int
@@ -234,8 +237,12 @@ func (a *ReportAggregator) consumeTransaction(txn model.Transaction, pending *tx
 	var seq uint64
 	if pending != nil {
 		seq = pending.seq
-		txn.Tables = a.borrowTableRows(pending.tables)
-		txn.Operations = pending.operations
+		if pending.tables != nil {
+			txn.Tables = a.borrowTableRows(pending.tables)
+		}
+		if pending.operations != nil {
+			txn.Operations = pending.operations
+		}
 		if pending.query.SQL != "" || pending.rawSQL != nil {
 			txn.QueryContext = &pending.query
 		}
@@ -294,9 +301,35 @@ func (a *ReportAggregator) borrowTableRows(src map[tableIdentity]int) map[string
 	return a.tableRows
 }
 
+// A borrowed one-key report map can be reused until a transaction is retained.
+type reportCount struct {
+	count singleCount[string]
+	rows  map[string]int
+}
+
+func (r *reportCount) borrow(c singleCount[string]) map[string]int {
+	if c != r.count {
+		if r.rows == nil {
+			r.rows = make(map[string]int, 1)
+		} else if r.count.key != c.key {
+			delete(r.rows, r.count.key)
+		}
+		r.rows[c.key] = c.rows
+		r.count = c
+	}
+	return r.rows
+}
+
 func retainTransaction(txn model.Transaction, pending *txnDetails) model.Transaction {
 	if pending != nil {
-		return pending.materialize(txn, maps.Clone(txn.Tables))
+		ops := txn.Operations
+		txn = pending.materialize(txn, maps.Clone(txn.Tables))
+		if pending.operations == nil {
+			txn.Operations = maps.Clone(ops)
+			if txn.Operations == nil {
+				txn.Operations = make(map[string]int)
+			}
+		}
 	}
 	return txn
 }
@@ -349,20 +382,34 @@ func (a *Analyzer) recordCompletedTransactions(kept []int) error {
 		return nil
 	}
 	b := a.txnBuilder
-	if _, discardDetails := a.store.(noopDetailStore); discardDetails {
-		for _, i := range kept {
-			d := &b.pending[i]
-			a.reportAgg.consumeTransaction(b.completed[i], d, d.sources)
-		}
-		return nil
+	_, discardDetails := a.store.(noopDetailStore)
+	var persisted []model.Transaction
+	if !discardDetails {
+		persisted = make([]model.Transaction, 0, len(kept))
 	}
-	persisted := make([]model.Transaction, 0, len(kept))
 	for _, i := range kept {
-		d := &b.pending[i]
-		txn := d.materialize(b.completed[i], exportTxnTables(d.tables))
+		txn, d, counts := b.completed[i], &b.pending[i], b.pendingSingles[i]
+		if id := counts.table.key; id.table != "" {
+			name := b.qualifiedTable(id.schema, id.table)
+			txn.Tables = a.reportAgg.singleTableRows.borrow(singleCount[string]{name, counts.table.rows})
+		}
+		if counts.op.key != "" {
+			txn.Operations = a.reportAgg.singleOpRows.borrow(counts.op)
+		}
+		if discardDetails {
+			a.reportAgg.consumeTransaction(txn, d, d.sources)
+			continue
+		}
+		if d.tables != nil {
+			txn.Tables = a.reportAgg.borrowTableRows(d.tables)
+		}
+		txn = retainTransaction(txn, d)
 		materializeQuerySummary(&txn)
 		persisted = append(persisted, txn)
 		a.reportAgg.ConsumeTransaction(txn, d.sources...)
+	}
+	if discardDetails {
+		return nil
 	}
 	return a.store.RecordTransactions(toPersistedTransactions(persisted))
 }
@@ -379,7 +426,35 @@ func formatTransactionSummaries(transactions []model.Transaction) {
 	}
 }
 
+type serverProvenance struct {
+	serverID      uint32
+	serverVersion string
+	serverFlavor  string
+}
+
+func (p serverProvenance) complete() bool {
+	return p.serverID != 0 && p.serverVersion != "" && p.serverFlavor != ""
+}
+
+func (p *serverProvenance) fillServer(ev *model.NormalizedEvent) bool {
+	if p.serverID == 0 {
+		p.serverID = ev.ServerID
+	}
+	if p.serverVersion == "" {
+		p.serverVersion = ev.ServerVersion
+	}
+	if p.serverFlavor == "" {
+		p.serverFlavor = ev.ServerFlavor
+	}
+	return p.complete()
+}
+
 func (a *ReportAggregator) consumeProvenance(serverID uint32, serverVersion, serverFlavor string) {
+	p := serverProvenance{serverID, serverVersion, serverFlavor}
+	if p == a.lastServer {
+		return
+	}
+	a.lastServer = p
 	if serverID != 0 {
 		a.serverIDs[serverID] = struct{}{}
 	}
@@ -597,32 +672,6 @@ func flattenPatternRepTxns(byPattern map[string]*topN[txnRank]) map[string]model
 			if item.txn.TxnKey != "" {
 				out[item.txn.TxnKey] = item.txn
 			}
-		}
-	}
-	return out
-}
-
-func mergeEvidenceTransactions(largest []model.Transaction, alertReferenced map[string]model.Transaction) []model.Transaction {
-	if len(alertReferenced) == 0 {
-		return append([]model.Transaction(nil), largest...)
-	}
-	seen := make(map[string]struct{}, len(largest)+len(alertReferenced))
-	out := make([]model.Transaction, 0, len(largest)+len(alertReferenced))
-	for _, txn := range largest {
-		if txn.TxnKey != "" {
-			seen[txn.TxnKey] = struct{}{}
-		}
-		out = append(out, txn)
-	}
-	keys := make([]string, 0, len(alertReferenced))
-	for key := range alertReferenced {
-		keys = append(keys, key)
-	}
-	sort.Slice(keys, func(i, j int) bool { return naturalTxnKeyLess(keys[i], keys[j]) })
-	for _, key := range keys {
-		txn := alertReferenced[key]
-		if _, exists := seen[txn.TxnKey]; !exists {
-			out = append(out, txn)
 		}
 	}
 	return out

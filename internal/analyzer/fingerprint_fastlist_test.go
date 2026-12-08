@@ -57,6 +57,16 @@ func TestFingerprintLiteralListShortcutMatchesTokenizer(t *testing.T) {
 		"SELECT * FROM t WHERE id IN (1, 'unterminated)",
 		"INSERT INTO t VALUES (1), (2), /* unterminated",
 		"\n\nINSERT INTO t VALUES\n(1,\n2\n),\n(3,4)",
+		"INSERT INTO t VALUES (1) /* ,)( */ , # )\n ((2), (3, 'a,(')), (4) ON DUPLICATE KEY UPDATE v = 5",
+		`INSERT INTO t VALUES (1), ("x\\\"(,)"), ('it''s)'), (x'2a'), (.5e-2, :p, %s, ?)`,
+		"INSERT INTO t VALUES (1), (-- nested\n (0b10, NULL)), (1foo), (2)",
+		"INSERT INTO t VALUES (1), ((), 2), (3); INSERT INTO u VALUES (4), (5)",
+		"INSERT INTO t VALUES (1); , (2), (3), /* unclosed",
+		"INSERT INTO t VALUES (1), ((2), (3 + f(4))), (5), (6) returning id",
+		"INSERT INTO t VALUES (1), ((2)), (((3)), 4), ((5), ",
+		"INSERT INTO t VALUES (1), (2), (1 / 3), (4), (5)",
+		"SELECT f((1), (2), x), g((3), (4)), ((5), (6), z)",
+		"INSERT INTO t VALUES (1), " + strings.Repeat("(", 32) + "(2), x" + strings.Repeat(")", 32),
 		manyValues.String(),
 		manyIN.String(),
 	}
@@ -68,6 +78,18 @@ func TestFingerprintLiteralListShortcutMatchesTokenizer(t *testing.T) {
 			}
 		})
 	}
+}
+
+func FuzzFingerprintLiteralTupleParity(f *testing.F) {
+	for _, seed := range []string{"(2), (3)", "((1), 2), ((3),())", "#(\n (x'ff')", "(1), (2;3), (4)", "(1, `,`, 2)", "(1), ('\\\\')"} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, tail string) {
+		sql := "INSERT INTO t VALUES (1), " + tail
+		if got, want := FingerprintSQL(sql), fingerprintTokensOnly(sql); got != want {
+			t.Fatalf("%q: got %q, want %q", sql, got, want)
+		}
+	})
 }
 
 func TestFingerprintLiteralListShortcutFoldsRepeatedTuples(t *testing.T) {

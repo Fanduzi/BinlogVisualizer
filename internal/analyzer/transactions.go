@@ -25,8 +25,13 @@ type TransactionBuilder struct {
 	streaming          bool
 	groupKeys          bool
 	pending            []txnDetails
+	pendingSingles     []txnSingles
+	lastServer         serverProvenance
+	lastServerComplete bool
 	tableScratch       map[tableIdentity]int
 	operationScratch   map[string]int
+	spareTables        map[tableIdentity]int
+	spareOperations    map[string]int
 	statementScratch   []model.RetainedStatement
 	sourceScratch      []stmtSource
 	fingerprints       *fingerprintMemo
@@ -46,13 +51,52 @@ type ddlHold struct {
 	pos  int64
 }
 
+type txnSingles struct {
+	table singleCount[tableIdentity]
+	op    singleCount[string]
+}
+
+type singleCount[K comparable] struct {
+	key  K
+	rows int
+}
+
+// Only a second distinct key needs a map while the transaction is open.
+func (c *singleCount[K]) add(dst, scratch *map[K]int, key K, rows int) {
+	if *dst == nil {
+		var empty K
+		if c.key == empty || c.key == key {
+			c.key = key
+			c.rows += rows
+			return
+		}
+		c.promote(dst, scratch)
+	}
+	(*dst)[key] += rows
+}
+
+func (c *singleCount[K]) promote(dst, scratch *map[K]int) {
+	if *dst != nil {
+		return
+	}
+	*dst, *scratch = *scratch, nil
+	if *dst == nil {
+		*dst = make(map[K]int, 2)
+	}
+	var empty K
+	if c.key != empty {
+		(*dst)[c.key] = c.rows
+		*c = singleCount[K]{}
+	}
+}
+
 type inFlightTxn struct {
+	serverProvenance
+	singles                    txnSingles
+	serverComplete             bool
 	txnKey                     string
 	seq                        uint64
 	xaXID                      string
-	serverID                   uint32
-	serverVersion              string
-	serverFlavor               string
 	gtid                       string
 	gtidSID                    string
 	gtidGNO                    int64
@@ -440,7 +484,7 @@ func (b *TransactionBuilder) handleBegin(ev *model.NormalizedEvent, relation win
 		b.finalizeTransaction()
 	}
 	// Start a new explicit transaction
-	b.startTransaction(true)
+	b.startTransaction(true, ev)
 	b.current.hasStartBoundary = true
 	b.observeEvent(ev, relation)
 	return nil
@@ -460,7 +504,7 @@ func (b *TransactionBuilder) handleGTID(ev *model.NormalizedEvent, relation wind
 			b.finalizeTransaction()
 		} else if !b.current.hasGTID() && b.current.isExplicit {
 			if b.current.xaXID == "" {
-				return b.openBeginFailure(ev.Timestamp)
+				return b.openGroupFailure(ev.Timestamp)
 			}
 			return fmt.Errorf("GTID received while explicit transaction %s is in-flight", b.current.key())
 		} else {
@@ -475,7 +519,7 @@ func (b *TransactionBuilder) handleGTID(ev *model.NormalizedEvent, relation wind
 			return nil
 		}
 	}
-	b.startTransaction(false)
+	b.startTransaction(false, ev)
 	b.current.startedByGTID = true
 	b.current.hasStartBoundary = true
 	b.observeEvent(ev, relation)
@@ -553,12 +597,17 @@ func (b *TransactionBuilder) nextGTIDGroupError(ev *model.NormalizedEvent) error
 		return nil
 	}
 	if b.current.isExplicit && b.current.xaXID == "" {
-		return b.openBeginFailure(ev.Timestamp)
+		return b.openGroupFailure(ev.Timestamp)
 	}
 	if b.current.ignoredOnly() {
 		return &IgnoredOnlyGroupError{}
 	}
 	return nil
+}
+
+func (b *TransactionBuilder) openGroupFailure(at time.Time) error {
+	b.current.singles.table.promote(&b.current.tables, &b.spareTables)
+	return b.openBeginFailure(at)
 }
 
 func (b *TransactionBuilder) releasesOnGTID(ev *model.NormalizedEvent) bool {
@@ -578,14 +627,8 @@ func (b *TransactionBuilder) mergeProvenance(ev *model.NormalizedEvent) error {
 	if b.current.hasGTID() && eventHasGTID(ev) && !b.current.holdsGTID(ev.GTID, ev.GTIDSID, ev.GTIDGNO) {
 		return fmt.Errorf("conflicting GTID %q for transaction %s with canonical GTID %q", ev.GTIDString(), b.current.key(), b.current.gtidString())
 	}
-	if b.current.serverID == 0 {
-		b.current.serverID = ev.ServerID
-	}
-	if b.current.serverVersion == "" {
-		b.current.serverVersion = ev.ServerVersion
-	}
-	if b.current.serverFlavor == "" {
-		b.current.serverFlavor = ev.ServerFlavor
+	if !b.current.serverComplete {
+		b.current.serverComplete = b.current.fillServer(ev)
 	}
 	if !b.current.hasGTID() {
 		b.current.gtid, b.current.gtidSID, b.current.gtidGNO = ev.GTID, ev.GTIDSID, ev.GTIDGNO
@@ -625,7 +668,7 @@ func (b *TransactionBuilder) handleCommit(ev *model.NormalizedEvent, relation wi
 func (b *TransactionBuilder) handleRowsQuery(ev *model.NormalizedEvent, relation windowRelation) {
 	// If no transaction in flight, start an implicit one
 	if b.current == nil {
-		b.startTransaction(false)
+		b.startTransaction(false, ev)
 	}
 	b.observeEvent(ev, relation)
 
@@ -639,15 +682,20 @@ func (b *TransactionBuilder) handleRowsQuery(ev *model.NormalizedEvent, relation
 	b.current.stmtSeq++
 }
 
-func (b *TransactionBuilder) startTransaction(isExplicit bool) {
-	tables, operations := b.tableScratch, b.operationScratch
-	b.tableScratch, b.operationScratch = nil, nil
-	if tables == nil {
-		tables = make(map[tableIdentity]int, 1)
-		operations = make(map[string]int, 1)
+func (b *TransactionBuilder) startTransaction(isExplicit bool, ev *model.NormalizedEvent) {
+	// Preserve recycled maps across groups that only use the inline slots.
+	if b.tableScratch != nil {
+		b.spareTables, b.tableScratch = b.tableScratch, nil
+	}
+	if b.operationScratch != nil {
+		b.spareOperations, b.operationScratch = b.operationScratch, nil
+	}
+	p := serverProvenance{ev.ServerID, ev.ServerVersion, ev.ServerFlavor}
+	if b.lastServer != p {
+		b.lastServer, b.lastServerComplete = p, p.complete()
 	}
 	b.txnCounter++
-	b.scratch = inFlightTxn{seq: b.txnCounter, isExplicit: isExplicit, tables: tables, operations: operations}
+	b.scratch = inFlightTxn{seq: b.txnCounter, isExplicit: isExplicit, serverProvenance: b.lastServer, serverComplete: b.lastServerComplete}
 	b.current = &b.scratch
 	if b.groupKeys {
 		b.current.key()
@@ -664,7 +712,7 @@ func (b *TransactionBuilder) accumulateInTxnEvent(ev *model.NormalizedEvent, rel
 func (b *TransactionBuilder) accumulateRowEvent(ev *model.NormalizedEvent, relation windowRelation) {
 	// If no transaction in flight, start an implicit one
 	if b.current == nil {
-		b.startTransaction(false)
+		b.startTransaction(false, ev)
 	}
 	b.observeEvent(ev, relation)
 	if relation != insideWindow {
@@ -682,7 +730,7 @@ func (b *TransactionBuilder) accumulateRowEvent(ev *model.NormalizedEvent, relat
 
 	// Track table: "schema.table"
 	if ev.Schema != "" && ev.Table != "" {
-		b.current.tables[newTableIdentity(ev.Schema, ev.Table)] += ev.RowCount
+		b.current.singles.table.add(&b.current.tables, &b.spareTables, newTableIdentity(ev.Schema, ev.Table), ev.RowCount)
 	}
 
 	// Track operation
@@ -691,7 +739,7 @@ func (b *TransactionBuilder) accumulateRowEvent(ev *model.NormalizedEvent, relat
 		operation = b.current.rowOperation
 	}
 	if operation != "" {
-		b.current.operations[operation] += ev.RowCount
+		b.current.singles.op.add(&b.current.operations, &b.spareOperations, operation, ev.RowCount)
 	}
 	b.appendRowImages(ev)
 }
@@ -731,6 +779,7 @@ func (b *TransactionBuilder) finalizeTransaction() {
 		b.current.positionEnd = end
 	}
 	if openExplicit && b.current.totalRows > 0 {
+		b.current.singles.table.promote(&b.current.tables, &b.spareTables)
 		b.openDML = append(b.openDML, openDMLGroupFrom(b.current))
 	}
 	if start, end, ok := b.current.fullFileSpan.shared(); ok {
@@ -774,6 +823,13 @@ func (b *TransactionBuilder) finalizeTransaction() {
 		Completeness:      b.current.completeness(),
 		RowImages:         b.current.rowImages,
 		RowImagesOmitted:  b.current.rowImagesOmitted,
+	}
+	if b.streaming {
+		// The report drains these slots alongside the pending transaction details.
+		b.pendingSingles = append(b.pendingSingles[:len(b.pending)], b.current.singles)
+	} else {
+		b.current.singles.table.promote(&b.current.tables, &b.spareTables)
+		b.current.singles.op.promote(&b.current.operations, &b.spareOperations)
 	}
 	b.finishTransaction(txn)
 	b.current = nil

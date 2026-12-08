@@ -8,13 +8,11 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"sort"
+	"slices"
 )
 
-// delaySpillAt is how many delays stay in memory before they are written to
-// disk, 8 bytes each (64KiB). Past that, each transaction costs 8 bytes of
-// temp file instead of heap, so analyze memory no longer grows with the
-// transaction count (#364); 50M transactions is about 400MB on disk.
+// delaySpillAt bounds the non-zero delays in memory to 64 KiB by default.
+// Each subsequent non-zero delay costs eight bytes on disk.
 const delaySpillAt = 8 << 10
 
 // delayValues stores every delay exactly. Up to spillAt values live in mem;
@@ -22,11 +20,13 @@ const delaySpillAt = 8 << 10
 // back four times (16 bits per pass) with a 65536-entry histogram, so the
 // answer is the same value a full sort would pick.
 type delayValues struct {
-	spillAt int
-	n       int
-	nonZero bool
-	mem     []int64
-	buf     []byte
+	spillAt   int
+	n         int
+	zeros     int64
+	belowZero int64
+	nonZero   bool
+	mem       []int64
+	buf       []byte
 
 	file     *os.File
 	path     string
@@ -40,12 +40,17 @@ type delayValues struct {
 }
 
 func (d *delayValues) add(us int64) {
+	d.n++
+	if us == 0 {
+		d.zeros++
+		return
+	}
+	d.nonZero = true
+	if us < 0 {
+		d.belowZero++
+	}
 	if d.spillAt <= 0 {
 		d.spillAt = delaySpillAt
-	}
-	d.n++
-	if us != 0 {
-		d.nonZero = true
 	}
 	d.mem = append(d.mem, us)
 	if !d.noSpill && len(d.mem) >= d.spillAt {
@@ -96,10 +101,9 @@ func (d *delayValues) p95() (int64, error) {
 		return d.cachedP95, nil
 	}
 	var v int64
-	if d.spilled == 0 {
-		sorted := append([]int64(nil), d.mem...)
-		sort.Slice(sorted, func(i, j int) bool { return sorted[i] < sorted[j] })
-		v = percentile95(sorted)
+	if d.spilled == 0 && d.zeros == 0 {
+		slices.Sort(d.mem)
+		v = percentile95(d.mem)
 	} else {
 		var err error
 		v, err = d.selectRank(nearestRank95(d.n))
@@ -115,6 +119,16 @@ func (d *delayValues) p95() (int64, error) {
 // selectRank returns the k-th smallest delay (1-based). Signed values are
 // mapped to uint64 with the sign bit flipped, which keeps their order.
 func (d *delayValues) selectRank(k int) (int64, error) {
+	if int64(k) > d.belowZero {
+		if int64(k) <= d.belowZero+d.zeros {
+			return 0, nil
+		}
+		k -= int(d.zeros)
+	}
+	if d.spilled == 0 {
+		slices.Sort(d.mem)
+		return d.mem[k-1], nil
+	}
 	if d.file == nil {
 		return 0, errors.New("apply-delay values were spilled to a file that is closed")
 	}

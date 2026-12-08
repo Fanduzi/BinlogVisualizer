@@ -67,9 +67,15 @@ func analyzeFilesFast(input analysisInput, stream commandAnalyzer) (analyzedFile
 	return analyzedFiles{result: result, rawEvents: feed.rawEvents, observer: feed.observer}, nil
 }
 
+type mappedAnalysisFile struct {
+	file   *binlog.MappedFile
+	target int
+}
+
 type mappedChunk struct {
 	file      *binlog.MappedFile
 	fileIndex int
+	index     int
 	span      binlog.FileChunk
 }
 
@@ -82,75 +88,91 @@ type mappedChunkResult struct {
 }
 
 func runAnalysisMapReduce(input analysisInput, schema binlog.FlashSchemaResolver, workers int) (analyzedFiles, bool, error) {
-	files, chunks := mapAnalysisFiles(input.paths, workers)
+	files, maxChunks := mapAnalysisFiles(input.paths, workers)
 	defer func() {
-		for _, file := range files {
-			_ = file.Close()
+		for _, plan := range files {
+			_ = plan.file.Close()
 		}
 	}()
-	if len(chunks) == 0 {
+	if maxChunks == 0 {
 		return analyzedFiles{}, false, nil
 	}
-	return reduceMappedChunks(input.progress, mapAnalysisChunks(chunks, input, schema, workers), input.opts.HasGTIDSelectors())
+	mapped := mapAnalysisChunks(files, maxChunks, input, schema, min(workers, maxChunks))
+	return reduceMappedChunks(input.progress, mapped, input.opts.HasGTIDSelectors())
 }
 
-func mapAnalysisFiles(paths []string, workers int) ([]*binlog.MappedFile, []mappedChunk) {
+func mapAnalysisFiles(paths []string, workers int) ([]mappedAnalysisFile, int) {
 	sizes := make([]int64, len(paths))
 	var total int64
 	for i, path := range paths {
 		info, err := os.Stat(path)
 		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
-			return nil, nil
+			return nil, 0
 		}
 		sizes[i] = info.Size()
 		total += sizes[i]
 	}
 	if total == 0 || total < mapReduceMinBytes {
-		return nil, nil
+		return nil, 0
 	}
-	files := make([]*binlog.MappedFile, 0, len(paths))
-	chunks := make([]mappedChunk, 0, max(workers, len(paths)))
+	files := make([]mappedAnalysisFile, 0, len(paths))
+	maxChunks := 0
 	for index, path := range paths {
 		file, err := binlog.OpenMappedFile(path)
 		if err != nil || file == nil {
 			// The ordered reader reports the first error even if this is a late file.
-			return files, nil
+			return files, 0
 		}
-		files = append(files, file)
 		target := max(1, int(int64(workers)*sizes[index]/total))
-		for _, chunk := range binlog.IndexMappedChunks(file, target, mapReduceMinChunkBytes) {
-			chunks = append(chunks, mappedChunk{file: file, fileIndex: index, span: chunk})
-		}
+		files = append(files, mappedAnalysisFile{file: file, target: target})
+		maxChunks += target
 	}
-	return files, chunks
+	return files, maxChunks
 }
 
-func mapAnalysisChunks(chunks []mappedChunk, input analysisInput, schema binlog.FlashSchemaResolver, workers int) []mappedChunkResult {
-	results := make([]mappedChunkResult, len(chunks))
-	completed := make(chan int, workers)
+func mapAnalysisChunks(files []mappedAnalysisFile, maxChunks int, input analysisInput, schema binlog.FlashSchemaResolver, workers int) []mappedChunkResult {
+	results := make([]mappedChunkResult, maxChunks)
+	if workers == 1 {
+		for i, plan := range files {
+			span := binlog.IndexMappedChunks(plan.file, 1, mapReduceMinChunkBytes)[0]
+			results[i] = analyzeMappedChunk(mappedChunk{file: plan.file, fileIndex: i, span: span}, input.opts, schema)
+			input.progress.FinishFile(i)
+		}
+		return results[:len(files)]
+	}
+	jobs := make(chan mappedChunk, workers)
 	var group sync.WaitGroup
-	workers = min(workers, len(chunks))
-	for lane := range workers {
+	var progressMu sync.Mutex
+	for range workers {
 		group.Go(func() {
-			for index := lane; index < len(chunks); index += workers {
-				results[index] = analyzeMappedChunk(chunks[index], input.opts, schema)
-				completed <- index
+			for chunk := range jobs {
+				results[chunk.index] = analyzeMappedChunk(chunk, input.opts, schema)
+				if input.progress != nil {
+					advanceChunkProgress(input.progress, &progressMu, chunk)
+				}
 			}
 		})
 	}
-	for range chunks {
-		index := <-completed
-		chunk := chunks[index]
-		size := chunk.span.End - chunk.span.Start
-		if chunk.span.IsFirst {
-			size = chunk.span.End
-		}
-		if input.progress != nil {
-			input.progress.Advance(binlog.ParseProgress{Index: chunk.fileIndex, Offset: input.progress.offsets[chunk.fileIndex] + size})
-		}
+	count := 0
+	for i, plan := range files {
+		binlog.StreamMappedChunks(plan.file, plan.target, mapReduceMinChunkBytes, func(span binlog.FileChunk) {
+			jobs <- mappedChunk{file: plan.file, fileIndex: i, index: count, span: span}
+			count++
+		})
 	}
+	close(jobs)
 	group.Wait()
-	return results
+	return results[:count]
+}
+
+func advanceChunkProgress(progress *aggregateProgress, mu *sync.Mutex, chunk mappedChunk) {
+	mu.Lock()
+	defer mu.Unlock()
+	size := chunk.span.End - chunk.span.Start
+	if chunk.span.IsFirst {
+		size = chunk.span.End
+	}
+	progress.Advance(binlog.ParseProgress{Index: chunk.fileIndex, Offset: progress.offsets[chunk.fileIndex] + size})
 }
 
 func analyzeMappedChunk(chunk mappedChunk, opts analyzer.Options, schema binlog.FlashSchemaResolver) mappedChunkResult {

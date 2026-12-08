@@ -15,53 +15,103 @@ func (p *fpNormalizer) literalGroup(sql string, start, end int) {
 	p.closeParen(close)
 }
 
-// scanLiteralList reports the offset after the ")" of a parenthesized list that
-// holds only literals, separators, comments and whitespace. Anything a token
-// would classify as a word or an operator other than a sign keeps the list on
-// the token path, so the shortcut never changes a group's text.
+// Each comma followed by another folded group leaves the normalizer in the
+// same state. Consume only complete tuples so a partial or non-literal tail
+// resumes at its comma on the token path.
 func scanLiteralList(sql string, i int) (int, bool) {
-	sawLiteral := false
+	end, ok := scanLiteralTuple(sql, i)
+	if !ok {
+		return 0, false
+	}
+	for {
+		comma := skipListTrivia(sql, end)
+		if comma == len(sql) || sql[comma] != ',' {
+			return end, true
+		}
+		open := skipListTrivia(sql, comma+1)
+		if open == len(sql) || sql[open] != '(' {
+			return end, true
+		}
+		next, ok := scanLiteralTuple(sql, open)
+		if !ok {
+			return end, true
+		}
+		end = next
+	}
+}
+
+func skipListTrivia(sql string, i int) int {
+	for i < len(sql) {
+		switch {
+		case isFPSpace(sql[i]):
+			i++
+		case sql[i] == '#':
+			i = fpSkipToNewline(sql, i+1)
+		case sql[i] == '-' && i+1 < len(sql) && sql[i+1] == '-' && (i+2 == len(sql) || isFPSpace(sql[i+2])):
+			i = fpSkipToNewline(sql, i+2)
+		case sql[i] == '/' && i+1 < len(sql) && sql[i+1] == '*':
+			i = fpSkipBlockComment(sql, i+2)
+		default:
+			return i
+		}
+	}
+	return i
+}
+
+func scanLiteralTuple(sql string, i int) (int, bool) {
+	depth, sawLiteral := 1, false
 	for j := i + 1; j < len(sql); {
 		c := sql[j]
 		switch {
-		case isFPSpace(c) || c == ';':
-			j++
-		case c == ',':
-			j++
-		case c == ')':
-			return j + 1, sawLiteral
-		case c == '-' && j+1 < len(sql) && sql[j+1] == '-' && (j+2 >= len(sql) || isFPSpace(sql[j+2])):
-			j = fpSkipToNewline(sql, j+2)
-		case c == '-' || c == '+':
-			sawLiteral = true
-			j++
-		case c == '?' || (c == '%' && j+1 < len(sql) && sql[j+1] == 's'):
-			sawLiteral = true
-			if c == '?' {
-				j++
-			} else {
-				j += 2
-			}
-		case c == ':' && j+1 < len(sql) && isFPIdentStart(sql[j+1]):
-			sawLiteral = true
-			j = fpIdentEnd(sql, j+2)
 		case c == '\'' || c == '"':
 			sawLiteral = true
 			j = fpSkipQuoted(sql, j, c)
-		case isFPLiteralPrefix(sql, j):
-			sawLiteral = true
-			j = fpSkipQuoted(sql, j+1, '\'')
 		case isFPDigit(c) || (c == '.' && j+1 < len(sql) && isFPDigit(sql[j+1])):
-			sawLiteral = true
 			end, ident := fpScanNumber(sql, j)
 			if ident {
 				return 0, false
 			}
-			j = end
-		case c == '#':
-			j = fpSkipToNewline(sql, j+1)
-		case c == '/' && j+1 < len(sql) && sql[j+1] == '*':
-			j = fpSkipBlockComment(sql, j+2)
+			sawLiteral, j = true, end
+		case c == ',' || isFPSpace(c):
+			j++
+		case c == ')':
+			if !sawLiteral {
+				return 0, false
+			}
+			depth--
+			j++
+			if depth == 0 {
+				return j, true
+			}
+		case c == '(':
+			// Bound rescanning when a deeply nested expression cannot fold.
+			if depth == 16 {
+				return 0, false
+			}
+			depth++
+			sawLiteral = false
+			j++
+		case c == '#' || c == '/' || c == '-':
+			if next := skipListTrivia(sql, j); next != j {
+				j = next
+			} else if c == '-' {
+				sawLiteral = true
+				j++
+			} else {
+				return 0, false
+			}
+		case c == '+' || c == '?':
+			sawLiteral = true
+			j++
+		case c == '%' && j+1 < len(sql) && sql[j+1] == 's':
+			sawLiteral = true
+			j += 2
+		case c == ':' && j+1 < len(sql) && isFPIdentStart(sql[j+1]):
+			sawLiteral = true
+			j = fpIdentEnd(sql, j+2)
+		case isFPLiteralPrefix(sql, j):
+			sawLiteral = true
+			j = fpSkipQuoted(sql, j+1, '\'')
 		case hasFoldPrefix(sql[j:], "null") && !isFPIdentPartAt(sql, j+len("null")):
 			sawLiteral = true
 			j += len("null")

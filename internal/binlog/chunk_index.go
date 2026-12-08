@@ -94,27 +94,39 @@ type FileChunk struct {
 // IndexMappedChunks aims for targetChunks chunks and cuts only where the
 // next chunk can start with no in-flight transaction.
 func IndexMappedChunks(mf *MappedFile, targetChunks int, minChunkBytes int64) []FileChunk {
+	var chunks []FileChunk
+	StreamMappedChunks(mf, targetChunks, minChunkBytes, func(chunk FileChunk) {
+		chunks = append(chunks, chunk)
+	})
+	return chunks
+}
+
+// StreamMappedChunks emits each transaction-closed range as soon as its end
+// is known, in file order.
+func StreamMappedChunks(mf *MappedFile, targetChunks int, minChunkBytes int64, emit func(FileChunk)) {
 	end := int64(len(mf.data))
 	chunk := FileChunk{Start: binlogMagicSize, End: end, IsFirst: true, IsLast: true}
 	if targetChunks <= 1 || end < minChunkBytes*2 {
-		return []FileChunk{chunk}
+		emit(chunk)
+		return
 	}
-	s := chunkBoundary{postHeader: mf.fde.EventTypeHeaderLengths, activeTableMaps: make(map[uint64]int64)}
+	s := chunkBoundary{postHeader: mf.fde.EventTypeHeaderLengths}
 	stride := max(minChunkBytes, end/int64(targetChunks))
 	checksum := int64(0)
 	if mf.fde.ChecksumAlgorithm == replication.BINLOG_CHECKSUM_ALG_CRC32 {
 		checksum = replication.BinlogChecksumLength
 	}
-	var chunks []FileChunk
+	count := 0
 	cut := func(pos int64) {
 		if pos-chunk.Start >= stride && end-pos >= minChunkBytes && pos < end {
 			chunk.End, chunk.IsLast = pos, false
-			chunks = append(chunks, chunk)
+			emit(chunk)
+			count++
 			chunk = FileChunk{Start: pos, End: end, IsLast: true, TableMapOffsets: s.snapshot()}
 		}
 	}
 	pos, cursor := int64(binlogMagicSize), int64(binlogMagicSize)
-	for pos+replication.EventHeaderSize <= end && len(chunks) < targetChunks-1 {
+	for pos+replication.EventHeaderSize <= end && count < targetChunks-1 {
 		header := mf.data[pos : pos+replication.EventHeaderSize]
 		size := int64(binary.LittleEndian.Uint32(header[eventSizeOffset:]))
 		if size < replication.EventHeaderSize+checksum || size > end-pos {
@@ -124,7 +136,7 @@ func IndexMappedChunks(mf *MappedFile, targetChunks int, minChunkBytes int64) []
 		if kind == replication.FORMAT_DESCRIPTION_EVENT && pos != binlogMagicSize {
 			break // The remaining serial range can change its format mid-file.
 		}
-		if isChunkGTID(kind) && !s.inTxn && s.xaDepth == 0 && cursor == pos {
+		if !s.inTxn && s.xaDepth == 0 && cursor == pos && isChunkGTID(kind) {
 			cut(pos)
 		}
 		body := mf.data[pos+replication.EventHeaderSize : pos+size-checksum]
@@ -137,29 +149,46 @@ func IndexMappedChunks(mf *MappedFile, targetChunks int, minChunkBytes int64) []
 				cursor += size
 			}
 		}
-		if closed && s.xaDepth == 0 && cursor == pos && len(chunks) < targetChunks-1 {
+		if closed && s.xaDepth == 0 && cursor == pos && count < targetChunks-1 {
 			cut(pos)
 		}
 	}
-	return append(chunks, chunk)
+	emit(chunk)
 }
 
 type chunkBoundary struct {
-	postHeader      []byte
-	activeTableMaps map[uint64]int64
-	inTxn           bool
-	explicit        bool
-	seenGTID        bool
-	xaDepth         int
+	postHeader     []byte
+	tableID        uint64
+	tableMapOffset int64
+	otherTableMaps map[uint64]int64
+	inTxn          bool
+	explicit       bool
+	seenGTID       bool
+	xaDepth        int
 }
 
 func (s *chunkBoundary) snapshot() []int64 {
-	var offsets []int64
-	for _, offset := range s.activeTableMaps {
+	if s.tableMapOffset == 0 {
+		return nil
+	}
+	offsets := make([]int64, 1, 1+len(s.otherTableMaps))
+	offsets[0] = s.tableMapOffset
+	for _, offset := range s.otherTableMaps {
 		offsets = append(offsets, offset)
 	}
 	slices.Sort(offsets)
 	return offsets
+}
+
+func (s *chunkBoundary) noteTableMap(id uint64, pos int64) {
+	if s.tableMapOffset == 0 || s.tableID == id {
+		s.tableID, s.tableMapOffset = id, pos
+		return
+	}
+	if s.otherTableMaps == nil {
+		s.otherTableMaps = make(map[uint64]int64)
+	}
+	s.otherTableMaps[id] = pos
 }
 
 func isChunkGTID(kind replication.EventType) bool {
@@ -181,19 +210,21 @@ func (s *chunkBoundary) observe(kind replication.EventType, pos int64, body []by
 		if len(s.postHeader) >= int(kind) {
 			width := eventTableIDSize(s.postHeader, kind)
 			if len(body) >= width {
-				s.activeTableMaps[mysql.FixedLengthInt(body[:width])] = pos
+				s.noteTableMap(mysql.FixedLengthInt(body[:width]), pos)
 			}
 		}
 	case replication.XA_PREPARE_LOG_EVENT:
 		s.closeTxn()
 	case replication.ROWS_QUERY_EVENT, replication.MARIADB_ANNOTATE_ROWS_EVENT:
 		s.inTxn = true
-	default:
-		if isChunkGTID(kind) {
-			s.inTxn, s.seenGTID = true, true
-		} else if IsRowImageEvent(canonicalEventType(kind)) {
-			return false, s.row(kind, body)
-		}
+	case replication.GTID_EVENT, replication.ANONYMOUS_GTID_EVENT, replication.MARIADB_GTID_EVENT, replication.GTID_TAGGED_LOG_EVENT:
+		s.inTxn, s.seenGTID = true, true
+	case replication.WRITE_ROWS_EVENTv0, replication.WRITE_ROWS_EVENTv1, replication.WRITE_ROWS_EVENTv2,
+		replication.UPDATE_ROWS_EVENTv0, replication.UPDATE_ROWS_EVENTv1, replication.UPDATE_ROWS_EVENTv2,
+		replication.DELETE_ROWS_EVENTv0, replication.DELETE_ROWS_EVENTv1, replication.DELETE_ROWS_EVENTv2,
+		replication.PARTIAL_UPDATE_ROWS_EVENT, replication.MARIADB_WRITE_ROWS_COMPRESSED_EVENT_V1,
+		replication.MARIADB_UPDATE_ROWS_COMPRESSED_EVENT_V1, replication.MARIADB_DELETE_ROWS_COMPRESSED_EVENT_V1:
+		return false, s.row(kind, body)
 	}
 	return false, false
 }
@@ -206,12 +237,14 @@ func (s *chunkBoundary) row(kind replication.EventType, body []byte) bool {
 	if len(body) < width+2 {
 		return false
 	}
-	if _, active := s.activeTableMaps[mysql.FixedLengthInt(body[:width])]; !active {
+	id := mysql.FixedLengthInt(body[:width])
+	if s.tableMapOffset == 0 || (id != s.tableID && s.otherTableMaps[id] == 0) {
 		return true
 	}
 	s.inTxn = true
 	if binary.LittleEndian.Uint16(body[width:])&replication.RowsEventStmtEndFlag != 0 {
-		clear(s.activeTableMaps)
+		s.tableMapOffset = 0
+		clear(s.otherTableMaps)
 	}
 	return false
 }

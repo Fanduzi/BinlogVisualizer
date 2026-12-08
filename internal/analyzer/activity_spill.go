@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"time"
 
@@ -22,8 +23,10 @@ import (
 // A temp file that cannot be created falls back to memory, as apply-delay does.
 var activityInlineLimit = 8192
 
-// actRec is one table in one minute. 4 + 8*8 bytes on disk, after the minute.
+// actRec keeps the minute beside its counters so a buffer can be sorted in place.
+// The disk format stores the minute followed by 4 + 8*8 bytes of counters and ID.
 type actRec struct {
+	minute                                  int64
 	id                                      uint32
 	tableRows, rows, insertRows, updateRows uint64
 	deleteRows, events, ddl, bytes          uint64
@@ -128,12 +131,13 @@ type activityStore struct {
 	limit int
 	n     int
 	ids   map[tableIdentity]uint32
-	names []tableIdentity
+	names []activityTable
 
-	buf   map[cellKey]*actRec
+	index map[cellKey]int
+	cells []actRec
+	last  int // index of the last touched cell, or -1 after a flush
 	runs  []run
 	spans []span
-	mem   map[int64][]actRec
 
 	off      int64
 	file     *os.File
@@ -157,7 +161,8 @@ func newActivityStore() *activityStore {
 	s := &activityStore{
 		limit: activityInlineLimit,
 		ids:   make(map[tableIdentity]uint32),
-		buf:   make(map[cellKey]*actRec),
+		index: make(map[cellKey]int),
+		last:  -1,
 	}
 	runtime.SetFinalizer(s, (*activityStore).Close)
 	return s
@@ -208,35 +213,43 @@ func (s *activityStore) touchNanos(minute int64, id uint32) *actRec {
 		return nil
 	}
 	key := cellKey{min: minute, id: id}
-	if rec := s.buf[key]; rec != nil {
-		return rec
+	if s.last >= 0 && s.cells[s.last].minute == minute && s.cells[s.last].id == id {
+		return &s.cells[s.last]
 	}
-	// The buffer cap bounds a series that has to spill. One that still fits
-	// the inline report stays in its map instead of making the round trip.
-	if !s.noSpill && s.n > s.limit && len(s.buf)*actRecSize > spillResidentBytes {
+	if i, ok := s.index[key]; ok {
+		s.last = i
+		return &s.cells[i]
+	}
+	if !s.noSpill && s.n > s.limit && len(s.cells)*actRecSize > spillResidentBytes {
 		if err := s.flushBuffer(); err != nil {
 			if isSpillRead(err) {
 				s.err = err
 				return nil
 			}
 			s.keepInMemory()
-			if s.err != nil {
-				return nil
-			}
+			// The failed spill may have recalled a previous copy of this cell.
+			return s.touchNanos(minute, id)
 		}
 	}
-	rec := &actRec{id: key.id}
-	s.buf[key] = rec
+	s.last = len(s.cells)
+	s.index[key] = s.last
+	s.cells = append(s.cells, actRec{minute: minute, id: id})
 	s.n++
-	return rec
+	return &s.cells[s.last]
 }
 
 func (s *activityStore) idOf(id tableIdentity) uint32 {
+	if s.last >= 0 {
+		tid := s.cells[s.last].id
+		if s.names[tid].id == id {
+			return tid
+		}
+	}
 	if tid, ok := s.ids[id]; ok {
 		return tid
 	}
 	tid := uint32(len(s.names))
-	s.names = append(s.names, id)
+	s.names = append(s.names, activityTable{id: id, name: id.String()})
 	s.ids[id] = tid
 	return tid
 }
@@ -292,28 +305,24 @@ func (s *activityStore) keepInMemory() {
 }
 
 func (s *activityStore) flushBuffer() error {
-	if s.noSpill || len(s.buf) == 0 {
+	if s.noSpill || len(s.cells) == 0 {
 		return nil
 	}
-	keys := make([]cellKey, 0, len(s.buf))
-	for k := range s.buf {
-		keys = append(keys, k)
-	}
-	sort.Slice(keys, func(i, j int) bool {
-		if keys[i].min != keys[j].min {
-			return keys[i].min < keys[j].min
-		}
-		return keys[i].id < keys[j].id
-	})
-	buf := make([]byte, len(keys)*diskRecSize)
-	for i, k := range keys {
-		putDisk(buf[i*diskRecSize:], k.min, *s.buf[k])
+	s.last = -1
+	slices.SortFunc(s.cells, compareActivityCells)
+	buf := make([]byte, len(s.cells)*diskRecSize)
+	for i, rec := range s.cells {
+		putDisk(buf[i*diskRecSize:], rec.minute, rec)
 	}
 	if err := s.writeNew(buf); err != nil {
+		for i, rec := range s.cells {
+			s.index[cellKey{min: rec.minute, id: rec.id}] = i
+		}
 		return err
 	}
-	s.runs = append(s.runs, run{off: s.off - int64(len(buf)), n: len(keys)})
-	clear(s.buf)
+	s.runs = append(s.runs, run{off: s.off - int64(len(buf)), n: len(s.cells)})
+	clear(s.index)
+	s.cells = s.cells[:0]
 	if err := s.cascade(); err != nil {
 		return err
 	}
@@ -534,11 +543,12 @@ func (s *activityStore) recall() error {
 		}
 		for c.ok {
 			k := cellKey{min: c.min, id: c.rec.id}
-			if dst := s.buf[k]; dst != nil {
-				addAct(dst, c.rec)
+			if i, ok := s.index[k]; ok {
+				addAct(&s.cells[i], c.rec)
 			} else {
-				rec := c.rec
-				s.buf[k] = &rec
+				c.rec.minute = c.min
+				s.index[k] = len(s.cells)
+				s.cells = append(s.cells, c.rec)
 			}
 			if err := c.pull(s); err != nil {
 				return err
@@ -712,35 +722,16 @@ func (s *activityStore) inline() bool {
 		return false
 	}
 	if s.noSpill || s.file == nil || s.n <= s.limit {
-		if err := s.loadMem(); err != nil {
+		if err := s.recall(); err != nil {
 			s.err = err
 			return false
 		}
 		s.dropFile()
+		s.indexInline()
 		return true
 	}
+	s.index, s.cells, s.last = nil, nil, -1
 	return false
-}
-
-func (s *activityStore) loadMem() error {
-	if err := s.recall(); err != nil {
-		return err
-	}
-	if len(s.buf) == 0 {
-		return nil
-	}
-	if s.mem == nil {
-		s.mem = make(map[int64][]actRec, len(s.buf))
-	}
-	for k, rec := range s.buf {
-		s.mem[k.min] = append(s.mem[k.min], *rec)
-	}
-	for min, recs := range s.mem {
-		sort.Slice(recs, func(i, j int) bool { return recs[i].id < recs[j].id })
-		s.mem[min] = recs
-	}
-	clear(s.buf)
-	return nil
 }
 
 func (s *activityStore) dropFile() {
@@ -783,7 +774,7 @@ func (s *activityStore) TableRows(minute time.Time) map[string]int {
 		if out == nil {
 			out = make(map[string]int)
 		}
-		out[s.names[rec.id].String()] = int(rec.tableRows)
+		out[s.names[rec.id].name] = int(rec.tableRows)
 	}
 	return out
 }
@@ -796,55 +787,23 @@ func (s *activityStore) Activity(schema, table string) []model.TableActivityPoin
 		return nil
 	}
 	var points []model.TableActivityPoint
-	take := func(at time.Time, recs []actRec) {
-		for _, rec := range recs {
-			if rec.id != tid || !rec.hasActivity() {
-				continue
-			}
-			points = append(points, model.TableActivityPoint{
-				Minute:      at,
-				Rows:        int(rec.rows),
-				InsertRows:  int(rec.insertRows),
-				UpdateRows:  int(rec.updateRows),
-				DeleteRows:  int(rec.deleteRows),
-				EventCount:  int(rec.events),
-				BinlogBytes: int64(rec.bytes),
-				DDLCount:    int(rec.ddl),
-			})
-		}
-	}
-	if err := s.eachMinute(take); err != nil {
-		if s.err == nil {
-			s.err = err
-		}
-		return nil
-	}
-	sort.Slice(points, func(i, j int) bool {
-		return points[i].Minute.Before(points[j].Minute)
-	})
-	return points
-}
-
-func (s *activityStore) eachMinute(take func(time.Time, []actRec)) error {
-	if len(s.mem) > 0 {
-		keys := make([]int64, 0, len(s.mem))
-		for k := range s.mem {
-			keys = append(keys, k)
-		}
-		sort.Slice(keys, func(i, j int) bool { return keys[i] < keys[j] })
-		for _, k := range keys {
-			take(time.Unix(0, k).UTC(), s.mem[k])
-		}
-		return nil
+	if n := s.names[tid].points; n > 0 {
+		points = make([]model.TableActivityPoint, 0, n)
 	}
 	for _, sp := range s.spans {
 		recs, err := s.readSpan(sp)
 		if err != nil {
-			return err
+			if s.err == nil {
+				s.err = err
+			}
+			return nil
 		}
-		take(time.Unix(0, sp.min).UTC(), recs)
+		i := sort.Search(len(recs), func(i int) bool { return recs[i].id >= tid })
+		if i < len(recs) && recs[i].id == tid && recs[i].hasActivity() {
+			points = append(points, recs[i].activityPoint(sp.min))
+		}
 	}
-	return nil
+	return points
 }
 
 // Close releases the spill file. It is safe to call more than once.
@@ -856,8 +815,7 @@ func (s *activityStore) Close() {
 	s.closed = true
 	runtime.SetFinalizer(s, nil)
 	s.dropFile()
-	s.buf = nil
-	s.mem = nil
+	s.index, s.cells, s.spans, s.last = nil, nil, nil, -1
 	s.names = nil
 	s.ids = nil
 }
@@ -867,9 +825,6 @@ func (s *activityStore) records(minute time.Time) ([]actRec, error) {
 		return nil, errors.New("activity series is closed")
 	}
 	key := minute.UTC().UnixNano()
-	if recs, ok := s.mem[key]; ok {
-		return recs, nil
-	}
 	i := sort.Search(len(s.spans), func(i int) bool { return s.spans[i].min >= key })
 	if i >= len(s.spans) || s.spans[i].min != key {
 		return nil, nil
@@ -878,6 +833,9 @@ func (s *activityStore) records(minute time.Time) ([]actRec, error) {
 }
 
 func (s *activityStore) readSpan(sp span) ([]actRec, error) {
+	if len(s.cells) > 0 {
+		return s.cells[sp.off : int(sp.off)+sp.n], nil
+	}
 	raw, err := s.readAt(sp.off, sp.n*diskRecSize)
 	if err != nil {
 		return nil, err

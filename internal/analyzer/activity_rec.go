@@ -1,6 +1,53 @@
 package analyzer
 
-import "encoding/binary"
+import (
+	"cmp"
+	"encoding/binary"
+	"slices"
+	"time"
+
+	"binlogviz/internal/model"
+)
+
+type activityTable struct {
+	id     tableIdentity
+	name   string
+	points int
+}
+
+func compareActivityCells(a, b actRec) int {
+	if a.minute != b.minute {
+		return cmp.Compare(a.minute, b.minute)
+	}
+	return cmp.Compare(a.id, b.id)
+}
+
+// Inline spans address the sorted cells by index. Spilled spans use file offsets.
+func (s *activityStore) indexInline() {
+	s.index, s.last = nil, -1
+	slices.SortFunc(s.cells, compareActivityCells)
+	for i := range s.names {
+		s.names[i].points = 0
+	}
+	s.spans = s.spans[:0]
+	for i, rec := range s.cells {
+		if i == 0 || rec.minute != s.cells[i-1].minute {
+			s.spans = append(s.spans, span{min: rec.minute, off: int64(i)})
+		}
+		s.spans[len(s.spans)-1].n++
+		if rec.hasActivity() {
+			s.names[rec.id].points++
+		}
+	}
+}
+
+func (r actRec) activityPoint(minute int64) model.TableActivityPoint {
+	return model.TableActivityPoint{
+		Minute: time.Unix(0, minute).UTC(), Rows: int(r.rows),
+		InsertRows: int(r.insertRows), UpdateRows: int(r.updateRows), DeleteRows: int(r.deleteRows),
+		EventCount: int(r.events), DDLCount: int(r.ddl), BinlogBytes: int64(r.bytes),
+	}
+}
 
 // One spilled record is the minute followed by the actRec fields, little endian.
 
