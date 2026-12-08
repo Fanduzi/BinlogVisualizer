@@ -345,7 +345,7 @@ func flashbackBinlogPos(t *testing.T, sql string) int64 {
 
 func TestFlashbackRoundTripMySQL80(t *testing.T) {
 	if os.Getenv("BINLOGVIZ_FLASHBACK_E2E") == "" {
-		t.Skip("set BINLOGVIZ_FLASHBACK_E2E=1 to round-trip on a local MySQL 8.0 server")
+		t.Skip("set BINLOGVIZ_FLASHBACK_E2E=1 to round-trip on a local MySQL server")
 	}
 	forceEnglishRuntimeOutput(t)
 	if _, err := exec.LookPath("sudo"); err != nil && os.Getenv("BINLOGVIZ_MYSQL") == "" {
@@ -354,8 +354,8 @@ func TestFlashbackRoundTripMySQL80(t *testing.T) {
 
 	vars := e2eMySQL(t, "SELECT @@log_bin, @@binlog_format, @@binlog_row_image, @@binlog_row_metadata, @@gtid_mode, @@version")
 	fields := strings.Fields(vars)
-	if len(fields) < 6 || fields[0] != "1" || fields[1] != "ROW" || fields[2] != "FULL" || fields[3] != "FULL" || fields[4] != "ON" || !strings.HasPrefix(fields[5], "8.0") {
-		t.Fatalf("server is not MySQL 8.0 ROW/GTID/FULL: %s", vars)
+	if len(fields) < 6 || fields[0] != "1" || fields[1] != "ROW" || fields[2] != "FULL" || fields[3] != "FULL" || fields[4] != "ON" || !e2eMySQL80or84(fields[5]) {
+		t.Fatalf("server is not MySQL 8.0 or 8.4 with ROW/GTID/FULL: %s", vars)
 	}
 
 	mode := e2eMySQL(t, "SELECT @@SESSION.sql_mode")
@@ -364,7 +364,7 @@ func TestFlashbackRoundTripMySQL80(t *testing.T) {
 	}
 
 	const checksumSQL = "CHECKSUM TABLE shop.wide, shop.heap, shop.jdoc, shop.jheap, shop.chars, shop.gen, shop.es, shop.cj, shop.yearnum"
-	e2eMySQL(t, "RESET MASTER")
+	e2eResetBinlogs(t, fields[5])
 	e2eMySQL(t, readTestdata(t, "flashback_setup.sql"))
 	beforeSum := e2eMySQL(t, checksumSQL)
 	beforeRows := e2eMySQL(t, flashbackOrderSQL)
@@ -1517,7 +1517,7 @@ func e2eIncidentBinlog(t *testing.T) string {
 	names := binlogNames(t, e2eMySQL(t, "SHOW BINARY LOGS"))
 	name := names[len(names)-2]
 	dst := filepath.Join(t.TempDir(), name)
-	e2eCopy(t, e2eDatadirPrefix()+datadir+"/"+name, dst)
+	e2eCopy(t, datadir+"/"+name, dst)
 	return dst
 }
 

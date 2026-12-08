@@ -23,19 +23,31 @@ func TestFlashbackMinimalMetadataMySQL57(t *testing.T) {
 
 // e2eBinlogPosition returns the position after the statements written so far,
 // so a later run can select what follows without selecting the DDL.
-func e2eBinlogPosition(t *testing.T) string {
+func e2eBinlogPosition(t *testing.T, version string) string {
 	t.Helper()
-	out := e2eMySQL(t, "SHOW MASTER STATUS")
-	fields := strings.Fields(out)
-	for i, f := range fields {
-		if f == "mysql-bin." || strings.HasPrefix(f, "mysql-bin.") {
-			if i+1 < len(fields) {
-				return fields[i+1]
-			}
-		}
+	query := "SHOW MASTER STATUS"
+	if strings.HasPrefix(version, "8.4.") {
+		query = "SHOW BINARY LOG STATUS"
 	}
-	t.Fatalf("no position in SHOW MASTER STATUS:\n%s", out)
+	out := e2eMySQL(t, query)
+	if fields := strings.Fields(out); len(fields) >= 2 {
+		return fields[1]
+	}
+	t.Fatalf("no position in %s:\n%s", query, out)
 	return ""
+}
+
+func e2eMySQL80or84(version string) bool {
+	return strings.HasPrefix(version, "8.0.") || strings.HasPrefix(version, "8.4.")
+}
+
+func e2eResetBinlogs(t *testing.T, version string) {
+	t.Helper()
+	query := "RESET MASTER"
+	if strings.HasPrefix(version, "8.4.") {
+		query = "RESET BINARY LOGS AND GTIDS"
+	}
+	e2eMySQL(t, query)
 }
 
 func e2eMinimalMetadataUndo(t *testing.T, prefixes ...string) {
@@ -133,8 +145,9 @@ func TestFlashbackStaleDefinitionKeyMySQL80(t *testing.T) {
 		t.Skip("set BINLOGVIZ_FLASHBACK_E2E=1 to round-trip on a local MySQL server")
 	}
 	forceEnglishRuntimeOutput(t)
-	if ver := mysqlVersion(e2eMySQL(t, "SELECT @@version")); strings.HasPrefix(ver, "5.7") {
-		t.Skip("the ALTER-and-restart path is exercised on 8.0")
+	ver := mysqlVersion(e2eMySQL(t, "SELECT @@version"))
+	if strings.HasPrefix(ver, "5.7") {
+		t.Skip("the ALTER-and-restart path is exercised on MySQL 8.0 and 8.4")
 	}
 	const ddl = "CREATE TABLE stale.k (id INT NOT NULL, note VARCHAR(8) NOT NULL, PRIMARY KEY (note)) DEFAULT CHARSET=utf8mb4"
 
@@ -147,7 +160,7 @@ SET GLOBAL binlog_row_metadata = 'MINIMAL';`)
 	e2eMySQL(t, "CREATE DATABASE stale")
 	e2eMySQL(t, ddl)
 	e2eMySQL(t, "ALTER TABLE stale.k DROP PRIMARY KEY, ADD PRIMARY KEY (id)")
-	pos := e2eBinlogPosition(t)
+	pos := e2eBinlogPosition(t, ver)
 	e2eMySQL(t, `
 INSERT INTO stale.k VALUES (1,'a'),(2,'b'),(3,'c');
 UPDATE stale.k SET note='bb' WHERE id=2;

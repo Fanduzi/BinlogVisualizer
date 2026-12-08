@@ -22,20 +22,20 @@ func TestFlashbackRemoteMySQL80(t *testing.T) {
 	}
 	vars := e2eMySQL(t, "SELECT @@log_bin, @@binlog_format, @@binlog_row_metadata, @@version")
 	fields := strings.Fields(vars)
-	if len(fields) < 4 || fields[0] != "1" || fields[1] != "ROW" || fields[2] != "FULL" || !strings.HasPrefix(fields[3], "8.0") {
-		t.Fatalf("server is not MySQL 8.0 with FULL metadata ROW binlogging: %s", vars)
+	if len(fields) < 4 || fields[0] != "1" || fields[1] != "ROW" || fields[2] != "FULL" || !e2eMySQL80or84(fields[3]) {
+		t.Fatalf("server is not MySQL 8.0 or 8.4 with FULL metadata ROW binlogging: %s", vars)
 	}
 	setupRedoTable(t)
 
 	// The replication account is created before the dumped window: account
 	// DDL inside the selected range would refuse the undo (ADR 0015).
 	e2eMySQL(t, `
-DROP USER IF EXISTS 'binlogviz_remote'@'127.0.0.1';
-CREATE USER 'binlogviz_remote'@'127.0.0.1' IDENTIFIED WITH mysql_native_password BY 'fbrem-pw-123';
-GRANT REPLICATION SLAVE, REPLICATION CLIENT ON *.* TO 'binlogviz_remote'@'127.0.0.1';
+DROP USER IF EXISTS 'binlogviz_remote'@'%';
+CREATE USER 'binlogviz_remote'@'%' IDENTIFIED BY 'fbrem-pw-123';
+GRANT REPLICATION SLAVE, REPLICATION CLIENT ON *.* TO 'binlogviz_remote'@'%';
 FLUSH PRIVILEGES;`)
 	t.Cleanup(func() {
-		_, _ = e2eMySQLResult(t, "DROP USER IF EXISTS 'binlogviz_remote'@'127.0.0.1'")
+		_, _ = e2eMySQLResult(t, "DROP USER IF EXISTS 'binlogviz_remote'@'%'")
 	})
 	t.Setenv("BINLOGVIZ_MYSQL_PASSWORD", "fbrem-pw-123")
 
@@ -60,12 +60,12 @@ DELETE FROM redot.t WHERE id = 2;`)
 	}
 
 	stdout, stderr, err := executeFlashbackLikeMain(t,
-		"--host", "127.0.0.1", "--user", "binlogviz_remote",
+		"--host", e2eRemoteHost(), "--user", "binlogviz_remote",
 		"--start-file", last, "--include-table", "redot.t")
 	if err != nil {
 		t.Fatalf("remote flashback: %v\n%s", err, stderr)
 	}
-	if !strings.Contains(stderr, "remote://127.0.0.1:3306") {
+	if !strings.Contains(stderr, "remote://"+e2eRemoteHost()) {
 		t.Fatalf("resolved paths line missing the remote origin:\n%s", stderr)
 	}
 	for _, want := range []string{

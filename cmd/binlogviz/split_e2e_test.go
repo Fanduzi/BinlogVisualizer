@@ -49,8 +49,8 @@ SET GLOBAL binlog_row_image = 'FULL';
 SET GLOBAL binlog_row_metadata = 'FULL';`)
 	vars := e2eMySQL(t, "SELECT @@log_bin, @@binlog_format, @@binlog_row_image, @@binlog_row_metadata, @@gtid_mode, @@version")
 	fields := strings.Fields(vars)
-	if len(fields) < 6 || fields[0] != "1" || fields[1] != "ROW" || fields[2] != "FULL" || fields[3] != "FULL" || fields[4] != "ON" || !strings.HasPrefix(fields[5], "8.0") {
-		t.Fatalf("server is not MySQL 8.0 ROW/GTID/FULL: %s", vars)
+	if len(fields) < 6 || fields[0] != "1" || fields[1] != "ROW" || fields[2] != "FULL" || fields[3] != "FULL" || fields[4] != "ON" || !e2eMySQL80or84(fields[5]) {
+		t.Fatalf("server is not MySQL 8.0 or 8.4 ROW/GTID/FULL: %s", vars)
 	}
 
 	e2eMySQL(t, `
@@ -123,8 +123,8 @@ func TestSplitRedoPartsRoundTrip(t *testing.T) {
 		t.Fatal("BINLOGVIZ_FLASHBACK_E2E requires sudo mysql or BINLOGVIZ_MYSQL")
 	}
 	ver := mysqlVersion(e2eMySQL(t, "SELECT @@version"))
-	if !strings.HasPrefix(ver, "8.0") {
-		t.Fatalf("MySQL 8.0 required for binlog_row_metadata=FULL, got %s", ver)
+	if !e2eMySQL80or84(ver) {
+		t.Fatalf("MySQL 8.0 or 8.4 required for binlog_row_metadata=FULL, got %s", ver)
 	}
 	e2eMySQL(t, `
 SET GLOBAL binlog_format = 'ROW';

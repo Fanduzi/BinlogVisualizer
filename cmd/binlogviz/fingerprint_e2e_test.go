@@ -25,8 +25,8 @@ func TestAnalyzeFingerprintsMySQL80(t *testing.T) {
 		t.Fatal("BINLOGVIZ_FLASHBACK_E2E requires sudo mysql or BINLOGVIZ_MYSQL")
 	}
 	ver := mysqlVersion(e2eMySQL(t, "SELECT @@version"))
-	if !strings.HasPrefix(ver, "8.0") {
-		t.Fatalf("MySQL 8.0 required for binlog_row_metadata=FULL, got %s", ver)
+	if !e2eMySQL80or84(ver) {
+		t.Fatalf("MySQL 8.0 or 8.4 required for binlog_row_metadata=FULL, got %s", ver)
 	}
 	// Rows_query emission is a dynamic global — force it so the incident
 	// window carries statement text even on a stock server config.
