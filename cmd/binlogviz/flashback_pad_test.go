@@ -14,7 +14,7 @@ import (
 // PAD_CHAR_TO_FULL_LENGTH must still restore CHAR keys under NO PAD
 // collations, and a keyed undo that matches anything but one row must roll
 // back. MySQL 5.7 has no utf8mb4_0900 collation, so that server uses
-// utf8mb4_general_ci and utf8mb4_bin. The name matches the 8.0 e2e filter.
+// utf8mb4_general_ci and utf8mb4_bin. The name matches the CI e2e filter.
 func TestFlashbackRoundTripMySQL80PadCharModes(t *testing.T) {
 	if os.Getenv("BINLOGVIZ_FLASHBACK_E2E") == "" {
 		t.Skip("set BINLOGVIZ_FLASHBACK_E2E=1 to apply on a local MySQL server")
@@ -22,12 +22,12 @@ func TestFlashbackRoundTripMySQL80PadCharModes(t *testing.T) {
 	forceEnglishRuntimeOutput(t)
 	ver := mysqlVersion(e2eMySQL(t, "SELECT @@version"))
 	switch {
-	case strings.HasPrefix(ver, "8.0"):
+	case e2eMySQL80or84(ver):
 		flashbackPadMySQL80(t)
 	case strings.HasPrefix(ver, "5.7"):
 		flashbackPadMySQL57(t)
 	default:
-		t.Fatalf("MySQL 8.0 or 5.7 required, got %s", ver)
+		t.Fatalf("MySQL 8.0, 8.4, or 5.7 required, got %s", ver)
 	}
 }
 
@@ -40,7 +40,7 @@ SET GLOBAL binlog_row_metadata = 'FULL';`)
 	vars := e2eMySQL(t, "SELECT @@log_bin, @@binlog_format, @@binlog_row_image, @@binlog_row_metadata, @@gtid_mode")
 	fields := strings.Fields(vars)
 	if len(fields) < 5 || fields[0] != "1" || fields[1] != "ROW" || fields[2] != "FULL" || fields[3] != "FULL" || fields[4] != "ON" {
-		t.Fatalf("server is not MySQL 8.0 ROW/GTID/FULL: %s", vars)
+		t.Fatalf("server is missing ROW/GTID/FULL settings: %s", vars)
 	}
 	e2eMySQL(t, `
 DROP DATABASE IF EXISTS pad347;
