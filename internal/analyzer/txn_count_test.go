@@ -25,8 +25,8 @@ func TestTxnCountsWithoutKeySets(t *testing.T) {
 	tables := NewTableAggregator()
 	minutes := NewMinuteAggregator()
 	for _, ev := range events {
-		tables.Consume(ev)
-		minutes.Consume(ev)
+		tables.Consume(evAt(ev))
+		minutes.Consume(evAt(ev))
 	}
 	got := map[string]int{}
 	for _, s := range tables.Snapshot() {

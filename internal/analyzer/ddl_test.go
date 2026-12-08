@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"binlogviz/internal/model"
-	"binlogviz/internal/mysqlexpr"
 )
 
 func TestParseDDLStatementMultiTableDrop(t *testing.T) {
@@ -61,7 +60,7 @@ func TestDDLAggregatorCollectsFromEventsAndStatements(t *testing.T) {
 	base := time.Date(2026, 4, 15, 10, 30, 0, 0, time.UTC)
 
 	agg := NewDDLAggregator()
-	agg.ConsumeEvent(model.NormalizedEvent{
+	agg.ConsumeEvent(evPtr(model.NormalizedEvent{
 		Timestamp:     base.Add(2 * time.Minute),
 		BinlogPath:    "mysql-bin.000002",
 		PositionStart: 120,
@@ -69,13 +68,13 @@ func TestDDLAggregatorCollectsFromEventsAndStatements(t *testing.T) {
 		BinlogBytes:   60,
 		EventType:     "QUERY",
 		QuerySQL:      "CREATE TABLE inventory.items (id BIGINT PRIMARY KEY)",
-	})
-	agg.ConsumeEvent(model.NormalizedEvent{
+	}))
+	agg.ConsumeEvent(evPtr(model.NormalizedEvent{
 		Timestamp: base.Add(time.Minute),
 		EventType: "ROWS",
 		Operation: "INSERT",
 		RowCount:  3,
-	})
+	}))
 	agg.ConsumeStatement(base, "mysql-bin.000001", 40, 80, 40, "DROP TABLE app.old_orders")
 
 	got := agg.Snapshot()
@@ -485,5 +484,7 @@ func BenchmarkParseDDLStatementNonDDLRowsQuery(b *testing.B) {
 // parseDDLStatementPlain is parseDDLStatement under the default dialect the
 // analyzer uses for schema-file DDL.
 func parseDDLStatementPlain(sql string) (DDLStatement, bool) {
-	return parseDDLStatement(sql, mysqlexpr.Dialect{})
+	var syntax ddlSyntax
+	stmt, _, ok := syntax.parse(&model.NormalizedEvent{QuerySQL: sql})
+	return stmt, ok
 }

@@ -90,8 +90,8 @@ type hotRowAggregator struct {
 	items       hotHeap
 	overflow    bool
 	evictions   int
-	ranked      map[string]struct{}
-	unavailable map[string]model.HotRowGap
+	ranked      map[tableIdentity]struct{}
+	unavailable map[tableIdentity]model.HotRowGap
 }
 
 func newHotRowAggregator(limit int) *hotRowAggregator {
@@ -101,12 +101,12 @@ func newHotRowAggregator(limit int) *hotRowAggregator {
 	return &hotRowAggregator{
 		limit:       limit,
 		byKey:       make(map[hotKey]*hotAcc),
-		ranked:      make(map[string]struct{}),
-		unavailable: make(map[string]model.HotRowGap),
+		ranked:      make(map[tableIdentity]struct{}),
+		unavailable: make(map[tableIdentity]model.HotRowGap),
 	}
 }
 
-func (a *hotRowAggregator) Consume(ev model.NormalizedEvent) {
+func (a *hotRowAggregator) Consume(ev *model.NormalizedEvent) {
 	if a == nil || (ev.Operation != "UPDATE" && ev.Operation != "DELETE") {
 		return
 	}
@@ -140,7 +140,7 @@ func hotRowSource(acc *hotAcc) string {
 
 // observeKeys ranks every key an event carries, noting a table whose images
 // did not carry the key columns.
-func (a *hotRowAggregator) observeKeys(ev model.NormalizedEvent) {
+func (a *hotRowAggregator) observeKeys(ev *model.NormalizedEvent) {
 	added := 0
 	for _, key := range ev.RowKeys {
 		if key == "" {
@@ -151,11 +151,12 @@ func (a *hotRowAggregator) observeKeys(ev model.NormalizedEvent) {
 	}
 	if added == 0 {
 		a.noteUnavailable(ev.Schema, ev.Table, model.HotRowReasonValues)
+	} else {
+		a.clearUnavailable(ev.Schema, ev.Table)
 	}
 }
 
-func (a *hotRowAggregator) observe(ev model.NormalizedEvent, pk string) {
-	a.clearUnavailable(ev.Schema, ev.Table)
+func (a *hotRowAggregator) observe(ev *model.NormalizedEvent, pk string) {
 	key := hotKey{schema: ev.Schema, table: ev.Table, pk: pk}
 	if acc, ok := a.byKey[key]; ok {
 		if ev.RowKeysFromSchema {
@@ -198,7 +199,7 @@ func (a *hotRowAggregator) observe(ev model.NormalizedEvent, pk string) {
 	a.overflow = true
 	// Every replacement deletes a key and inserts one. The map's tombstones
 	// make it grow (about 1MB by 100k replacements at limit 8192) although it
-	// never holds more than limit keys, so rebuild it now and then (#364).
+	// never holds more than limit keys, so rebuild it now and then.
 	// Lookups and Snapshot (which sorts) do not depend on map layout.
 	a.evictions++
 	if a.evictions%a.limit == 0 {
@@ -218,12 +219,8 @@ func (a *hotRowAggregator) observe(ev model.NormalizedEvent, pk string) {
 	heap.Fix(&a.items, 0)
 }
 
-func tableGapID(schema, table string) string {
-	return schema + "\x00" + table
-}
-
 func (a *hotRowAggregator) noteUnavailable(schema, table, reason string) {
-	id := tableGapID(schema, table)
+	id := newTableIdentity(schema, table)
 	if _, ok := a.ranked[id]; ok {
 		return
 	}
@@ -234,7 +231,7 @@ func (a *hotRowAggregator) noteUnavailable(schema, table, reason string) {
 }
 
 func (a *hotRowAggregator) clearUnavailable(schema, table string) {
-	id := tableGapID(schema, table)
+	id := newTableIdentity(schema, table)
 	a.ranked[id] = struct{}{}
 	delete(a.unavailable, id)
 }
