@@ -26,8 +26,8 @@ func TestAnalyzeRemoteMySQL80(t *testing.T) {
 	}
 	vars := e2eMySQL(t, "SELECT @@log_bin, @@binlog_format, @@version")
 	fields := strings.Fields(vars)
-	if len(fields) < 3 || fields[0] != "1" || fields[1] != "ROW" || !strings.HasPrefix(fields[2], "8.0") {
-		t.Fatalf("server is not MySQL 8.0 with ROW binlogging: %s", vars)
+	if len(fields) < 3 || fields[0] != "1" || fields[1] != "ROW" || !e2eMySQL80or84(fields[2]) {
+		t.Fatalf("server is not MySQL 8.0 or 8.4 with ROW binlogging: %s", vars)
 	}
 
 	e2eMySQL(t, `
@@ -36,17 +36,17 @@ CREATE DATABASE remsrc;
 CREATE TABLE remsrc.t (id INT PRIMARY KEY, v INT NOT NULL);
 INSERT INTO remsrc.t VALUES (1, 10), (2, 20), (3, 30);`)
 	e2eMySQL(t, `
-DROP USER IF EXISTS 'binlogviz_remote'@'127.0.0.1';
-CREATE USER 'binlogviz_remote'@'127.0.0.1' IDENTIFIED WITH mysql_native_password BY 'remsrc-pw-123';
-GRANT REPLICATION SLAVE, REPLICATION CLIENT ON *.* TO 'binlogviz_remote'@'127.0.0.1';
+DROP USER IF EXISTS 'binlogviz_remote'@'%';
+CREATE USER 'binlogviz_remote'@'%' IDENTIFIED BY 'remsrc-pw-123';
+GRANT REPLICATION SLAVE, REPLICATION CLIENT ON *.* TO 'binlogviz_remote'@'%';
 FLUSH PRIVILEGES;`)
 	t.Cleanup(func() {
-		_, _ = e2eMySQLResult(t, "DROP USER IF EXISTS 'binlogviz_remote'@'127.0.0.1'; DROP DATABASE IF EXISTS remsrc;")
+		_, _ = e2eMySQLResult(t, "DROP USER IF EXISTS 'binlogviz_remote'@'%'; DROP DATABASE IF EXISTS remsrc;")
 	})
 	t.Setenv("BINLOGVIZ_MYSQL_PASSWORD", "remsrc-pw-123")
 
 	out, stderr, err := executeAnalyzeLikeMain(t,
-		"--host", "127.0.0.1", "--user", "binlogviz_remote",
+		"--host", e2eRemoteHost(), "--user", "binlogviz_remote",
 		"--include-table", "remsrc.t", "--format", "json")
 	if err != nil {
 		t.Fatalf("remote analyze failed: %v\nstderr=%s", err, stderr)
@@ -78,13 +78,13 @@ FLUSH PRIVILEGES;`)
 		t.Fatalf("SHOW BINARY LOGS returned no rows:\n%s", logs)
 	}
 	if _, stderr, err = executeAnalyzeLikeMain(t,
-		"--host", "127.0.0.1", "--user", "binlogviz_remote",
+		"--host", e2eRemoteHost(), "--user", "binlogviz_remote",
 		"--start-file", last, "--format", "json"); err != nil {
 		t.Fatalf("--start-file %s failed: %v\nstderr=%s", last, err, stderr)
 	}
 	// A purged name fails input, not a server error the operator decodes.
 	_, _, err = executeAnalyzeLikeMain(t,
-		"--host", "127.0.0.1", "--user", "binlogviz_remote", "--start-file", "binlog.999999")
+		"--host", e2eRemoteHost(), "--user", "binlogviz_remote", "--start-file", "binlog.999999")
 	if err == nil {
 		t.Fatal("a start-file absent from the manifest must fail")
 	}
@@ -95,7 +95,7 @@ FLUSH PRIVILEGES;`)
 
 	// A wrong password is an input failure, never a report.
 	_, stderr, err = executeAnalyzeLikeMain(t,
-		"--host", "127.0.0.1", "--user", "binlogviz_remote", "--password", "wrong")
+		"--host", e2eRemoteHost(), "--user", "binlogviz_remote", "--password", "wrong")
 	if err == nil {
 		t.Fatal("a wrong password must fail")
 	}

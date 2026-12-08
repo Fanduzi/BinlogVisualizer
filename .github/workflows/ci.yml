@@ -283,6 +283,122 @@ jobs:
             fi
           done
 
+  flashback-e2e-mysql84:
+    name: flashback e2e (MySQL 8.4)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      mysql84:
+        image: mysql:8.4.13
+        env:
+          MYSQL_ROOT_PASSWORD: e2e84
+          MYSQL_ROOT_HOST: "%"
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pe2e84 --silent"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - name: Install MySQL client
+        run: |
+          if ! command -v mysqlbinlog >/dev/null 2>&1; then
+            sudo apt-get update && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y mysql-client-core
+          fi
+      - name: Enable ROW/GTID/FULL binlogs on MySQL 8.4
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          # A service container cannot pass mysqld arguments, so write the
+          # flags and restart that container. Its id is also where the tests
+          # exec their client and copy binlogs from.
+          docker exec -i "${{ job.services.mysql84.id }}" sh -c 'cat > /etc/mysql/conf.d/zz-binlogviz-e2e.cnf' <<'EOF'
+          [mysqld]
+          server-id=1
+          log_bin=mysql-bin
+          binlog_format=ROW
+          gtid_mode=ON
+          enforce_gtid_consistency=ON
+          binlog_row_image=FULL
+          binlog_row_metadata=FULL
+          binlog_checksum=CRC32
+          binlog_rows_query_log_events=ON
+          character-set-server=utf8mb4
+          collation-server=utf8mb4_0900_ai_ci
+          EOF
+          docker restart "${{ job.services.mysql84.id }}"
+          for _ in $(seq 1 60); do
+            if docker exec -e MYSQL_PWD=e2e84 "${{ job.services.mysql84.id }}" mysql --protocol=socket -uroot --connect-timeout=5 -e 'SELECT 1' </dev/null >/dev/null 2>&1; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "MySQL 8.4 did not become ready within 120s" >&2
+          docker logs --tail 80 "${{ job.services.mysql84.id }}" >&2 || true
+          exit 1
+      - name: Verify MySQL 8.4 ROW/GTID/FULL
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          line=$(docker exec -e MYSQL_PWD=e2e84 "${{ job.services.mysql84.id }}" mysql --protocol=socket -uroot -N --batch --connect-timeout=10 -e "SELECT @@version, @@log_bin, @@binlog_format, @@binlog_row_image, @@binlog_row_metadata, @@gtid_mode")
+          echo "server: $line"
+          set -- $(printf '%s\n' "$line" | tr '\t' ' ')
+          if [ "$#" -lt 6 ] || [[ "$1" != 8.4.* ]] || [ "$2" != "1" ] || [ "$3" != "ROW" ] || [ "$4" != "FULL" ] || [ "$5" != "FULL" ] || [ "$6" != "ON" ]; then
+            echo "server is not MySQL 8.4 ROW/GTID/FULL: $line" >&2
+            exit 1
+          fi
+      - name: Round-trip flashback on MySQL 8.4
+        timeout-minutes: 18
+        env:
+          BINLOGVIZ_FLASHBACK_E2E: "1"
+          BINLOGVIZ_MYSQL: docker exec -i -e MYSQL_PWD=e2e84 ${{ job.services.mysql84.id }} mysql --protocol=socket -uroot
+          # The datadir lives in the container, so binlogs and dumps go
+          # through docker cp instead of this filesystem.
+          BINLOGVIZ_E2E_DATADIR_PREFIX: "${{ job.services.mysql84.id }}:"
+        run: |
+          set -euo pipefail
+          # A skip or a -run miss still exits 0. -v prints --- PASS; require every name.
+          log=$(mktemp)
+          go test -count=1 -timeout 12m -v ./cmd/binlogviz \
+            -run 'TestFlashbackRoundTripMySQL80|TestFlashbackMinimalMetadataMySQL80|TestFlashbackStaleDefinitionKeyMySQL80|TestNumericDecodeMySQL80|TestFlashbackFailedApplyDropsAndSignals|TestAnalyzeRemoteMySQL80|TestRedoReplayMySQL80|TestRedoRemoteMySQL80|TestFlashbackRemoteMySQL80|TestRedoWhereReplayMySQL80|TestFlashbackWhereMySQL80|TestSplitFlashbackPerTableRoundTrip|TestSplitRedoPartsRoundTrip|TestAnalyzeFingerprintsMySQL80|TestAnalyzeThreadIDMySQL80' 2>&1 | tee "$log"
+          if grep -E '^[[:space:]]*--- SKIP:' "$log"; then
+            echo "MySQL 8.4 e2e skipped" >&2
+            exit 1
+          fi
+          for name in TestFlashbackRoundTripMySQL80 TestFlashbackMinimalMetadataMySQL80 TestFlashbackStaleDefinitionKeyMySQL80 TestNumericDecodeMySQL80 TestFlashbackFailedApplyDropsAndSignals TestAnalyzeRemoteMySQL80 TestRedoReplayMySQL80 TestRedoRemoteMySQL80 TestFlashbackRemoteMySQL80 TestRedoWhereReplayMySQL80 TestFlashbackWhereMySQL80 TestSplitFlashbackPerTableRoundTrip TestSplitRedoPartsRoundTrip TestAnalyzeFingerprintsMySQL80 TestAnalyzeThreadIDMySQL80; do
+            if ! grep -q -E "^--- PASS: ${name} \\(" "$log"; then
+              echo "missing --- PASS for ${name}" >&2
+              exit 1
+            fi
+          done
+      - name: Guard SQL on MySQL 8.4
+        timeout-minutes: 5
+        env:
+          BINLOGVIZ_GUARD_MYSQL: docker exec -i -e MYSQL_PWD=e2e84 ${{ job.services.mysql84.id }} mysql --protocol=socket -uroot
+        run: |
+          set -euo pipefail
+          # The guard's message cut exists only in the emitted SQL, so these
+          # tests run it on the server. A skip or a -run miss still exits 0.
+          log=$(mktemp)
+          go test -count=1 -timeout 4m -v ./internal/guard \
+            -run 'OnServer' 2>&1 | tee "$log"
+          if grep -E '^[[:space:]]*--- SKIP:' "$log"; then
+            echo "guard server tests skipped" >&2
+            exit 1
+          fi
+          for name in TestGuardMessageOnServer TestGuardMatchOnServer TestGuardMessageCutSweepOnServer; do
+            if ! grep -q -E "^--- PASS: ${name} \\(" "$log"; then
+              echo "missing --- PASS for ${name}" >&2
+              exit 1
+            fi
+          done
+
   flashback-difftest:
     name: flashback difftest
     runs-on: ubuntu-latest

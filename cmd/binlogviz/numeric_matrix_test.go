@@ -28,7 +28,7 @@ func TestNumericDecodeMySQL80(t *testing.T) {
 	forceEnglishRuntimeOutput(t)
 
 	tables := numericTables()
-	numericMySQL(t, "RESET MASTER")
+	numericReset(t)
 	numericMySQL(t, "DROP DATABASE IF EXISTS numx; CREATE DATABASE numx")
 	var create, insert bytes.Buffer
 	for _, tbl := range tables {
@@ -1124,6 +1124,15 @@ func numericMySQL(t *testing.T, stdin string) string {
 		t.Fatalf("mysql: %v\nstderr:\n%s\nstdout:\n%s\nSQL:\n%s", err, stderr.String(), stdout.String(), snippet)
 	}
 	return stdout.String()
+}
+
+func numericReset(t *testing.T) {
+	t.Helper()
+	query := "RESET MASTER"
+	if strings.HasPrefix(mysqlVersion(numericMySQL(t, "SELECT @@version")), "8.4.") {
+		query = "RESET BINARY LOGS AND GTIDS"
+	}
+	numericMySQL(t, query)
 }
 
 func numericClosedBinlog(t *testing.T) string {

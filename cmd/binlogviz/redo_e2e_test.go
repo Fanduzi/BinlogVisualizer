@@ -21,8 +21,8 @@ func TestRedoReplayMySQL80(t *testing.T) {
 		t.Fatal("BINLOGVIZ_FLASHBACK_E2E requires sudo mysql or BINLOGVIZ_MYSQL")
 	}
 	ver := mysqlVersion(e2eMySQL(t, "SELECT @@version"))
-	if !strings.HasPrefix(ver, "8.0") {
-		t.Fatalf("MySQL 8.0 required for binlog_row_metadata=FULL, got %s", ver)
+	if !e2eMySQL80or84(ver) {
+		t.Fatalf("MySQL 8.0 or 8.4 required for binlog_row_metadata=FULL, got %s", ver)
 	}
 	e2eMySQL(t, `
 SET GLOBAL binlog_format = 'ROW';
@@ -71,8 +71,8 @@ func TestRedoRemoteMySQL80(t *testing.T) {
 	}
 	vars := e2eMySQL(t, "SELECT @@log_bin, @@binlog_format, @@binlog_row_metadata, @@version")
 	fields := strings.Fields(vars)
-	if len(fields) < 4 || fields[0] != "1" || fields[1] != "ROW" || fields[2] != "FULL" || !strings.HasPrefix(fields[3], "8.0") {
-		t.Fatalf("server is not MySQL 8.0 with FULL metadata ROW binlogging: %s", vars)
+	if len(fields) < 4 || fields[0] != "1" || fields[1] != "ROW" || fields[2] != "FULL" || !e2eMySQL80or84(fields[3]) {
+		t.Fatalf("server is not MySQL 8.0 or 8.4 with FULL metadata ROW binlogging: %s", vars)
 	}
 	setupRedoTable(t)
 	e2eMySQL(t, `
@@ -94,17 +94,17 @@ DELETE FROM redot.t WHERE id = 2;`)
 		t.Fatalf("SHOW BINARY LOGS returned no rows:\n%s", logs)
 	}
 	e2eMySQL(t, `
-DROP USER IF EXISTS 'binlogviz_remote'@'127.0.0.1';
-CREATE USER 'binlogviz_remote'@'127.0.0.1' IDENTIFIED WITH mysql_native_password BY 'redorem-pw-123';
-GRANT REPLICATION SLAVE, REPLICATION CLIENT ON *.* TO 'binlogviz_remote'@'127.0.0.1';
+DROP USER IF EXISTS 'binlogviz_remote'@'%';
+CREATE USER 'binlogviz_remote'@'%' IDENTIFIED BY 'redorem-pw-123';
+GRANT REPLICATION SLAVE, REPLICATION CLIENT ON *.* TO 'binlogviz_remote'@'%';
 FLUSH PRIVILEGES;`)
 	t.Cleanup(func() {
-		_, _ = e2eMySQLResult(t, "DROP USER IF EXISTS 'binlogviz_remote'@'127.0.0.1'")
+		_, _ = e2eMySQLResult(t, "DROP USER IF EXISTS 'binlogviz_remote'@'%'")
 	})
 	t.Setenv("BINLOGVIZ_MYSQL_PASSWORD", "redorem-pw-123")
 
 	stdout, stderr, err := executeRedoLikeMain(t,
-		"--host", "127.0.0.1", "--user", "binlogviz_remote",
+		"--host", e2eRemoteHost(), "--user", "binlogviz_remote",
 		"--start-file", last, "--include-table", "redot.t")
 	if err != nil {
 		t.Fatalf("remote redo: %v\n%s", err, stderr)
