@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/go-mysql-org/go-mysql/replication"
 )
@@ -49,20 +50,38 @@ func readEvents(bp *replication.BinlogParser, path string, offset int64, consume
 		return err
 	}
 	size := info.Size()
-	magic := make([]byte, binlogMagicSize)
-	if _, err := io.ReadFull(f, magic); err != nil {
-		return err
-	}
-	if !bytes.Equal(magic, replication.BinLogFileHeader) {
-		return fmt.Errorf("%s is not a valid binlog file, head 4 bytes must fe'bin' ", path)
-	}
+	r := &eventReader{bp: bp, size: size, path: path, consumed: consumed, fault: fault}
 	if fault == nil {
-		fault = &rowsFault{}
+		r.fault = &rowsFault{}
 	}
-	reader := bufio.NewReaderSize(f, 4<<20)
-	r := &eventReader{bp: bp, reader: reader, size: size, path: path, consumed: consumed, fault: fault}
 	if len(fast) != 0 {
 		r.fast = fast[0]
+	}
+	var magic [binlogMagicSize]byte
+	head := magic[:]
+	if mapped, unmap, ok := mapBinlog(f, info); ok {
+		defer func() { _ = unmap() }()
+		r.mapped = mapped
+		if len(mapped) < binlogMagicSize {
+			return io.ErrUnexpectedEOF
+		}
+		head = mapped[:binlogMagicSize]
+	} else {
+		r.reader = streamReaders.Get().(*bufio.Reader)
+		r.reader.Reset(f)
+		defer func() {
+			r.reader.Reset(nil)
+			streamReaders.Put(r.reader)
+		}()
+		if _, err := io.ReadFull(r.reader, head); err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			r.size = -1
+		}
+	}
+	if !bytes.Equal(head, replication.BinLogFileHeader) {
+		return fmt.Errorf("%s is not a valid binlog file, head 4 bytes must fe'bin' ", path)
 	}
 	if offset > binlogMagicSize {
 		// The Format Description is always read first, as go-mysql does.
@@ -70,10 +89,12 @@ func readEvents(bp *replication.BinlogParser, path string, offset int64, consume
 		if _, err := r.next(binlogMagicSize, onEvent); err != nil {
 			return err
 		}
-		if _, err := f.Seek(offset, io.SeekStart); err != nil {
-			return err
+		if r.reader != nil {
+			if _, err := f.Seek(offset, io.SeekStart); err != nil {
+				return err
+			}
+			r.reader.Reset(f)
 		}
-		reader.Reset(f)
 		*consumed = offset
 	} else {
 		offset = binlogMagicSize
@@ -91,9 +112,13 @@ func readEvents(bp *replication.BinlogParser, path string, offset int64, consume
 	}
 }
 
+// streamReaders keeps the buffered fallback's 4 MiB allocation between files.
+var streamReaders = sync.Pool{New: func() any { return bufio.NewReaderSize(nil, 4<<20) }}
+
 type eventReader struct {
 	bp          *replication.BinlogParser
 	reader      *bufio.Reader
+	mapped      []byte
 	header      [replication.EventHeaderSize]byte
 	size        int64
 	path        string
@@ -121,22 +146,47 @@ type cachedTableMap struct {
 // caller's unread-tail check reports).
 func (r *eventReader) next(pos int64, onEvent replication.OnEventFunc) (int64, error) {
 	left := r.size - pos
-	if left < replication.EventHeaderSize {
+	if r.size >= 0 && left < replication.EventHeaderSize {
 		return 0, nil
 	}
-	if _, err := io.ReadFull(r.reader, r.header[:]); err != nil {
-		if err == io.ErrUnexpectedEOF {
+	header := r.header[:]
+	if r.mapped != nil {
+		header = r.mapped[pos : pos+replication.EventHeaderSize]
+	} else if _, err := io.ReadFull(r.reader, header); err != nil {
+		if r.size < 0 && err == io.EOF {
+			return 0, nil
+		}
+		if r.size >= 0 && err == io.ErrUnexpectedEOF {
 			err = io.EOF
 		}
 		return 0, err
 	}
-	eventSize := int64(binary.LittleEndian.Uint32(r.header[eventSizeOffset:]))
+	eventSize := int64(binary.LittleEndian.Uint32(header[eventSizeOffset:]))
 	if eventSize < replication.EventHeaderSize {
 		return 0, fmt.Errorf("invalid event header, event size is %d, too small", eventSize)
 	}
-	if eventSize > left {
+	if r.size >= 0 && eventSize > left {
 		// Never allocate more than the file still holds.
 		return 0, fmt.Errorf("get event err %v, need %d but got %d", io.EOF, eventSize-replication.EventHeaderSize, left-replication.EventHeaderSize)
+	}
+	if r.mapped != nil {
+		return r.dispatch(r.mapped[pos:pos+eventSize:pos+eventSize], onEvent)
+	}
+	raw, err := r.readBufferedFrame(eventSize)
+	if err != nil {
+		return 0, err
+	}
+	return r.dispatch(raw, onEvent)
+}
+
+func (r *eventReader) readBufferedFrame(eventSize int64) ([]byte, error) {
+	if r.size < 0 {
+		// Grow with the bytes received before trusting the stream's size field.
+		raw := bytes.NewBuffer(bytes.Clone(r.header[:]))
+		if _, err := io.CopyN(raw, r.reader, eventSize-replication.EventHeaderSize); err != nil {
+			return nil, err
+		}
+		return slices.Clip(raw.Bytes()), nil
 	}
 	// Decoded events and captured row data can keep slices into this frame.
 	// The native analyze path consumes each frame before the next read, so
@@ -145,7 +195,7 @@ func (r *eventReader) next(pos int64, onEvent replication.OnEventFunc) (int64, e
 	if r.fast == nil {
 		raw = make([]byte, eventSize)
 	} else {
-		if cap(r.frameBuf) < int(eventSize) {
+		if int64(cap(r.frameBuf)) < eventSize {
 			r.frameBuf = make([]byte, eventSize)
 		}
 		raw = r.frameBuf[:eventSize:eventSize]
@@ -155,9 +205,9 @@ func (r *eventReader) next(pos int64, onEvent replication.OnEventFunc) (int64, e
 		if err == io.ErrUnexpectedEOF {
 			err = io.EOF
 		}
-		return 0, err
+		return nil, err
 	}
-	return r.dispatch(raw, onEvent)
+	return raw, nil
 }
 
 // dispatch checks and decodes one whole event frame — the part of next that
@@ -200,6 +250,11 @@ func (r *eventReader) dispatch(raw []byte, onEvent replication.OnEventFunc) (int
 		// Checked here as a bounded stream; go-mysql would decompress the
 		// frame with no limit and keep every inner event. The consumer
 		// walks the inner events through payload.each.
+		if r.mapped != nil {
+			// The replay closure can retain the compressed bytes.
+			raw = slices.Clip(bytes.Clone(raw))
+			body = raw[replication.EventHeaderSize : replication.EventHeaderSize+len(body)]
+		}
 		payload, err := decodePayload(body, r.fde, r.fast == nil)
 		if err != nil {
 			return 0, corrupt(err.Error())
@@ -226,6 +281,12 @@ func (r *eventReader) dispatch(raw []byte, onEvent replication.OnEventFunc) (int
 	r.fault.err = nil
 	var ev *replication.BinlogEvent
 	var err error
+	// go-mysql can retain frame bytes in decoded events and errors, including
+	// cell strings and blobs that redo keeps after readEvents returns.
+	if r.mapped != nil && eventType != replication.FORMAT_DESCRIPTION_EVENT && eventType != replication.TRANSACTION_PAYLOAD_EVENT {
+		raw = slices.Clip(bytes.Clone(raw))
+		body = raw[replication.EventHeaderSize : replication.EventHeaderSize+len(body)]
+	}
 	if eventType == replication.TABLE_MAP_EVENT && r.tableIDSize > 0 && len(body) >= r.tableIDSize {
 		ev, err = r.parseTableMap(raw, body)
 	} else {
@@ -276,8 +337,8 @@ func (r *eventReader) parseTableMap(raw, body []byte) (*replication.BinlogEvent,
 		(*r.activeMaps)[id] = cached.event
 		return &replication.BinlogEvent{RawData: raw, Header: header, Event: cached.event}, nil
 	}
-	if r.reader == nil || r.fast != nil {
-		// The frame source may reuse its storage while the table map is live.
+	if r.mapped == nil && (r.reader == nil || r.fast != nil) {
+		// Remote and fast buffered sources may reuse the frame while the table map is live.
 		raw = slices.Clip(bytes.Clone(raw))
 		body = raw[replication.EventHeaderSize : replication.EventHeaderSize+len(body)]
 	}

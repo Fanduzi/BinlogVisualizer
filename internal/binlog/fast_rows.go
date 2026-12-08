@@ -3,9 +3,12 @@ package binlog
 import (
 	"encoding/binary"
 	"fmt"
+	"strconv"
 
 	"github.com/go-mysql-org/go-mysql/mysql"
 	"github.com/go-mysql-org/go-mysql/replication"
+
+	"binlogviz/internal/model"
 )
 
 type tableScanPlan struct {
@@ -23,14 +26,23 @@ type scanKey struct {
 	index      int
 	prefix     string
 	unsigned   *bool
+	parts      []scanKeyPart
+	partAt     []int // Wire column to 1-based position in primary-key order.
 	fromSchema bool
 	fallback   bool
+}
+
+type scanKeyPart struct {
+	index      int
+	prefix     string
+	unsigned   *bool
+	textPrefix int
 }
 
 func newTableScanPlan(table *replication.TableMapEvent, pk pkMeta) *tableScanPlan {
 	plan := &tableScanPlan{
 		columns: make([]wireColumn, len(table.ColumnType)), allFixed: true, supported: true,
-		keyReady: len(pk.indexes) > 0, key: compileScanKey(table, pk, false),
+		keyReady: len(pk.indexes) > 0,
 	}
 	for i, typ := range table.ColumnType {
 		meta := columnMeta(table, i)
@@ -42,25 +54,41 @@ func newTableScanPlan(table *replication.TableMapEvent, pk pkMeta) *tableScanPla
 		plan.hasDecimal = plan.hasDecimal || wire.decimal != 0
 		plan.fixedRowSize += wire.fixed
 	}
+	plan.key = compileScanKey(table, plan.columns, pk, false)
 	return plan
 }
 
-func compileScanKey(table *replication.TableMapEvent, key pkMeta, fromSchema bool) scanKey {
-	if len(key.indexes) == 0 {
-		return scanKey{index: -1}
+func compileScanKey(table *replication.TableMapEvent, columns []wireColumn, pk pkMeta, fromSchema bool) scanKey {
+	key := scanKey{index: -1, fromSchema: fromSchema}
+	for i, index := range pk.indexes {
+		if index < 0 || index >= len(columns) {
+			return scanKey{fallback: true}
+		}
+		typ := flashRealType(table, index)
+		if pk.types[i] != 0 && pk.types[i] != typ {
+			return scanKey{fallback: true}
+		}
+		column := columns[index]
+		integer := integerBits(typ) != 0
+		if !integer && !column.text {
+			return scanKey{fallback: true}
+		}
+		prefix := pk.names[i] + "="
+		if len(pk.indexes) == 1 && integer {
+			key.index, key.prefix, key.unsigned = index, prefix, pk.sign[i]
+			return key
+		}
+		if i == 0 {
+			key.parts = make([]scanKeyPart, len(pk.indexes))
+			key.partAt = make([]int, len(columns))
+		}
+		if key.partAt[index] != 0 {
+			return scanKey{fallback: true}
+		}
+		key.parts[i] = scanKeyPart{index: index, prefix: prefix, unsigned: pk.sign[i], textPrefix: column.prefix}
+		key.partAt[index] = i + 1
 	}
-	if len(key.indexes) != 1 {
-		return scanKey{fallback: true}
-	}
-	i := key.indexes[0]
-	if i < 0 || i >= len(table.ColumnType) {
-		return scanKey{fallback: true}
-	}
-	bits := integerBits(table.ColumnType[i])
-	if bits == 0 || (key.types[0] != 0 && key.types[0] != table.ColumnType[i]) {
-		return scanKey{fallback: true}
-	}
-	return scanKey{index: i, prefix: key.names[0] + "=", unsigned: key.sign[0], fromSchema: fromSchema}
+	return key
 }
 
 // Schema resolution records definition use, so defer it until an event asks
@@ -71,7 +99,7 @@ func (f *fastAnalyze) rowsKey(cached cachedTableMap) scanKey {
 		table := cached.event
 		row := replication.RowsEvent{Table: table, TableID: table.TableID, ColumnCount: table.ColumnCount}
 		key, fromSchema := definitionKeyFor(f.schema, f.schemaKeys, &row, f.tableNames)
-		plan.key = compileScanKey(table, key, fromSchema)
+		plan.key = compileScanKey(table, plan.columns, key, fromSchema)
 		plan.keyReady = true
 	}
 	return plan.key
@@ -82,6 +110,7 @@ type wireColumn struct {
 	prefix  int
 	decimal uint16
 	json    bool
+	text    bool
 	tier2   bool
 }
 
@@ -136,11 +165,14 @@ func cellWire(typ byte, meta uint16) (wireColumn, bool) {
 		return wireColumn{prefix: int(meta)}, meta > 0 && meta <= 4
 	case mysql.MYSQL_TYPE_JSON:
 		return wireColumn{prefix: int(meta), json: true, tier2: meta > 4}, meta > 0
-	case mysql.MYSQL_TYPE_VARCHAR, mysql.MYSQL_TYPE_VAR_STRING, mysql.MYSQL_TYPE_STRING:
+	case mysql.MYSQL_TYPE_VARCHAR, mysql.MYSQL_TYPE_VAR_STRING:
+		length = int(meta)
+		fallthrough
+	case mysql.MYSQL_TYPE_STRING:
 		if length < 256 {
-			return wireColumn{prefix: 1}, true
+			return wireColumn{prefix: 1, text: true}, true
 		}
-		return wireColumn{prefix: 2}, true
+		return wireColumn{prefix: 2, text: true}, true
 	default:
 		return wireColumn{}, false
 	}
@@ -292,7 +324,7 @@ func (r *eventReader) fastRows(eventType replication.EventType, body []byte) (Ra
 func scanRowImages(raw *RawEvent, header rowScanHeader, plan *tableScanPlan, key scanKey, update bool) bool {
 	beforeBits, afterBits := setBits(header.before, header.count), setBits(header.after, header.count)
 	data := header.images
-	if key.index < 0 && !update && plan.allFixed && !plan.hasDecimal && beforeBits == len(plan.columns) {
+	if key.index < 0 && len(key.parts) == 0 && !update && plan.allFixed && !plan.hasDecimal && beforeBits == len(plan.columns) {
 		if count, ok := countFixedRows(data, (beforeBits+7)/8, plan.fixedRowSize); ok {
 			raw.RowCount = count
 			raw.RowKeysFromSchema = key.fromSchema
@@ -304,8 +336,17 @@ func scanRowImages(raw *RawEvent, header rowScanHeader, plan *tableScanPlan, key
 		raw.FastPKs.Signed = key.unsigned != nil && !*key.unsigned
 	}
 	raw.RowKeysFromSchema = key.fromSchema
+	var scratch [4][]byte
+	var parts [][]byte
+	if len(key.parts) != 0 && hasKeyParts(header.before, key.parts) {
+		if len(key.parts) <= len(scratch) {
+			parts = scratch[:len(key.parts)]
+		} else {
+			parts = make([][]byte, len(key.parts))
+		}
+	}
 	for len(data) > 0 {
-		n, pk, present := scanRowImage(data, header.before, beforeBits, plan, key)
+		n, pk, present := scanRowImage(data, header.before, beforeBits, plan, key, parts)
 		if n <= 0 {
 			return false
 		}
@@ -313,7 +354,7 @@ func scanRowImages(raw *RawEvent, header rowScanHeader, plan *tableScanPlan, key
 		if update {
 			// A zero-width after-image consumes zero bytes in go-mysql; the
 			// before-image already advanced the event in that case.
-			n, _, _ = scanRowImage(data, header.after, afterBits, plan, scanKey{index: -1})
+			n, _, _ = scanRowImage(data, header.after, afterBits, plan, scanKey{index: -1}, nil)
 			if n < 0 {
 				return false
 			}
@@ -321,6 +362,13 @@ func scanRowImages(raw *RawEvent, header rowScanHeader, plan *tableScanPlan, key
 		}
 		if present {
 			raw.FastPKs.Values = append(raw.FastPKs.Values, pk)
+		}
+		if len(key.parts) != 0 {
+			text := ""
+			if len(parts) != 0 {
+				text = formatScannedKey(key.parts, parts)
+			}
+			raw.RowKeys = append(raw.RowKeys, text)
 		}
 		raw.RowCount++
 	}
@@ -342,7 +390,52 @@ func countFixedRows(data []byte, nullLen, rowSize int) (int, bool) {
 	return len(data) / stride, true
 }
 
-func scanRowImage(data, bitmap []byte, present int, plan *tableScanPlan, key scanKey) (int, uint64, bool) {
+func hasKeyParts(bitmap []byte, parts []scanKeyPart) bool {
+	for _, part := range parts {
+		if bitmap[part.index>>3]&(1<<uint(part.index&7)) == 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func formatScannedKey(key []scanKeyPart, parts [][]byte) string {
+	var scratch [128]byte
+	text := scratch[:0]
+	for i, part := range key {
+		if i > 0 {
+			text = append(text, ", "...)
+		}
+		text = append(text, part.prefix...)
+		data := parts[i]
+		switch {
+		case data == nil:
+			text = append(text, "NULL"...)
+		case part.textPrefix > 0:
+			cell := model.RowCell{Text: boundText(string(data[part.textPrefix:]))}
+			text = append(text, formatPKText(cell)...)
+		default:
+			text = appendScannedInteger(text, data, part.unsigned)
+		}
+	}
+	return string(text)
+}
+
+func appendScannedInteger(text, data []byte, unsigned *bool) []byte {
+	v := mysql.FixedLengthInt(data)
+	if data[len(data)-1]&0x80 == 0 || (unsigned != nil && *unsigned) {
+		return strconv.AppendUint(text, v, 10)
+	}
+	text = strconv.AppendInt(text, signedWireInteger(v, len(data)), 10)
+	if unsigned == nil {
+		text = append(text, " ("...)
+		text = strconv.AppendUint(text, v, 10)
+		text = append(text, ')')
+	}
+	return text
+}
+
+func scanRowImage(data, bitmap []byte, present int, plan *tableScanPlan, key scanKey, parts [][]byte) (int, uint64, bool) {
 	pos := (present + 7) / 8
 	if pos > len(data) {
 		return -1, 0, false
@@ -357,9 +450,16 @@ func scanRowImage(data, bitmap []byte, present int, plan *tableScanPlan, key sca
 		}
 		isNull := nulls[nullIndex>>3]&(1<<uint(nullIndex&7)) != 0
 		nullIndex++
+		part := 0
+		if len(parts) != 0 {
+			part = key.partAt[i]
+		}
 		if isNull {
 			if i == key.index {
 				return -1, 0, false // The legacy key renders a present SQL NULL as col=NULL.
+			}
+			if part != 0 {
+				parts[part-1] = nil
 			}
 			continue
 		}
@@ -380,6 +480,9 @@ func scanRowImage(data, bitmap []byte, present int, plan *tableScanPlan, key sca
 			}
 			keyPresent = true
 		}
+		if part != 0 {
+			parts[part-1] = data[pos : pos+n]
+		}
 		pos += n
 	}
 	return pos, pk, keyPresent
@@ -394,8 +497,12 @@ func scanIntegerKey(data []byte, unsigned *bool) (uint64, bool) {
 	if unsigned == nil {
 		return 0, false // The legacy formatter prints both readings.
 	}
-	shift := 64 - uint(len(data))*8
-	return uint64(int64(v<<shift) >> shift), true
+	return uint64(signedWireInteger(v, len(data))), true
+}
+
+func signedWireInteger(v uint64, width int) int64 {
+	shift := 64 - uint(width)*8
+	return int64(v<<shift) >> shift
 }
 
 // The decimal decoder formats each full word into a nine-digit buffer. An
