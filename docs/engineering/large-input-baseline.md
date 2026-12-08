@@ -25,9 +25,9 @@ For each pair the test records, on the goroutine doing the work, after `runtime.
 | Live heap, large minus small | ≤ 1MiB + 3584 B × extra minutes | ≤ 1MiB + 2048 B × extra minutes + 40 B × extra transactions |
 | Live heap of the large run | ≤ 32MiB + 3584 B × minutes | ≤ 64MiB + 2048 B × minutes |
 | Process CPU, large/small | ≤ 2 × the byte ratio | same |
-| Process CPU of the large run | ≤ 20µs/event | ≤ 50µs/event |
+| Process CPU of the large run | ≤ 10µs/event | ≤ 50µs/event |
 | Bytes allocated per event, large/small | ≤ 1.5 | same |
-| Bytes allocated per event, large run | ≤ 4000 | ≤ 20000 |
+| Bytes allocated per event, large run | ≤ 1800 | ≤ 20000 |
 | Temp file | apply-delay spill ≤ 64 bytes/transaction, and ≤ 4× the small run | row-spill bytes per input byte ≤ 2× the small run |
 | Output size | each format non-empty and contains the count | SQL byte ratio within 0.5×–2× the input byte ratio |
 
@@ -64,7 +64,9 @@ The apply-delay spill is 8 bytes per transaction and is an exact file size. Flas
 
 ## How the thresholds were chosen
 
-Measured on the same comparison the test runs (warmup, then small, then large), three clean runs on an 8-vCPU box shared with other QA jobs (load average 10–36, so the CPU figures are high):
+For v0.44, the 100MiB serial analyze run on an Apple M4 Pro measured about 825 B/event and 1.35µs of process CPU per event. The 1800 B/event cap leaves 2.18× headroom and catches a return to the pre-v0.44 cost of 2175 B/event. The 10µs/event CPU cap leaves about 7.4× headroom on the M4 Pro and is sized for slower shared GitHub x86_64 runners. The CPU-only retry still covers an isolated noisy pair.
+
+Earlier measurements used the same warmup, small, and large runs on an 8-vCPU box shared with other QA jobs (load average 10–36):
 
 | | Measured |
 |---|---|
@@ -84,13 +86,19 @@ Before #389 the live heap numbers were the same to within 40KB on every run, und
 
 The CPU ratio cap is twice the byte ratio (16 when the files are 8×). That is 2.00× the linear extrapolation from the small run (`small CPU × byte ratio`). A uniform slowdown stays near the size ratio and does not trip it. On #382's one-table template, QA's quiet worst case was 9.14 for analyze and 7.76 for flashback, 1.75× and 2.06× under the cap; a stall on a saturated host reached 17.23 once in 82 runs, which the retry now absorbs.
 
-The per-event CPU caps are 20µs (analyze) and 50µs (flashback). QA's quiet worst case on #382 left 3.1× (analyze) and 2.6× (flashback) of headroom, not the 4× first estimated; on the loaded box above it was 2.7× and 2.55×. An 11× per-event slowdown is past 20µs. A 2× stretch of the measured cost is not, on either path.
+Flashback's 50µs/event cap left 2.55× headroom on the loaded box above. In QA's flake matrix, the worst flashback sample was 25.8µs/event (1.94× headroom), and the CPU ratio reached 13.69 against 16 with two busy loops on two CPUs.
 
 **The per-event CPU and allocation caps hold for this synthetic template only.** They are not a statement about real binlogs. The template is 68 bytes per event, one-row `UPDATE`s. On QA's ≥100MB real files analyze measured 9–65µs/event and 2.9–14KB/event, and flashback up to about 400µs/event and 273KB/event, 3–14× over these caps, while per input byte the real files were cheaper than the template. The caps exist to catch a change in the code on a fixed input, not to bound real-world cost. The heap caps did hold on the real files (≤25MB).
 
-The alloc ratio cap is 1.5 against a measurement of 0.95–1.00 (0.968 on the #389 remeasure). The absolute alloc caps are 4000 and 20000 bytes/event. Analyze was twice the pre-spill measurement (1966). That number did not move under any load QA tried (1960–1966), so the previous 8000 cap was slack with no noise to absorb: 4KB of short-lived garbage per event (6062) passed it and fails 4000. The #389 remeasure was 2175 B/event, and 4000 is still about 1.8× that. Flashback stays at 20000, about 4.5× its 4439 (4623 on the remeasure).
+The alloc ratio cap is 1.5 against earlier measurements of 0.95–1.00 (0.968 on the #389 remeasure). Flashback's 20000 B/event cap is about 4.3× its remeasured 4623 B/event.
 
 What the template still does not cover: wide rows, blobs, DDL, and more than 32 threads. Many tables in the same minute are `TestWideActivityHeap` (60 tables every minute against 4, same transaction count, live-heap gap ≤ 2MiB). The per-(table, minute) series past 8192 points is an unlinked temp file, so that gap is no longer tables × minutes × ~220 bytes.
+
+## Fused Map-Reduce allocation ceiling
+
+`TestFusedAnalyzeAllocationCeiling` scales the MySQL 8.0 full row-metadata hot-rows fixture to 8,392,121 bytes in a temp directory. The test uses the default parser and analyzer options and fixes `GOMAXPROCS` at 4. It warms `analyzeFilesFast` once, then takes `runtime.ReadMemStats` deltas for `Mallocs` and `TotalAlloc` across a second call. It verifies the default entry point used Map-Reduce and compares its JSON, raw event count, and format observations with a direct Map-Reduce run where all four chunks fused.
+
+The warmed run processes 128,984 raw events at about 0.064 allocations/event and 58.93 B/event on the M4 Pro. CI caps those at 0.16 allocations/event and 150 B/event, about 2.5× the measurement. In calibration, the exact mapped worker used 0.248 allocations/event and serial analyze used 1.525 allocations/event and 628.55 B/event. The allocation count catches replay through the exact worker even when its allocated bytes are close to the fused run. The test also runs under `-race`.
 
 ## Staying non-flaky
 
@@ -105,7 +113,7 @@ What the template still does not cover: wide rows, blobs, DDL, and more than 32 
 
 ## Faults
 
-`BINLOGVIZ_LARGE_INPUT_FAULT` is unset in CI. Set on the test process it is inherited by the child. Each one was run against this template (loaded 8-vCPU box):
+`BINLOGVIZ_LARGE_INPUT_FAULT` is unset in CI. Set on the test process it is inherited by the child. The table records historical runs against this template on a loaded 8-vCPU box, including the then-current analyze CPU cap of 20µs/event.
 
 | Fault | What it does | Result |
 |---|---|---|
@@ -121,13 +129,7 @@ What the template still does not cover: wide rows, blobs, DDL, and more than 32 
 | `pause` | 7 s sleep once in the large analyze | PASS, as designed: 6.4µs/event, ratio 7.21. Process CPU does not count a sleep. |
 | `slowfirst` | the `slow` loop on the first measured analyze pair only, a host stall in miniature | PASS, as designed, with analyze attempts=2: the first pair failed only the per-event CPU cap (61707 ns/event), the retried pair measured 5650 ns/event and ratio 7.23, and the step summary reads ⚠️ pass with the retried attempt listed. Under #388 at b0f2ebff the same child passed and the parent failed. |
 
-**Detection limits.** These pass today, measured by QA on #388 and #382, and are accepted rather than tightened:
-
-- a uniform 2× analyze slowdown (14.8µs/event against 20µs) and a 2.1× flashback slowdown (41.6µs against 50µs); uniform slowdowns hide up to about 2.8× (analyze) and 2.7× (flashback);
-- an n log n step at K=1000 (about 3× analyze cost; the ratio stays near 8.6 and the per-event cost under 20µs);
-- per-transaction leaks of about 12–13 bytes or less (14 B/transaction fails), about 100KB per table (128KB fails), and about 512 bytes per minute (1024 fails).
-
-The per-event CPU caps leave about 3× over a quiet run on purpose. CI runners are shared, and QA's flake matrix on #388 saw the CPU ratio reach 13.69 against 16 (1.17× headroom) with two busy loops on two CPUs, and flashback per-event CPU left only 1.94× headroom (worst sample 25.8µs against 50µs). A flashback cap of 35µs would be 1.36× that sample. The absolute caps get no ratio to hide behind, and the retry absorbs a stall in one pair, not a runner that is slow throughout, so the CPU caps stay where that matrix still had room. Analyze allocation did not move under that load, and its cap stays 4000 (about 1.8× the #389 remeasure of 2175). Heap growth was tight before the series spilled (about 1.2× and 1.5×); those caps were not tightened when the measured minute term dropped.
+**Detection limits.** The CPU ratio cap does not catch a uniform slowdown; the absolute per-event caps do, above 10µs (analyze) and 50µs (flashback), so on the M4 Pro a uniform analyze slowdown of up to about 7× still passes. Historical QA runs measured a 2.1× flashback slowdown at 41.6µs/event and per-transaction leaks of 12–13 bytes, 100KB per table, or 512 bytes per minute that fit the corresponding budgets.
 
 ## Cost
 
