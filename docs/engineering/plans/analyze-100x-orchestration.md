@@ -25,6 +25,7 @@ Workers run via Orca orchestration using `--agent pi --model magpie/group/smart-
 | **Wave 2** (sequential after Wave 1 merge) | **#513 (P2): Tier 1 Native Row Scanner + Inline JSON Validator + Single-Pass zstd + Compact HotRows** | `internal/binlog/fast_*.go`, `event_reader.go`, `parser.go`, `rows.go`, `value_bounds.go`, `internal/analyzer/hotrows.go`, `cmd/binlogviz/fast_differential_test.go` | **30x–85x** (single-core 0.8–1.8 GB/s) |
 | **Wave 3** (after Wave 2 merge) | **#514 (P3): `mmap` EventSource + Intra-File Transaction-Boundary Map-Reduce** | `internal/binlog/mmap_*.go`, `chunk_index.go`, `internal/analyzer/mapreduce.go`, `cmd/binlogviz/analyze_mapreduce.go`, `analyze.go` | **100x–280x** (multi-core 3.5–6.5 GB/s) |
 | **Wave 4** (after Wave 3 merge) | **#515 (P4): Flashback / Redo / Show-Rows Predicate Pushdown** | `internal/binlog/predicate.go`, `event_reader.go`, `cmd/binlogviz/{flashback,redo}.go` | **20x–100x** on filtered recovery |
+| **Wave 5** (after #511–#515) | **#516 (P5): Fused Unfiltered Dense-Array Chunk Worker + SIMD/Cached Fingerprinting** | `internal/binlog/chunk_fast.go`, `internal/analyzer/fast_chunk*.go`, `internal/analyzer/fingerprint.go`, `cmd/binlogviz/analyze_mapreduce.go` | **100x–250x** (multi-core 3.5–7.0 GB/s) |
 
 ## Detailed Workstream Contracts
 
