@@ -157,6 +157,7 @@ func newRedoCommand() *cobra.Command {
 			defer planner.Close()
 			analyzerOpts.EventSink = planner
 			applySchemaCatalog(parser, nil, opts)
+			configureRowFilter(parser, analyzerOpts)
 			return runAnalysisStreamingFastWithOutput(paths, analyzerOpts, report.Options{}, "text", parser, func(opts analyzer.Options, store *detailstore.DuckDBStore) commandAnalyzer {
 				if opts.DetailStoreMode == analyzer.DetailStoreDuckDB {
 					return analyzer.NewWithStore(opts, store)

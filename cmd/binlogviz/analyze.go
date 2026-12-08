@@ -285,6 +285,15 @@ func newAnalyzeCommand() *cobra.Command {
 	return cmd
 }
 
+func configureRowFilter(parser binlog.Parser, opts analyzer.Options) {
+	if rfp, ok := parser.(binlog.RowFilterParser); ok && opts.HasObjectFilters() {
+		rfp.SetRowFilter(binlog.RowFilter{
+			IncludeSchemas: opts.IncludeSchemas, ExcludeSchemas: opts.ExcludeSchemas,
+			IncludeTables: opts.IncludeTables, ExcludeTables: opts.ExcludeTables,
+		})
+	}
+}
+
 func buildGTIDSelector(opts *analyzeOptions) (*analyzer.GTIDSelector, error) {
 	if opts == nil || len(opts.includeGTIDs) == 0 && len(opts.excludeGTIDs) == 0 {
 		return nil, nil
@@ -410,6 +419,7 @@ func runAnalysisStreamingWithSnapshotDeps(
 		return clierr.Errorf(clierr.KindError, "%s", i18n.Tf("error.buildParseProgress", map[string]any{"Error": err.Error()}))
 	}
 	if opts.CaptureRowImages {
+		configureRowFilter(parser, opts)
 		if rows, ok := parser.(binlog.RowImageParser); ok {
 			rows.SetCaptureRowImages(true)
 		}
