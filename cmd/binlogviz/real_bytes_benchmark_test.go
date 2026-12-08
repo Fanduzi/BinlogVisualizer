@@ -6,6 +6,7 @@ import (
 	"hash/crc32"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -33,7 +34,24 @@ func BenchmarkRealBytesMultiFile(b *testing.B) {
 	benchmarkRealBytes(b, "mysql-8.0.46-dml-full.binlog", 5_000_000, 4)
 }
 
+// BenchmarkRealBytesUniqueLiterals rewrites a numeric literal in every copied
+// statement, so the raw-SQL fingerprint cache misses on every transaction and
+// the benchmark measures tokenization rather than a cache hit.
+func BenchmarkRealBytesUniqueLiterals(b *testing.B) {
+	b.Run("BatchDML", func(b *testing.B) {
+		benchmarkRealBytesWorkload(b, "mysql-8.0.46-dml-full.binlog", 20_000_000, 1, true)
+	})
+	b.Run("WideSchema", func(b *testing.B) {
+		benchmarkRealBytesWorkload(b, "mysql-8.4.11-wide-full.binlog", 10_000_000, 1, true)
+	})
+}
+
 func benchmarkRealBytes(b *testing.B, fixture string, target, fileCount int) {
+	b.Helper()
+	benchmarkRealBytesWorkload(b, fixture, target, fileCount, false)
+}
+
+func benchmarkRealBytesWorkload(b *testing.B, fixture string, target, fileCount int, uniqueLiterals bool) {
 	b.Helper()
 	path := filepath.Join("..", "..", "internal", "binlog", "testdata", fixture)
 	original, err := analyzeRealBytesOnce([]string{path})
@@ -41,7 +59,7 @@ func benchmarkRealBytes(b *testing.B, fixture string, target, fileCount int) {
 		b.Fatalf("analyze source fixture: %v", err)
 	}
 	start := time.Now()
-	paths, total, repeats := writeScaledBinlogs(b, path, target, fileCount)
+	paths, total, repeats := writeScaledBinlogsWithSQL(b, path, target, fileCount, uniqueLiterals)
 	elapsed := time.Since(start)
 	result, err := analyzeRealBytesOnce(paths)
 	if err != nil {
@@ -68,10 +86,18 @@ func analyzeRealBytesOnce(paths []string) (model.WorkloadSummary, error) {
 	if err != nil {
 		return model.WorkloadSummary{}, err
 	}
+	if files.result.MinuteTables != nil {
+		files.result.MinuteTables.Close()
+	}
 	return files.result.Summary, nil
 }
 
 func writeScaledBinlogs(b testing.TB, path string, target, fileCount int) ([]string, int64, int) {
+	b.Helper()
+	return writeScaledBinlogsWithSQL(b, path, target, fileCount, false)
+}
+
+func writeScaledBinlogsWithSQL(b testing.TB, path string, target, fileCount int, uniqueLiterals bool) ([]string, int64, int) {
 	b.Helper()
 	source, err := os.ReadFile(path)
 	if err != nil {
@@ -87,14 +113,22 @@ func writeScaledBinlogs(b testing.TB, path string, target, fileCount int) ([]str
 	paths := make([]string, fileCount)
 	image := make([]byte, 0, len(prefix)+repeats*repeatBytes)
 	gno := binary.LittleEndian.Uint64(frames[0][benchmarkGNOOffset:])
+	literal := int64(10_000_000)
+	var total int64
 	for i := range paths {
 		image = append(image[:0], prefix...)
 		for copyIndex := range repeats {
 			shift := uint32(i*repeats+copyIndex+1) * timestampStride
 			for _, frame := range frames {
 				start := len(image)
-				image = append(image, frame...)
-				if replication.EventType(frame[4]) == replication.GTID_EVENT {
+				kind := replication.EventType(frame[4])
+				if uniqueLiterals && kind == replication.ROWS_QUERY_EVENT {
+					image = appendUniqueStatement(b, image, frame, literal)
+					literal++
+				} else {
+					image = append(image, frame...)
+				}
+				if kind == replication.GTID_EVENT {
 					binary.LittleEndian.PutUint64(image[start+benchmarkGNOOffset:], gno)
 					shiftFixtureCommitTimes(image[start:], shift)
 					gno++
@@ -106,8 +140,9 @@ func writeScaledBinlogs(b testing.TB, path string, target, fileCount int) ([]str
 		if err := os.WriteFile(paths[i], image, 0o600); err != nil {
 			b.Fatal(err)
 		}
+		total += int64(len(image))
 	}
-	return paths, int64(len(image)) * int64(fileCount), repeats * fileCount
+	return paths, total, repeats * fileCount
 }
 
 // The fixtures use untagged MySQL GTIDs. The flags byte and 16-byte SID
@@ -175,3 +210,31 @@ func stampRealBytesFrame(frame []byte, shift, end uint32) {
 	checksum := len(frame) - replication.BinlogChecksumLength
 	binary.LittleEndian.PutUint32(frame[checksum:], crc32.ChecksumIEEE(frame[:checksum]))
 }
+
+// appendUniqueStatement rewrites the first numeric literal in each of the
+// selected fixtures' ROWS_QUERY events. The scaler stamps the CRC and log
+// position after this replacement changes the frame length.
+func appendUniqueStatement(b testing.TB, image, frame []byte, literal int64) []byte {
+	b.Helper()
+	const sqlAt = replication.EventHeaderSize + 1
+	limit := len(frame) - replication.BinlogChecksumLength
+	for start := sqlAt; start < limit; start++ {
+		if !isBenchmarkDigit(frame[start]) {
+			continue
+		}
+		end := start + 1
+		for end < limit && isBenchmarkDigit(frame[end]) {
+			end++
+		}
+		at := len(image)
+		image = append(image, frame[:start]...)
+		image = strconv.AppendInt(image, literal, 10)
+		image = append(image, frame[end:]...)
+		binary.LittleEndian.PutUint32(image[at+9:], uint32(len(image)-at))
+		return image
+	}
+	b.Fatalf("benchmark ROWS_QUERY lacks a numeric literal: %q", frame[sqlAt:limit])
+	return nil
+}
+
+func isBenchmarkDigit(c byte) bool { return c >= '0' && c <= '9' }

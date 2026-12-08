@@ -121,6 +121,12 @@ func latestTime(a, b time.Time) time.Time {
 }
 
 func (a *activityStore) mergeFrom(src *activityStore) error {
+	if a.index == nil {
+		a.index = make(map[cellKey]int, len(a.cells)+len(src.cells))
+		for i, rec := range a.cells {
+			a.index[cellKey{min: rec.minute, id: rec.id}] = i
+		}
+	}
 	// Resolve each source table once; a record merge then needs no name.
 	ids := make([]uint32, len(src.names))
 	for i, table := range src.names {

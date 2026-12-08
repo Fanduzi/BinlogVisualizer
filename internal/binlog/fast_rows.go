@@ -320,13 +320,51 @@ func (r *eventReader) fastRows(eventType replication.EventType, body []byte, raw
 	return true, nil
 }
 
+// scanRowImages keeps the evidence a RawEvent carries; the fused scanner uses
+// scanRowImagesInto and keeps no event.
 func scanRowImages(raw *RawEvent, header rowScanHeader, plan *tableScanPlan, key scanKey, update bool) bool {
+	result := rowScanResult{RowKeysFromSchema: key.fromSchema}
+	if !scanRowImagesInto(header, plan, key, update, &result) {
+		return false
+	}
+	raw.RowCount = result.RowCount
+	raw.RowKeysFromSchema = result.RowKeysFromSchema
+	raw.FastPKs = result.FastPKs
+	raw.RowKeys = result.RowKeys
+	return true
+}
+
+// rowScanResult is the row evidence one event carries, in the form the fused
+// sink consumes and in the form RawEvent keeps.
+type rowScanResult struct {
+	FastPKs           model.IntegerRowKeys
+	RowKeys           []string
+	RowCount          int
+	RowKeysFromSchema bool
+	internKeys        bool
+	textKeys          map[string]string
+}
+
+func (r *rowScanResult) internKey(key []byte) string {
+	if text, ok := r.textKeys[string(key)]; ok {
+		return text
+	}
+	text := string(key)
+	if len(r.textKeys) < 8192 {
+		if r.textKeys == nil {
+			r.textKeys = make(map[string]string)
+		}
+		r.textKeys[text] = text
+	}
+	return text
+}
+
+func scanRowImagesInto(header rowScanHeader, plan *tableScanPlan, key scanKey, update bool, raw *rowScanResult) bool {
 	beforeBits, afterBits := setBits(header.before, header.count), setBits(header.after, header.count)
 	data := header.images
 	if key.index < 0 && len(key.parts) == 0 && !update && plan.allFixed && !plan.hasDecimal && beforeBits == len(plan.columns) {
 		if count, ok := countFixedRows(data, (beforeBits+7)/8, plan.fixedRowSize); ok {
 			raw.RowCount = count
-			raw.RowKeysFromSchema = key.fromSchema
 			return true
 		}
 	}
@@ -334,8 +372,8 @@ func scanRowImages(raw *RawEvent, header rowScanHeader, plan *tableScanPlan, key
 		raw.FastPKs.Prefix = key.prefix
 		raw.FastPKs.Signed = key.unsigned != nil && !*key.unsigned
 	}
-	raw.RowKeysFromSchema = key.fromSchema
 	var scratch [4][]byte
+	var keyBuf [128]byte
 	var parts [][]byte
 	if len(key.parts) != 0 && hasKeyParts(header.before, key.parts) {
 		if len(key.parts) <= len(scratch) {
@@ -365,13 +403,40 @@ func scanRowImages(raw *RawEvent, header rowScanHeader, plan *tableScanPlan, key
 		if len(key.parts) != 0 {
 			text := ""
 			if len(parts) != 0 {
-				text = formatScannedKey(key.parts, parts)
+				key := formatScannedKey(keyBuf[:0], key.parts, parts)
+				if raw.internKeys {
+					text = raw.internKey(key)
+				} else {
+					text = string(key)
+				}
 			}
 			raw.RowKeys = append(raw.RowKeys, text)
 		}
 		raw.RowCount++
 	}
 	return true
+}
+
+// formatScannedKey appends one composite key to dst so a fused sink can
+// reuse its scratch without keeping a string per row.
+func formatScannedKey(dst []byte, key []scanKeyPart, parts [][]byte) []byte {
+	for i, part := range key {
+		if i > 0 {
+			dst = append(dst, ", "...)
+		}
+		dst = append(dst, part.prefix...)
+		data := parts[i]
+		switch {
+		case data == nil:
+			dst = append(dst, "NULL"...)
+		case part.textPrefix > 0:
+			cell := model.RowCell{Text: boundText(string(data[part.textPrefix:]))}
+			dst = append(dst, formatPKText(cell)...)
+		default:
+			dst = appendScannedInteger(dst, data, part.unsigned)
+		}
+	}
+	return dst
 }
 
 func countFixedRows(data []byte, nullLen, rowSize int) (int, bool) {
@@ -396,28 +461,6 @@ func hasKeyParts(bitmap []byte, parts []scanKeyPart) bool {
 		}
 	}
 	return true
-}
-
-func formatScannedKey(key []scanKeyPart, parts [][]byte) string {
-	var scratch [128]byte
-	text := scratch[:0]
-	for i, part := range key {
-		if i > 0 {
-			text = append(text, ", "...)
-		}
-		text = append(text, part.prefix...)
-		data := parts[i]
-		switch {
-		case data == nil:
-			text = append(text, "NULL"...)
-		case part.textPrefix > 0:
-			cell := model.RowCell{Text: boundText(string(data[part.textPrefix:]))}
-			text = append(text, formatPKText(cell)...)
-		default:
-			text = appendScannedInteger(text, data, part.unsigned)
-		}
-	}
-	return string(text)
 }
 
 func appendScannedInteger(text, data []byte, unsigned *bool) []byte {

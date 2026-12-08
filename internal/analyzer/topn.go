@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"binlogviz/internal/model"
 )
@@ -43,6 +44,9 @@ func (t *topN[T]) before(a, b ranked[T]) bool {
 	}
 	return a.seq < b.seq
 }
+
+// full reports whether the list holds every slot it can keep.
+func (t *topN[T]) full() bool { return t.limit > 0 && len(t.items) >= t.limit }
 
 // accepts reports whether v would enter the heap, without mutating it. A list
 // that was never created keeps everything: its first add creates it.
@@ -206,4 +210,56 @@ func naturalTxnKeyLess(left, right string) bool {
 		}
 	}
 	return left < right
+}
+
+// topNFloors holds the worst kept value of each fixed-size ranking: its
+// comparator's primary value and the tie-break value behind it.
+type topNFloors struct {
+	rows   topNFloor
+	bytes  topNFloor
+	dur    topNFloor
+	widest topNFloor
+}
+
+type topNFloor struct {
+	primary int64
+	tie     int64
+	set     bool
+}
+
+// rejects reports whether a candidate at (primary, tie) loses to this floor.
+// A tie on both falls back to arrival order, which a later candidate never wins.
+func (f topNFloor) rejects(primary, tie int64) bool {
+	return f.set && (primary < f.primary || (primary == f.primary && tie <= f.tie))
+}
+
+// rejectsValues checks the primary and secondary values of each ranking.
+func (f topNFloors) rejectsValues(rows, width int, bytes int64, dur time.Duration) bool {
+	return f.rows.rejects(int64(rows), bytes) && f.bytes.rejects(bytes, int64(rows)) &&
+		f.dur.rejects(int64(dur), int64(rows)) && f.widest.rejects(int64(width), int64(rows))
+}
+
+// rankFloors runs after a ranked candidate fills or changes the heaps. The two
+// row rankings share the looser floor because a candidate must miss both.
+func (a *ReportAggregator) rankFloors() topNFloors {
+	top, largest := a.topTransactions, a.largest
+	longest, widest, bytes := a.longest, a.widest, a.largestBytes
+	if !top.full() || !largest.full() || !longest.full() || !widest.full() || !bytes.full() {
+		return topNFloors{}
+	}
+	rows := largest.items[0].v
+	if transactionRowsBetter(rows, top.items[0].v) {
+		rows = top.items[0].v
+	}
+	byBytes, byDuration, byWidth := bytes.items[0].v.txn, longest.items[0].v.txn, widest.items[0].v.txn
+	return topNFloors{
+		rows:   rankFloor(rows),
+		bytes:  topNFloor{byBytes.BinlogBytes, int64(byBytes.TotalRows), true},
+		dur:    topNFloor{int64(byDuration.Duration), int64(byDuration.TotalRows), true},
+		widest: topNFloor{int64(len(byWidth.Tables)), int64(byWidth.TotalRows), true},
+	}
+}
+
+func rankFloor(rank txnRank) topNFloor {
+	return topNFloor{primary: int64(rank.txn.TotalRows), tie: rank.txn.BinlogBytes, set: true}
 }

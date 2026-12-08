@@ -102,16 +102,20 @@ func newTxnSizeTracker() txnSizeTracker {
 }
 
 func (t *txnSizeTracker) add(txn model.Transaction) {
+	t.addValues(txn.TotalRows, txn.BinlogBytes)
+}
+
+func (t *txnSizeTracker) addValues(rows int, bytes int64) {
 	for i, r := range t.ranges {
-		if txn.TotalRows < r.min {
+		if rows < r.min {
 			continue
 		}
-		if r.max > 0 && txn.TotalRows > r.max {
+		if r.max > 0 && rows > r.max {
 			continue
 		}
 		t.buckets[i].TxnCount++
-		t.buckets[i].Rows += txn.TotalRows
-		t.buckets[i].BinlogBytes += txn.BinlogBytes
+		t.buckets[i].Rows += rows
+		t.buckets[i].BinlogBytes += bytes
 		break
 	}
 }
