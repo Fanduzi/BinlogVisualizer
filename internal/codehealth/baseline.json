@@ -7,13 +7,7 @@
     "function_statements": 100
   },
   "generated_files": {},
-  "files": {
-    "internal/analyzer/activity_spill.go": 857,
-    "internal/analyzer/transactions.go": 928,
-    "internal/detailstore/store_duckdb.go": 834,
-    "internal/mysqlexpr/expr.go": 1400,
-    "internal/mysqlexpr/schema.go": 1098
-  },
+  "files": {},
   "test_files": {
     "cmd/binlogviz/analyze_test.go": 842,
     "cmd/binlogviz/golden_test.go": 1194,
@@ -114,7 +108,6 @@
     "internal/mysqlexpr/divinc_test.go": 1,
     "internal/mysqlexpr/eval.go": 3,
     "internal/mysqlexpr/eval_test.go": 2,
-    "internal/mysqlexpr/expr.go": 1,
     "internal/redact/redact.go": 1,
     "internal/report/json.go": 2,
     "internal/workflow/resume.go": 1

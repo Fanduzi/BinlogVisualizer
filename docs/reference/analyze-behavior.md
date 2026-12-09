@@ -76,6 +76,8 @@ The `binlogviz analyze --format json -q` subprocess measurements include process
 
 Multi-GB/s throughput assumes a warm OS page cache or fast local NVMe. Cold cloud block storage such as EBS gp3 caps throughput at the storage bandwidth. Remote `--host` dumps stream sequentially and are limited by the server and network. Stdin pipes, `--detail-store duckdb`, and `--show-rows` automatically use the streaming path. Analysis also replays through that path if a chunk boundary leaves a transaction open.
 
+Filtered runs stay on the fused parallel fast path: time-window, schema/table, and `--dml` filters, and also `--include-gtids`/`--exclude-gtids` and `--thread-id` selection, are applied inside each fused chunk, so they run at the same 3.5 GB/s class on an Apple M4 Pro instead of falling back to the streaming path. A selection that leaves a transaction group open across a chunk boundary still replays through the streaming path.
+
 For the workload construction and benchmark methodology, see the [engineering writeup](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/blog/100x-mysql-binlog-analyze-engine.md).
 
 ## Analyze performance gate

@@ -7,7 +7,8 @@ Optional analysis-detail persistence (ADR 0012). `internal/analyzer` writes thro
 | File | Responsibility |
 |------|----------------|
 | `types.go` | `Transaction` (the record the analyzer writes, fields mirror the DuckDB schema), `ErrDuckDBRequiresCGO`, the batch flush thresholds, and the row DTOs plus sizing helpers shared by the adapter. |
-| `store_duckdb.go` | CGO DuckDB adapter: `NewDuckDBStore`, batch append with flush and close error propagation, and query helpers; the alerts table keeps each alert's GTID. |
+| `store_duckdb.go` | CGO DuckDB adapter: `NewDuckDBStore`, schema initialization, batch append with flush and close error propagation, and the store lifecycle; the alerts table keeps each alert's GTID. Query helpers live in `store_duckdb_query.go`. |
+| `store_duckdb_query.go` | Reads results back from DuckDB: whole and top transaction queries, bounded SQL-context hydration, minute buckets, and alerts. |
 | `store_nocgo.go` | `!cgo` stub so `NewDuckDBStore` fails with `ErrDuckDBRequiresCGO` without importing go-duckdb. |
 | `store_test.go` | Adapter coverage: schema initialization, batch flushing at row and byte thresholds, bounded SQL hydration, GTID round-trip, and benchmarks. |
 

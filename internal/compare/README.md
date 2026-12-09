@@ -17,7 +17,10 @@ Compare-input validation, diff construction, and renderer output for text/JSON/H
 | `drilldown.go` | Selects bounded pattern drilldowns for high-signal compare changes. |
 | `text.go` | Renders human-readable compare output, including named baseline/current input-file and counted-event byte metrics, table drift, pattern drift and drilldowns through a dedicated section helper, and snapshot-aware context such as window, input mode, source summary, and filters, localized through `report.text.compare.*` i18n keys. |
 | `json.go` | Serializes compare results for downstream tools, with `schema_version` (`SchemaVersion`, ADR 0010) first. |
-| `html.go` | Renders the self-contained HTML compare report with snapshot-aware context, byte coverage, pattern drift, and current transaction replay evidence. Theme tokens come from `internal/report` SharedHTMLThemeCSS. |
+| `html.go` | Renders the self-contained HTML compare report with snapshot-aware context, byte coverage, pattern drift, and current transaction replay evidence. Theme tokens come from `internal/report` SharedHTMLThemeCSS. The page template lives in `html_template.go`, its body in `html_template_body.go`, and its script in `html_template_script.go`. |
+| `html_template.go` | The compare HTML page template, assembled from the head, the shared theme tokens, the styles, the body, and the script. |
+| `html_template_body.go` | The compare template body: context, byte coverage, summary deltas, table and pattern drift, findings, and transaction replay evidence. |
+| `html_template_script.go` | The compare template script: chart construction and the theme/render control. |
 | `*_test.go` | Covers loading, diff behavior, findings and drilldowns, renderer output, diagnostics/i18n sections, snapshot-aware context, and contract stability. |
 
 ## Exports
