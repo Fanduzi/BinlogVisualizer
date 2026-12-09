@@ -4,6 +4,26 @@ This file records user-visible changes for tagged releases.
 
 ## [Unreleased]
 
+## v0.45.0
+
+Release date: 2026-12-09
+
+Highlights:
+
+- Atomic flashback apply for MariaDB 10.11 and 11.8 (ADR 0034): automatically emits a MariaDB-compatible atomic wrapper using standard `GET DIAGNOSTICS` and `@@error_count` checks while preserving every ADR 0014 transactional safety guarantee and bidirectional cross-flavor `ERROR 1231` stops; retires `mariadb_apply_unsupported` while keeping MySQL SQL output byte-for-byte unchanged.
+- Extended the P5 fused dense-array chunk worker to time-window (`--start`/`--end`), schema/table, and `--dml` filtered `binlogviz analyze` runs, raising filtered throughput to **4.09–6.06 GB/s** (**4.53×–5.10×** faster, **73%–88%** fewer allocations) with byte-for-byte parity across 1/2/4/8 workers.
+- Added required live CI e2e matrices for MySQL 8.4 LTS (`mysql:8.4.13`) and MariaDB 10.11 / 11.8 (`mariadb:10.11.20` and `mariadb:11.8.10`), tightened large-input analyze allocation/CPU ratchets with a fused Map-Reduce allocation ceiling, and refreshed bilingual `analyze-behavior`, `limitations`, and `architecture` docs.
+
+Fixes:
+
+- Upgraded all seven GitHub Actions workflows to Node 24 majors, added three-attempt `go mod download` retries, and mounted `GOMODCACHE` read-write into Linux manylinux2014 release builds.
+- Enabled MySQL 8.4 in `BINARY` and `PAD_CHAR_TO_FULL_LENGTH` live flashback round-trip tests and split `internal/guard/script.go` to pay down the codehealth baseline.
+
+Related notes:
+
+- [v0.45.0 release notes](docs/releases/release-notes-v0.45.0.md)
+- [v0.45.0 中文发行说明](docs/releases/release-notes-v0.45.0.zh-CN.md)
+
 ## v0.44.0
 
 Release date: 2026-12-08
