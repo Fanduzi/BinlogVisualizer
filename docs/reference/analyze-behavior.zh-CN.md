@@ -12,7 +12,7 @@
 
 ## 从存活服务器读取 binlog
 
-`analyze --host` 通过复制协议直接从一台存活的 MySQL 或 MariaDB 服务器读取事件，与 `mysqlbinlog -R` 相同，无需把 binlog 文件复制到本机。账号需要 `REPLICATION SLAVE` 和 `REPLICATION CLIENT`。读取以连接时拿到的 `SHOW BINARY LOGS` 清单为界；中途连接断开是 `input` 失败（`reason: stream`），而不是产出截短的报告。起点可用 `--start-file`/`--start-pos`，也可用 `--start-gtid`（MySQL `uuid:intervals` 或 MariaDB `domain-server-seq`，格式自行决定线路 flavor）。密码来自 `--password` 或 `BINLOGVIZ_MYSQL_PASSWORD`，绝不打印。`--ssl-mode` 取 `preferred`（默认）、`required` 或 `disabled`。远程参数与文件路径、`-`、`--from-dir`/`--prefix`/`--index-file` 以及 `--start-position`/`--stop-position` 互斥。完整的参数与错误契约见 [CLI 参考](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/reference/cli.zh-CN.md)。
+`analyze --host` 通过复制协议直接从一台存活的 MySQL 或 MariaDB 服务器读取事件，与 `mysqlbinlog -R` 相同，无需把 binlog 文件复制到本机。账号需要 `REPLICATION SLAVE` 和 `REPLICATION CLIENT`。读取以连接时拿到的 `SHOW BINARY LOGS` 清单为界；中途连接断开是 `input` 失败（`reason: stream`），而不是产出截短的报告。起点可用 `--start-file`/`--start-pos`，也可用 `--start-gtid`（MySQL `uuid:intervals` 或 MariaDB `domain-server-seq`，格式自行决定线路 flavor）。密码来自 `--password` 或 `BINLOGVIZ_MYSQL_PASSWORD`，绝不打印。`--ssl-mode` 支持 `preferred`（默认）、`required`、`disabled`、`verify_ca` 和 `verify_identity`。两种校验模式均使用 `--ssl-ca` 指定的 CA 证书或系统根证书校验服务器证书链，`verify_identity` 还会校验主机名。使用 `REQUIRE X509` 账号时，可同时提供 `--ssl-cert` 和 `--ssl-key` 来出示客户端证书。远程参数与文件路径、`-`、`--from-dir`/`--prefix`/`--index-file` 以及 `--start-position`/`--stop-position` 互斥。完整的参数与错误契约见 [CLI 参考](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/reference/cli.zh-CN.md)。
 
 ## 热点线程
 
@@ -77,6 +77,8 @@ v0.44 双层并行引擎的测试环境为 Apple M4 Pro（12 核，Go 1.26.10）
 数 GB/s 的吞吐以操作系统页缓存已预热或使用高速本地 NVMe 为前提。冷读 EBS gp3 等云块存储时，吞吐受存储带宽限制。`--host` 按顺序读取远程复制流，速率取决于服务器和网络。stdin 管道、`--detail-store duckdb` 和 `--show-rows` 会自动走流式路径。若分片边界存在未闭合的事务，分析也会回退到流式路径重新执行。
 
 带过滤的运行仍走融合的并行快速路径：时间窗口、schema/table 过滤、`--dml` 过滤，以及 `--include-gtids`/`--exclude-gtids` 和 `--thread-id` 选择，都在每个融合分片内完成，所以在 Apple M4 Pro 上同样是 3.5 GB/s 这一档，而不会回退到流式路径。若某个选择让事务组跨分片边界仍未闭合，仍会回退到流式路径重新执行。
+
+启用 `binlog_transaction_compression=ON` 后，zstd 压缩事务（`TRANSACTION_PAYLOAD_EVENT`）也走融合的并行快速路径，按压缩字节计吞吐为 585 MB/s（在 Apple M4 Pro 上加速 7.25×），同时保留 CRC32 校验，并在负载损坏时原子回退到流式读取。
 
 负载构造和测试方法见[工程博客](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/blog/100x-mysql-binlog-analyze-engine.zh-CN.md)。
 
