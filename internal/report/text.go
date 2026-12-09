@@ -13,18 +13,6 @@ import (
 	"binlogviz/internal/report/view"
 )
 
-type tableRow struct {
-	name   string
-	total  string
-	insert string
-	update string
-	delete string
-	ddl    string
-	txns   string
-	events string
-	share  string
-}
-
 func renderText(result model.AnalysisResult, opts Options, built view.View) (string, error) {
 	var buf strings.Builder
 
@@ -53,222 +41,6 @@ func renderText(result model.AnalysisResult, opts Options, built view.View) (str
 	}
 
 	return buf.String(), nil
-}
-
-func renderDiagnosticSummary(buf *strings.Builder, result model.AnalysisResult, opts Options, byteLeaders []model.Transaction) {
-	topN := opts.TopN
-	summary := result.Summary
-	buf.WriteString("=== " + i18n.T("report.text.summary") + " ===\n")
-	fmt.Fprintf(buf, "  %s: %s - %s\n", i18n.T("report.label.timeRange"), opts.formatTime(summary.StartTime), opts.formatTime(summary.EndTime))
-	fmt.Fprintf(buf, "  %s: %s\n", i18n.T("report.label.timestamps"), opts.timestampBasis())
-	fmt.Fprintf(buf, "  %s: %s\n", i18n.T("report.label.format"), i18n.T("report.text.rowImageSummary"))
-	if label := dmlFilterLabel(result.Scope); label != "" {
-		fmt.Fprintf(buf, "  %s: %s\n", i18n.T("report.label.dmlFilter"), label)
-	}
-	if line := primaryKeyView(result.Tables, opts.DefinitionKeys).summaryLine; line != "" {
-		buf.WriteString("  " + line + "\n")
-	}
-	if rowValuesSuppressed(opts) {
-		buf.WriteString("  " + i18n.T("report.text.rowValuesSuppressed") + "\n")
-	} else if showRowValues(opts) {
-		if note := columnNamesNote(result); note != "" {
-			buf.WriteString("  " + note + "\n")
-		}
-	}
-	fmt.Fprintf(buf, "  %s: %d\n", i18n.T("report.label.totalTransactions"), summary.TotalTransactions)
-	fmt.Fprintf(buf, "  %s: %d\n", i18n.T("report.label.partialTransactions"), summary.PartialTransactions)
-	fmt.Fprintf(buf, "  %s: %d\n", i18n.T("report.label.unknownTransactions"), summary.UnknownTransactions)
-	fmt.Fprintf(buf, "  %s: %d\n", i18n.T("report.label.totalRows"), summary.TotalRows)
-	fmt.Fprintf(buf, "  %s: %d\n", i18n.T("report.label.totalEvents"), summary.TotalEvents)
-	fmt.Fprintf(buf, "  %s: %s\n", i18n.T("report.html.analyze.ddlTimeline"), formatDDLTimelineSummary(result.Diagnostics.DDLEvents))
-	inputFileSize := i18n.T("time.notAvailable")
-	if bytes, ok := selectedInputFileBytes(result.Diagnostics.FileCoverage); ok {
-		inputFileSize = formatByteSize(bytes)
-	}
-	fmt.Fprintf(buf, "  %s: %s\n", i18n.T("report.label.inputFileSize"), inputFileSize)
-	fmt.Fprintf(buf, "  %s: %s\n", i18n.T("report.label.countedEventBytes"), formatByteSize(countedEventBytes(result)))
-	if bytes := largestTxnBytes(result); bytes > 0 {
-		fmt.Fprintf(buf, "  %s: %s\n", i18n.T("report.label.largestTxnBytes"), formatByteSize(bytes))
-	}
-	renderByteContributors(buf, result, byteLeaders, topN)
-	renderSelectedFileLines(buf, result.Diagnostics.FileCoverage, opts)
-	buf.WriteString("\n")
-}
-
-func renderActivitySection(buf *strings.Builder, result model.AnalysisResult, opts Options) {
-	buf.WriteString("=== " + i18n.T("report.text.activity") + " ===\n")
-	tpsSpark := formatSparkline(result.Timeseries.TPSSeries)
-	rowsSpark := formatSparkline(result.Timeseries.RowsSeries)
-	resolution := formatSparklineResolution(len(result.Timeseries.TPSSeries))
-	fmt.Fprintf(buf, "  %-8s %s  %s  %s\n", i18n.T("report.text.tpsShort")+":", tpsSpark, formatTPSPeak(result.Summary, result.Timeseries.TPSSeries, opts), resolution)
-	fmt.Fprintf(buf, "  %-8s %s  %s\n", i18n.T("report.text.rowsPerMinuteShort")+":", rowsSpark, formatPeakSeries(result.Timeseries.RowsSeries, opts))
-	buf.WriteString("\n")
-}
-
-func formatSparklineResolution(pointCount int) string {
-	if pointCount <= 50 {
-		return ""
-	}
-	minPerBin := (pointCount + 49) / 50
-	return fmt.Sprintf("(%d min/bar)", minPerBin)
-}
-
-func renderTopFindings(buf *strings.Builder, result model.AnalysisResult, opts Options) {
-	buf.WriteString("=== " + i18n.T("report.text.topFindings") + " ===\n")
-
-	lines := collectTopFindingLines(result, opts.TopN)
-	if len(lines) == 0 {
-		buf.WriteString("  " + i18n.T("report.text.noFindings") + "\n\n")
-		return
-	}
-	for _, line := range lines {
-		buf.WriteString(line + "\n")
-	}
-	buf.WriteString("\n")
-}
-
-// collectTopFindingLines uses the same alerts/findings contract as JSON.
-// Hot intervals, longest transactions, and DDL timelines are evidence, not extra findings.
-func collectTopFindingLines(result model.AnalysisResult, topN int) []string {
-	if topN <= 0 {
-		return nil
-	}
-	lines := make([]string, 0, topN)
-	for _, finding := range result.Diagnostics.Findings {
-		lines = append(lines, fmt.Sprintf("  [%s] %s", finding.Severity, finding.Message))
-		if len(lines) >= topN {
-			return lines
-		}
-	}
-	if len(lines) > 0 {
-		return lines
-	}
-	for _, alert := range result.Alerts {
-		lines = append(lines, fmt.Sprintf("  [%s] %s", alert.Severity, alert.Message))
-		if len(lines) >= topN {
-			break
-		}
-	}
-	return lines
-}
-
-func renderNoPrimaryKey(buf *strings.Builder, tables []model.TableStats, def DefinitionKeys) {
-	view := primaryKeyView(tables, def)
-	if len(view.risks) == 0 {
-		return
-	}
-	buf.WriteString("=== " + i18n.T("report.text.noPrimaryKey") + " ===\n")
-	buf.WriteString("  " + i18n.T("report.text.noPrimaryKeyLead") + "\n")
-	hdrName := i18n.T("report.text.colTable")
-	nameWidth := displayWidth(hdrName)
-	for _, row := range view.risks {
-		if w := displayWidth(row.name()); w > nameWidth {
-			nameWidth = w
-		}
-	}
-	fmt.Fprintf(buf, "  %s %s %s %s\n", padRight("#", 2), padRight(hdrName, nameWidth), padLeft("UPDATE", 6), padLeft("DELETE", 6))
-	for i, row := range view.risks {
-		fmt.Fprintf(buf, "  %s %s %s %s\n", padRight(fmt.Sprintf("%d", i+1), 2), padRight(row.name(), nameWidth), padLeft(fmt.Sprintf("%d", row.update), 6), padLeft(fmt.Sprintf("%d", row.delete), 6))
-	}
-	if len(view.insertOnly) > 0 {
-		buf.WriteString("  " + i18n.Tf("report.text.noPrimaryKeyInsertOnly", map[string]any{
-			"Tables": formatInsertOnlyTables(view.insertOnly),
-		}) + "\n")
-	}
-	if view.note != "" {
-		buf.WriteString("  " + view.note + "\n")
-	}
-	buf.WriteString("\n")
-}
-
-func renderTopTablesTable(buf *strings.Builder, tables []model.TableStats, topN int) {
-	buf.WriteString("=== " + i18n.T("report.text.topTables") + " ===\n")
-	if len(tables) == 0 {
-		buf.WriteString("  " + i18n.T("report.text.noTableActivity") + "\n\n")
-		return
-	}
-
-	displayedTables, omittedTables := limitTablesForDisplay(tables, topN)
-	totalRows := 0
-	for _, table := range tables {
-		totalRows += table.TotalRows
-	}
-
-	rows := make([]tableRow, len(displayedTables))
-	hdrName := i18n.T("report.text.colTable")
-	hdrTotal := i18n.T("report.text.colAffectedRows")
-	hdrDDL := i18n.T("report.text.colDDLEvents")
-	hdrTxns := i18n.T("report.text.colTransactions")
-	hdrEvents := i18n.T("report.text.colBinlogEvents")
-	hdrShare := i18n.T("report.text.colRowShare")
-	nameWidth := displayWidth(hdrName)
-	for i, table := range displayedTables {
-		name := table.Schema + "." + table.Table
-		share := 0.0
-		if totalRows > 0 {
-			share = float64(table.TotalRows) * 100 / float64(totalRows)
-		}
-		rows[i] = tableRow{
-			name:   name,
-			total:  fmt.Sprintf("%d", table.TotalRows),
-			insert: fmtOpCellText(table.InsertRows, table.TotalRows),
-			update: fmtOpCellText(table.UpdateRows, table.TotalRows),
-			delete: fmtOpCellText(table.DeleteRows, table.TotalRows),
-			ddl:    fmtOpCellText(table.DDLCount, table.EventCount),
-			txns:   fmt.Sprintf("%d", table.TxnCount),
-			events: fmt.Sprintf("%d", table.EventCount),
-			share:  fmt.Sprintf("%.1f%%", share),
-		}
-		if w := displayWidth(name); w > nameWidth {
-			nameWidth = w
-		}
-	}
-
-	totalWidth := maxInt(displayWidth(hdrTotal), maxWidth(rows, func(r tableRow) string { return r.total }))
-	insertWidth := maxInt(displayWidth("INSERT"), maxWidth(rows, func(r tableRow) string { return r.insert }))
-	updateWidth := maxInt(displayWidth("UPDATE"), maxWidth(rows, func(r tableRow) string { return r.update }))
-	deleteWidth := maxInt(displayWidth("DELETE"), maxWidth(rows, func(r tableRow) string { return r.delete }))
-	ddlWidth := maxInt(displayWidth(hdrDDL), maxWidth(rows, func(r tableRow) string { return r.ddl }))
-	txnsWidth := maxInt(displayWidth(hdrTxns), maxWidth(rows, func(r tableRow) string { return r.txns }))
-	eventsWidth := maxInt(displayWidth(hdrEvents), maxWidth(rows, func(r tableRow) string { return r.events }))
-	shareWidth := maxInt(displayWidth(hdrShare), maxWidth(rows, func(r tableRow) string { return r.share }))
-
-	fmt.Fprintf(buf, "  %s %s %s %s %s %s %s %s %s %s\n",
-		padRight("#", 2), padRight(hdrName, nameWidth),
-		padLeft(hdrTotal, totalWidth),
-		padLeft("INSERT", insertWidth), padLeft("UPDATE", updateWidth), padLeft("DELETE", deleteWidth),
-		padLeft(hdrDDL, ddlWidth), padLeft(hdrTxns, txnsWidth),
-		padLeft(hdrEvents, eventsWidth), padLeft(hdrShare, shareWidth))
-	for i, row := range rows {
-		fmt.Fprintf(buf, "  %s %s %s %s %s %s %s %s %s %s\n",
-			padRight(fmt.Sprintf("%d", i+1), 2), padRight(row.name, nameWidth),
-			padLeft(row.total, totalWidth),
-			padLeft(row.insert, insertWidth), padLeft(row.update, updateWidth), padLeft(row.delete, deleteWidth),
-			padLeft(row.ddl, ddlWidth), padLeft(row.txns, txnsWidth),
-			padLeft(row.events, eventsWidth), padLeft(row.share, shareWidth))
-	}
-	if omittedTables > 0 {
-		buf.WriteString("  " + omittedTablesLabel(omittedTables) + "\n")
-	}
-	buf.WriteString("  " + i18n.T("report.text.topTablesFootnote") + "\n")
-	buf.WriteString("\n")
-}
-
-func maxWidth(rows []tableRow, extract func(tableRow) string) int {
-	max := 0
-	for _, row := range rows {
-		if w := displayWidth(extract(row)); w > max {
-			max = w
-		}
-	}
-	return max
-}
-
-func maxInt(a, b int) int {
-	if a > b {
-		return a
-	}
-	return b
 }
 
 func renderTopTransactions(buf *strings.Builder, result model.AnalysisResult, opts Options, built view.View) {
@@ -340,99 +112,6 @@ func appendTxnBlock(lines *[]string, line string, txn model.Transaction, mode SQ
 	appendRowImageLines(lines, txn, opts)
 }
 
-func renderNextActions(buf *strings.Builder, result model.AnalysisResult) {
-	buf.WriteString("=== " + i18n.T("report.text.nextActions") + " ===\n")
-	if shouldSuggestOpenHTML(result) {
-		buf.WriteString("  " + i18n.T("report.text.openHTML") + "\n")
-	}
-	if location := firstSuspiciousLocation(result); location != "" {
-		fmt.Fprintf(buf, "  %s: %s\n", i18n.T("report.text.firstSuspiciousPosition"), location)
-	}
-	buf.WriteString("\n")
-}
-
-func shouldSuggestOpenHTML(result model.AnalysisResult) bool {
-	// Zero row images with ignored Query-DML is not a successful ROW analysis.
-	if result.Diagnostics.IgnoredQueryDMLEvents > 0 && result.Summary.TotalRows == 0 {
-		return false
-	}
-	return true
-}
-
-func renderMinuteDetails(buf *strings.Builder, minutes []model.MinuteBucket, src model.MinuteTableSource, topN int, opts Options) {
-	buf.WriteString("=== " + i18n.T("report.text.minuteDetails") + " ===\n")
-	if len(minutes) == 0 {
-		buf.WriteString("  " + i18n.T("report.placeholder.noMinuteActivity") + "\n\n")
-		return
-	}
-	for i, minute := range minutes {
-		if i >= topN {
-			break
-		}
-		line := i18n.Tf("report.format.minuteActivity", map[string]any{
-			"Minute":    opts.formatTimeWithLayout(minute.Minute, "2006-01-02 15:04"),
-			"TotalRows": minute.TotalRows,
-			"TxnCount":  minute.TxnCount,
-		})
-		if tables := formatDrivingTables(minuteRows(src, minute), topN); tables != "" {
-			line += "  " + tables
-		}
-		buf.WriteString("  " + line + "\n")
-	}
-	buf.WriteString("\n")
-}
-
-func renderWriteShapePatterns(buf *strings.Builder, patterns []model.PatternStats, drilldowns []model.PatternDrilldown, topN int, mode SQLContextMode, opts Options) {
-	buf.WriteString("=== " + i18n.T("report.text.writeShapePatterns") + " ===\n")
-	if len(patterns) == 0 {
-		buf.WriteString("  " + i18n.T("report.placeholder.noPatterns") + "\n\n")
-		return
-	}
-
-	ddMap := make(map[string]model.PatternDrilldown, len(drilldowns))
-	for _, drilldown := range drilldowns {
-		ddMap[drilldown.PatternKey] = drilldown
-	}
-
-	limit := minInt(topN, len(patterns))
-	for i := 0; i < limit; i++ {
-		pattern := patterns[i]
-		fmt.Fprintf(buf, "  %s: rows=%d txns=%d avg_rows_per_txn=%.1f\n",
-			pattern.Label, pattern.TotalRows, pattern.TxnCount, pattern.AvgRowsPerTxn)
-		if mode != SQLContextOff && strings.TrimSpace(pattern.SampleQuerySummary) != "" {
-			fmt.Fprintf(buf, "    %s: %s\n", i18n.T("report.label.query"), pattern.SampleQuerySummary)
-		}
-		if drilldown, ok := ddMap[pattern.PatternKey]; ok {
-			renderDrilldownBlock(buf, drilldown, opts)
-		}
-	}
-	buf.WriteString("\n")
-}
-
-func renderDrilldownBlock(buf *strings.Builder, dd model.PatternDrilldown, opts Options) {
-	buf.WriteString("    drilldown:\n")
-	fmt.Fprintf(buf, "      why: %s\n", dd.WhySelected)
-
-	for i, minute := range dd.BusiestMinutes {
-		if i >= 2 {
-			break
-		}
-		fmt.Fprintf(buf, "      workload minute: %s rows=%d txns=%d\n",
-			opts.formatTimeWithLayout(minute.Minute, "2006-01-02 15:04"), minute.TotalRows, minute.TxnCount)
-	}
-
-	for i, txn := range dd.RepresentativeTransactions {
-		if i >= 2 {
-			break
-		}
-		line := fmt.Sprintf("workload txn: %s rows=%d", txn.TxnKey, txn.TotalRows)
-		if txn.Duration > 0 {
-			line += fmt.Sprintf(" dur=%s", formatDuration(txn.Duration))
-		}
-		buf.WriteString("      " + line + "\n")
-	}
-}
-
 func transactionTextQuery(txn model.Transaction, mode SQLContextMode) string {
 	switch mode {
 	case SQLContextOff:
@@ -447,22 +126,6 @@ func transactionTextQuery(txn model.Transaction, mode SQLContextMode) string {
 		fallthrough
 	default:
 		return strings.Join(strings.Fields(txn.QuerySummary), " ")
-	}
-}
-
-func ddlStatementForMode(event model.DDLEvent, mode SQLContextMode) string {
-	statement := strings.TrimSpace(event.Statement)
-	switch mode {
-	case SQLContextOff:
-		return ""
-	case SQLContextFull:
-		return model.DisplayStoredSQL(statement, event.StatementTruncated, event.StatementOriginalBytes)
-	default:
-		original := event.StatementOriginalBytes
-		if original <= 0 {
-			original = len(statement)
-		}
-		return model.FormatQuerySummary(statement, original)
 	}
 }
 
@@ -485,299 +148,51 @@ func appendTextQueryLine(lines *[]string, txn model.Transaction, mode SQLContext
 	return true
 }
 
-func renderTopThreads(buf *strings.Builder, threads []model.ThreadStats, rankedBy string, limit int) {
-	buf.WriteString("=== " + threadSectionTitle(rankedBy) + " ===\n")
-	if len(threads) == 0 {
-		buf.WriteString("  " + i18n.T("report.text.noThreads") + "\n\n")
+func renderOpenDML(buf *strings.Builder, groups []model.OpenDMLGroup) {
+	if len(groups) == 0 {
 		return
 	}
-	shown, omitted := limitThreads(threads, limit)
-	cols := threadColumnsOf(shown)
-	rows := make([]threadTextRow, len(shown))
-	for i, thread := range shown {
-		rows[i] = threadTextRow{
-			rank:   fmt.Sprintf("%d", i+1),
-			thread: formatOptionalID(thread.ThreadID),
-			server: formatOptionalID(thread.ServerID),
-			actor:  formatUserHost(thread.ActorUser, thread.ActorHost),
-			schema: formatThreadSchemas(thread),
-			rows:   fmt.Sprintf("%d", thread.TotalRows),
-			events: fmt.Sprintf("%d", thread.EventCount),
-			bytes:  formatByteSize(thread.BinlogBytes),
-			txns:   fmt.Sprintf("%d", thread.TxnCount),
-			share:  fmt.Sprintf("%.1f%%", thread.Share*100),
+	buf.WriteString("=== " + i18n.T("report.text.openUncommittedDML") + " ===\n")
+	buf.WriteString("  " + i18n.T("report.text.openDMLNote") + "\n")
+	for _, group := range groups {
+		tables := joinedSortedTables(group.Tables)
+		if tables == "" {
+			tables = "-"
 		}
-	}
-	writeThreadTable(buf, cols, rows)
-	if omitted > 0 {
-		buf.WriteString("  " + omittedThreadsLabel(omitted) + "\n")
+		location := formatBinlogLocationWithEnd(group.BinlogPathStart, group.PositionStart, group.BinlogPathEnd, group.PositionEnd)
+		if location == "" {
+			location = i18n.T("time.notAvailable")
+		}
+		fmt.Fprintf(buf, "  %s dur=%s rows=%d tables=%s file=%s\n",
+			group.TxnKey, formatDuration(group.Duration), group.TotalRows, tables, location)
 	}
 	buf.WriteString("\n")
 }
 
-func threadSectionTitle(rankedBy string) string {
-	key := "report.text.topThreadsByRows"
-	switch rankedBy {
-	case model.ThreadRankEvents:
-		key = "report.text.topThreadsByEvents"
-	case model.ThreadRankBytes:
-		key = "report.text.topThreadsByBytes"
-	case model.ThreadRankTransactions:
-		key = "report.text.topThreadsByTransactions"
-	}
-	return i18n.T(key)
-}
-
-type threadColumnSet struct {
-	thread bool
-	server bool
-	actor  bool
-	schema bool
-	rows   bool
-	events bool
-	bytes  bool
-	txns   bool
-}
-
-func threadColumnsOf(threads []model.ThreadStats) threadColumnSet {
-	var cols threadColumnSet
-	for _, thread := range threads {
-		if thread.ThreadID != 0 {
-			cols.thread = true
-		}
-		if thread.ServerID != 0 {
-			cols.server = true
-		}
-		if formatUserHost(thread.ActorUser, thread.ActorHost) != "" {
-			cols.actor = true
-		}
-		if formatThreadSchemas(thread) != "" {
-			cols.schema = true
-		}
-		if thread.TotalRows > 0 {
-			cols.rows = true
-		}
-		if thread.EventCount > 0 {
-			cols.events = true
-		}
-		if thread.BinlogBytes > 0 {
-			cols.bytes = true
-		}
-		if thread.TxnCount > 0 {
-			cols.txns = true
-		}
-	}
-	return cols
-}
-
-type threadTextRow struct {
-	rank   string
-	thread string
-	server string
-	actor  string
-	schema string
-	rows   string
-	events string
-	bytes  string
-	txns   string
-	share  string
-}
-
-func writeThreadTable(buf *strings.Builder, cols threadColumnSet, rows []threadTextRow) {
-	type col struct {
-		show  bool
-		title string
-		width int
-		value func(threadTextRow) string
-	}
-	columns := []col{
-		{true, "#", 0, func(r threadTextRow) string { return r.rank }},
-		{cols.thread, "thread_id", 0, func(r threadTextRow) string { return r.thread }},
-		{cols.server, "server_id", 0, func(r threadTextRow) string { return r.server }},
-		{cols.actor, "user@host", 0, func(r threadTextRow) string { return r.actor }},
-		{cols.schema, "schema", 0, func(r threadTextRow) string { return r.schema }},
-		{cols.rows, i18n.T("report.text.colRows"), 0, func(r threadTextRow) string { return r.rows }},
-		{cols.events, i18n.T("report.text.colEvents"), 0, func(r threadTextRow) string { return r.events }},
-		{cols.bytes, i18n.T("report.text.colBytes"), 0, func(r threadTextRow) string { return r.bytes }},
-		{cols.txns, i18n.T("report.text.colTxns"), 0, func(r threadTextRow) string { return r.txns }},
-		{true, i18n.T("report.text.colShare"), 0, func(r threadTextRow) string { return r.share }},
-	}
-	for i := range columns {
-		if !columns[i].show {
-			continue
-		}
-		columns[i].width = displayWidth(columns[i].title)
-		for _, row := range rows {
-			if w := displayWidth(columns[i].value(row)); w > columns[i].width {
-				columns[i].width = w
-			}
-		}
-	}
-	var header strings.Builder
-	header.WriteString(" ")
-	for _, column := range columns {
-		if !column.show {
-			continue
-		}
-		header.WriteString(" " + padRight(column.title, column.width))
-	}
-	buf.WriteString(strings.TrimRight(header.String(), " ") + "\n")
-	for _, row := range rows {
-		var line strings.Builder
-		line.WriteString(" ")
-		for _, column := range columns {
-			if !column.show {
-				continue
-			}
-			line.WriteString(" " + padRight(column.value(row), column.width))
-		}
-		buf.WriteString(strings.TrimRight(line.String(), " ") + "\n")
-	}
-}
-
-func formatOptionalID(id uint32) string {
-	if id == 0 {
-		return "-"
-	}
-	return fmt.Sprintf("%d", id)
-}
-
-func formatThreadSchemas(thread model.ThreadStats) string {
-	if len(thread.Schemas) == 0 {
-		return thread.Schema
-	}
-	if len(thread.Schemas) <= 3 {
-		return strings.Join(thread.Schemas, ",")
-	}
-	return fmt.Sprintf("%s +%d", thread.Schemas[0], len(thread.Schemas)-1)
-}
-
-func formatTPSPeak(summary model.WorkloadSummary, points []model.TimeseriesPoint, opts Options) string {
-	if summary.Duration < time.Second && summary.TotalTransactions >= 1 {
-		return i18n.T("report.text.tpsSubSecond")
-	}
-	return formatPeakSeries(points, opts)
-}
-
-func formatPeakSeries(points []model.TimeseriesPoint, opts Options) string {
-	if len(points) == 0 {
-		return i18n.T("time.notAvailable")
-	}
-	peak := points[0]
-	for _, point := range points[1:] {
-		if point.Value > peak.Value || (point.Value == peak.Value && point.Minute.Before(peak.Minute)) {
-			peak = point
-		}
-	}
-	return fmt.Sprintf("%.1f at %s", peak.Value, opts.formatTimeWithLayout(peak.Minute, "2006-01-02 15:04"))
-}
-
-func formatSparkline(points []model.TimeseriesPoint) string {
-	if len(points) == 0 {
-		return i18n.T("time.notAvailable")
-	}
-	const maxBins = 50
-	downsampled := downsampleSeries(points, maxBins)
-	const blocks = "▁▂▃▄▅▆▇█"
-	minVal := downsampled[0].Value
-	maxVal := downsampled[0].Value
-	for _, point := range downsampled[1:] {
-		if point.Value < minVal {
-			minVal = point.Value
-		}
-		if point.Value > maxVal {
-			maxVal = point.Value
-		}
-	}
-	if maxVal <= minVal {
-		return strings.Repeat("▁", len(downsampled))
-	}
-	var b strings.Builder
-	for _, point := range downsampled {
-		ratio := (point.Value - minVal) / (maxVal - minVal)
-		index := int(ratio * 7)
-		if index < 0 {
-			index = 0
-		}
-		if index > 7 {
-			index = 7
-		}
-		b.WriteRune([]rune(blocks)[index])
-	}
-	return b.String()
-}
-
-// downsampleSeries reduces the number of data points to maxBins by averaging adjacent points.
-func downsampleSeries(points []model.TimeseriesPoint, maxBins int) []model.TimeseriesPoint {
-	if len(points) <= maxBins || maxBins <= 0 {
-		return points
-	}
-
-	result := make([]model.TimeseriesPoint, maxBins)
-
-	for i := 0; i < maxBins; i++ {
-		start := i * len(points) / maxBins
-		end := (i + 1) * len(points) / maxBins
-
-		var sum float64
-		for _, p := range points[start:end] {
-			sum += p.Value
-		}
-		result[i] = model.TimeseriesPoint{
-			Minute: points[start].Minute,
-			Value:  sum / float64(end-start),
-		}
-	}
-	return result
-}
-
-func firstSuspiciousLocation(result model.AnalysisResult) string {
-	for _, finding := range result.Diagnostics.Findings {
-		if location := suspiciousTransactionLocation(result, finding.TxnKey); location != "" {
-			return location
-		}
-	}
-	for _, alert := range result.Alerts {
-		if location := suspiciousTransactionLocation(result, alert.TxnKey); location != "" {
-			return location
-		}
-	}
-	return ""
-}
-
-func suspiciousTransactionLocation(result model.AnalysisResult, txnKey string) string {
-	if txnKey == "" {
+func formatCommittedDurationLine(buckets []model.DurationBucket) string {
+	if len(buckets) == 0 {
 		return ""
 	}
-	for _, txns := range [][]model.Transaction{
-		result.Transactions,
-		result.Diagnostics.LargestTransactions,
-		result.Diagnostics.LongestTransactions,
-		result.Diagnostics.WidestTransactions,
-	} {
-		for _, txn := range txns {
-			if txn.TxnKey == txnKey {
-				return formatSuspiciousLocation(txn)
-			}
-		}
+	parts := make([]string, len(buckets))
+	for i, bucket := range buckets {
+		parts[i] = fmt.Sprintf("%s=%d", bucket.Label, bucket.TxnCount)
 	}
-	return ""
+	return i18n.T("report.text.committedDuration") + ": " + strings.Join(parts, " ")
 }
 
-func largestTxnBytes(result model.AnalysisResult) int64 {
-	for _, txn := range result.Diagnostics.LargestByteTransactions {
-		if txn.BinlogBytes > 0 {
-			return txn.BinlogBytes
-		}
+func joinedSortedTables(tables map[string]int) string {
+	if len(tables) == 0 {
+		return ""
 	}
-	var maxBytes int64
-	for _, txn := range result.Diagnostics.LargestTransactions {
-		if txn.BinlogBytes > maxBytes {
-			maxBytes = txn.BinlogBytes
-		}
+	names := make([]string, 0, len(tables))
+	for name := range tables {
+		names = append(names, name)
 	}
-	return maxBytes
+	sort.Strings(names)
+	return strings.Join(names, ",")
 }
+
+// ddlStmtKey is one statement. A multi-table DROP is several timeline rows
 
 func dominantTableName(tables map[string]int) string {
 	best := ""
@@ -789,18 +204,6 @@ func dominantTableName(tables map[string]int) string {
 		}
 	}
 	return best
-}
-
-func formatByteSize(n int64) string {
-	const kb = 1024
-	switch {
-	case n < kb:
-		return fmt.Sprintf("%dB", n)
-	case n < kb*kb:
-		return fmt.Sprintf("%.1fKB", float64(n)/float64(kb))
-	default:
-		return fmt.Sprintf("%.1fMB", float64(n)/float64(kb*kb))
-	}
 }
 
 func appendTxnIdentity(line string, txn model.Transaction) string {
@@ -847,294 +250,16 @@ func formatUserHost(user, host string) string {
 	}
 }
 
-func formatSuspiciousLocation(txn model.Transaction) string {
-	if txn.BinlogPathStart == "" && txn.PositionStart == 0 && txn.PositionEnd == 0 {
-		return i18n.T("time.notAvailable")
+func formatByteSize(n int64) string {
+	const kb = 1024
+	switch {
+	case n < kb:
+		return fmt.Sprintf("%dB", n)
+	case n < kb*kb:
+		return fmt.Sprintf("%.1fKB", float64(n)/float64(kb))
+	default:
+		return fmt.Sprintf("%.1fMB", float64(n)/float64(kb*kb))
 	}
-	return formatBinlogLocationWithEnd(txn.BinlogPathStart, txn.PositionStart, txn.BinlogPathEnd, txn.PositionEnd)
-}
-
-func renderDDLTimeline(buf *strings.Builder, events []model.DDLEvent, limit int, mode SQLContextMode, serverVersion string, opts Options) {
-	if len(events) == 0 {
-		return
-	}
-	buf.WriteString("=== " + i18n.T("report.html.analyze.ddlTimeline") + " ===\n")
-	buf.WriteString("  " + i18n.T("report.text.ddlOccurrenceNote") + "\n")
-	shown := events
-	extra := 0
-	if limit > 0 && len(events) > limit {
-		shown = events[:limit]
-		extra = len(events) - limit
-	}
-	for _, event := range shown {
-		location := formatBinlogLocation(event.BinlogPath, event.PositionStart, event.PositionEnd)
-		if location == "" {
-			location = i18n.T("time.notAvailable")
-		}
-		fmt.Fprintf(buf, "  %s  %s  %s  %s\n",
-			opts.formatTime(event.Timestamp), event.Operation, ddlObjectName(event), location)
-		writeDDLStopLines(buf, event, serverVersion, "    ")
-		if stmt := ddlStatementForMode(event, mode); stmt != "" {
-			buf.WriteString("    " + stmt + "\n")
-		}
-	}
-	if extra > 0 {
-		buf.WriteString("  " + i18n.Tf("report.text.omittedDDL", map[string]any{"Count": extra}) + "\n")
-	}
-	buf.WriteString("\n")
-}
-
-func writeDDLStopLines(buf *strings.Builder, event model.DDLEvent, serverVersion, indent string) {
-	view := ddlTimelineViewFor(event, serverVersion)
-	if view.Identity != "" {
-		buf.WriteString(indent + view.Identity + "\n")
-	}
-	if view.TxnStart != "" {
-		buf.WriteString(indent + i18n.T("report.text.ddlTxnStart") + " " + view.TxnStart + "\n")
-	}
-	if view.Explain != "" {
-		buf.WriteString(indent + view.Explain + "\n")
-	}
-	if view.Mysqlbinlog != "" {
-		buf.WriteString(indent + view.Mysqlbinlog + "\n")
-	}
-	if view.StopGTID != "" {
-		buf.WriteString(indent + "BinlogServer stop_gtid=" + view.StopGTID + "\n")
-	}
-}
-
-func ddlObjectName(event model.DDLEvent) string {
-	object := strings.Trim(strings.TrimSpace(event.Schema+"."+event.Table), ".")
-	if object == "" {
-		object = strings.TrimSpace(event.Object)
-	}
-	if object == "" {
-		return i18n.T("time.notAvailable")
-	}
-	return object
-}
-
-func renderOpenDML(buf *strings.Builder, groups []model.OpenDMLGroup) {
-	if len(groups) == 0 {
-		return
-	}
-	buf.WriteString("=== " + i18n.T("report.text.openUncommittedDML") + " ===\n")
-	buf.WriteString("  " + i18n.T("report.text.openDMLNote") + "\n")
-	for _, group := range groups {
-		tables := joinedSortedTables(group.Tables)
-		if tables == "" {
-			tables = "-"
-		}
-		location := formatBinlogLocationWithEnd(group.BinlogPathStart, group.PositionStart, group.BinlogPathEnd, group.PositionEnd)
-		if location == "" {
-			location = i18n.T("time.notAvailable")
-		}
-		fmt.Fprintf(buf, "  %s dur=%s rows=%d tables=%s file=%s\n",
-			group.TxnKey, formatDuration(group.Duration), group.TotalRows, tables, location)
-	}
-	buf.WriteString("\n")
-}
-
-func formatCommittedDurationLine(buckets []model.DurationBucket) string {
-	if len(buckets) == 0 {
-		return ""
-	}
-	parts := make([]string, len(buckets))
-	for i, bucket := range buckets {
-		parts[i] = fmt.Sprintf("%s=%d", bucket.Label, bucket.TxnCount)
-	}
-	return i18n.T("report.text.committedDuration") + ": " + strings.Join(parts, " ")
-}
-
-func renderByteContributors(buf *strings.Builder, result model.AnalysisResult, leaders []model.Transaction, topN int) {
-	limit := minInt(3, topN)
-	var txnParts []string
-	for _, txn := range leaders {
-		txnParts = append(txnParts, txn.TxnKey+" "+formatByteSize(txn.BinlogBytes))
-	}
-	if len(txnParts) > 0 {
-		fmt.Fprintf(buf, "  %s: %s\n", i18n.T("report.text.topTxnBytes"), strings.Join(txnParts, ", "))
-	}
-	var tableParts []string
-	for _, table := range topTablesByBytes(result.Tables, limit) {
-		if table.BinlogBytes <= 0 {
-			break
-		}
-		tableParts = append(tableParts, fmt.Sprintf("%s.%s %s", table.Schema, table.Table, formatByteSize(table.BinlogBytes)))
-	}
-	if len(tableParts) > 0 {
-		fmt.Fprintf(buf, "  %s: %s\n", i18n.T("report.text.topTableBytes"), strings.Join(tableParts, ", "))
-	}
-}
-
-func topTablesByBytes(tables []model.TableStats, limit int) []model.TableStats {
-	ranked := make([]model.TableStats, 0, len(tables))
-	for _, table := range tables {
-		if table.BinlogBytes > 0 {
-			ranked = append(ranked, table)
-		}
-	}
-	sort.Slice(ranked, func(i, j int) bool {
-		if ranked[i].BinlogBytes != ranked[j].BinlogBytes {
-			return ranked[i].BinlogBytes > ranked[j].BinlogBytes
-		}
-		left := ranked[i].Schema + "." + ranked[i].Table
-		right := ranked[j].Schema + "." + ranked[j].Table
-		return left < right
-	})
-	if limit > 0 && len(ranked) > limit {
-		ranked = ranked[:limit]
-	}
-	return ranked
-}
-
-func renderSelectedFileLines(buf *strings.Builder, coverage model.FileCoverage, opts Options) {
-	if len(coverage.Selected) < 2 {
-		return
-	}
-	buf.WriteString("  " + i18n.T("report.text.selectedFiles") + ":\n")
-	var earliest, latest time.Time
-	var total int64
-	timed := 0
-	for _, item := range coverage.Selected {
-		size := i18n.T("time.notAvailable")
-		if item.Size > 0 {
-			size = formatByteSize(item.Size)
-			total += item.Size
-		}
-		name := item.BinlogPath
-		if name == "" {
-			name = i18n.T("time.notAvailable")
-		}
-		fmt.Fprintf(buf, "    %s  %s  %s\n", name, size, formatFileSpan(item, opts))
-		if !item.FirstEventAt.IsZero() && !item.LastEventAt.IsZero() {
-			timed++
-			if earliest.IsZero() || item.FirstEventAt.Before(earliest) {
-				earliest = item.FirstEventAt
-			}
-			if item.LastEventAt.After(latest) {
-				latest = item.LastEventAt
-			}
-		}
-	}
-	if timed == len(coverage.Selected) && total > 0 && !latest.Before(earliest) {
-		buf.WriteString("  " + i18n.Tf("report.text.fileGrowthHint", map[string]any{
-			"Files":    len(coverage.Selected),
-			"Bytes":    formatByteSize(total),
-			"Duration": formatDuration(latest.Sub(earliest)),
-		}) + "\n")
-	}
-}
-
-func formatFileSpan(item model.FileCoverageItem, opts Options) string {
-	if item.FirstEventAt.IsZero() && item.LastEventAt.IsZero() {
-		return i18n.T("time.notAvailable")
-	}
-	return opts.formatTime(item.FirstEventAt) + " - " + opts.formatTime(item.LastEventAt)
-}
-
-func joinedSortedTables(tables map[string]int) string {
-	if len(tables) == 0 {
-		return ""
-	}
-	names := make([]string, 0, len(tables))
-	for name := range tables {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	return strings.Join(names, ",")
-}
-
-// ddlStmtKey is one statement. A multi-table DROP is several timeline rows
-// with the same file span, timestamp, and statement text.
-type ddlStmtKey struct {
-	path       string
-	start, end int64
-	ts         int64
-	stmt       string
-}
-
-func ddlStatementCount(events []model.DDLEvent) int {
-	if len(events) == 0 {
-		return 0
-	}
-	// An empty statement cannot be tied to its neighbors. Hand-built rows
-	// and older reports then stay one count per row.
-	seen := make(map[ddlStmtKey]struct{}, len(events))
-	n := 0
-	for _, ev := range events {
-		if ev.Statement == "" {
-			n++
-			continue
-		}
-		key := ddlStmtKey{
-			path:  ev.BinlogPath,
-			start: ev.PositionStart,
-			end:   ev.PositionEnd,
-			ts:    ev.Timestamp.UTC().UnixNano(),
-			stmt:  ev.Statement,
-		}
-		if _, ok := seen[key]; ok {
-			continue
-		}
-		seen[key] = struct{}{}
-		n++
-	}
-	return n
-}
-
-// ddlTargetPhrase is empty when each statement names one object. Otherwise
-// it is "4 targets in 2 statements", in the report language.
-func ddlTargetPhrase(events []model.DDLEvent) string {
-	targets := len(events)
-	statements := ddlStatementCount(events)
-	if targets == 0 || targets == statements {
-		return ""
-	}
-	targetWord := "report.word.target.other"
-	statementWord := "report.word.statement.other"
-	if targets == 1 {
-		targetWord = "report.word.target.one"
-	}
-	if statements == 1 {
-		statementWord = "report.word.statement.one"
-	}
-	return i18n.Tf("report.text.ddlTargetsInStatements", map[string]any{
-		"Targets":       targets,
-		"Statements":    statements,
-		"TargetWord":    i18n.T(targetWord),
-		"StatementWord": i18n.T(statementWord),
-	})
-}
-
-func formatDDLTimelineSummary(events []model.DDLEvent) string {
-	if len(events) == 0 {
-		return "0"
-	}
-	seen := make(map[string]struct{}, len(events))
-	ops := make([]string, 0, len(events))
-	for _, event := range events {
-		op := strings.TrimSpace(event.Operation)
-		if op == "" {
-			continue
-		}
-		if _, ok := seen[op]; ok {
-			continue
-		}
-		seen[op] = struct{}{}
-		ops = append(ops, op)
-	}
-	phrase := ddlTargetPhrase(events)
-	if phrase != "" {
-		if len(ops) == 0 {
-			return phrase
-		}
-		return phrase + " (" + strings.Join(ops, ", ") + ")"
-	}
-	if len(ops) == 0 {
-		return fmt.Sprintf("%d", len(events))
-	}
-	return fmt.Sprintf("%d (%s)", len(events), strings.Join(ops, ", "))
 }
 
 func minInt(a, b int) int {
@@ -1179,11 +304,3 @@ func formatDuration(d time.Duration) string {
 }
 
 // fmtOpCellText formats an operation count with inline percentage for text reports.
-// Returns "0 (—)" when denominator is 0, "count (pct%)" otherwise.
-func fmtOpCellText(count int, denominator int) string {
-	if denominator == 0 {
-		return fmt.Sprintf("%d (\u2014)", count)
-	}
-	pct := float64(count) * 100 / float64(denominator)
-	return fmt.Sprintf("%d (%.1f%%)", count, pct)
-}

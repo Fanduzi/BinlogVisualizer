@@ -10,14 +10,9 @@
   "files": {
     "internal/analyzer/activity_spill.go": 857,
     "internal/analyzer/transactions.go": 928,
-    "internal/compare/html.go": 1600,
     "internal/detailstore/store_duckdb.go": 834,
     "internal/mysqlexpr/expr.go": 1400,
-    "internal/mysqlexpr/schema.go": 1098,
-    "internal/report/html_template.go": 2250,
-    "internal/report/json.go": 1337,
-    "internal/report/text.go": 1189,
-    "internal/trend/html.go": 1280
+    "internal/mysqlexpr/schema.go": 1098
   },
   "test_files": {
     "cmd/binlogviz/analyze_test.go": 842,
