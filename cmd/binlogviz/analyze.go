@@ -114,6 +114,9 @@ type analyzeOptions struct {
 	remoteStartPos         uint32
 	remoteStartGTID        string
 	remoteSSLMode          string
+	remoteSSLCA            string
+	remoteSSLCert          string
+	remoteSSLKey           string
 	splitDir               string
 	filePerTable           bool
 	maxStmtsPerFile        int64

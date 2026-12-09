@@ -2,6 +2,8 @@
 package remote
 
 import (
+	"crypto/tls"
+	"errors"
 	"strings"
 
 	"github.com/go-mysql-org/go-mysql/mysql"
@@ -36,7 +38,25 @@ func (e *Error) Unwrap() error { return e.Err }
 // has no CLIENT_SSL capability — the only error safe to retry plain for
 // ssl-mode preferred, because it fires before credentials are sent.
 func isTLSCapabilityError(err error) bool {
-	return err != nil && strings.Contains(err.Error(), "does not support TLS")
+	for cause := err; cause != nil; cause = errors.Unwrap(cause) {
+		if cause.Error() == "the MySQL Server does not support TLS required by the client" {
+			return true
+		}
+	}
+	return false
+}
+
+func isTLSHandshakeError(err error) bool {
+	if _, ok := errors.AsType[*tls.CertificateVerificationError](err); ok {
+		return true
+	}
+	for cause := err; cause != nil; cause = errors.Unwrap(cause) {
+		if strings.HasPrefix(cause.Error(), "tls: ") {
+			return true
+		}
+	}
+	// go-mysql flattens the TLS alert into text when reading the auth packet.
+	return errors.Is(err, mysql.ErrBadConn) && strings.Contains(err.Error(), "error: tls: ")
 }
 
 // classifyOpenError maps a StartSync failure to a reason. MySQL error codes
@@ -46,7 +66,7 @@ func classifyOpenError(err error) Reason {
 	if err == nil {
 		return ReasonConnect
 	}
-	if isTLSCapabilityError(err) {
+	if isTLSCapabilityError(err) || isTLSHandshakeError(err) {
 		return ReasonTLS
 	}
 	text := err.Error()

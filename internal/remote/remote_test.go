@@ -14,7 +14,7 @@ import (
 )
 
 func TestParseSSLMode(t *testing.T) {
-	for _, value := range []string{"disabled", "preferred", "required"} {
+	for _, value := range []string{"disabled", "preferred", "required", "verify_ca", "verify_identity"} {
 		mode, err := ParseSSLMode(value)
 		if err != nil {
 			t.Fatalf("ParseSSLMode(%q) failed: %v", value, err)
@@ -23,8 +23,8 @@ func TestParseSSLMode(t *testing.T) {
 			t.Fatalf("ParseSSLMode(%q) = %q", value, mode)
 		}
 	}
-	if _, err := ParseSSLMode("verify_ca"); err == nil {
-		t.Fatal("verify_ca must be rejected: the certificate flags it needs are out of scope (ADR 0021)")
+	if _, err := ParseSSLMode("verify-full"); err == nil {
+		t.Fatal("a mode outside the MySQL vocabulary must be rejected")
 	}
 	if _, err := ParseSSLMode(""); err == nil {
 		t.Fatal("empty ssl-mode must be rejected")
@@ -32,13 +32,14 @@ func TestParseSSLMode(t *testing.T) {
 }
 
 func TestSSLModeTLSConfig(t *testing.T) {
-	if SSLDisabled.tlsConfig() != nil {
-		t.Fatal("disabled must not configure TLS")
+	cfg, err := buildTLSConfig(Config{Host: "db", SSLMode: SSLDisabled})
+	if err != nil || cfg != nil {
+		t.Fatalf("disabled must not configure TLS: %v, %v", cfg, err)
 	}
 	for _, mode := range []SSLMode{SSLPreferred, SSLRequired} {
-		cfg := mode.tlsConfig()
-		if cfg == nil || !cfg.InsecureSkipVerify {
-			t.Fatalf("%s must encrypt without verifying the certificate", mode)
+		cfg, err := buildTLSConfig(Config{Host: "db", SSLMode: mode})
+		if err != nil || cfg == nil || !cfg.InsecureSkipVerify {
+			t.Fatalf("%s must encrypt without verifying the certificate: %v", mode, err)
 		}
 	}
 }
@@ -151,7 +152,8 @@ func TestClassifyOpenError(t *testing.T) {
 		msg  string
 		want Reason
 	}{
-		{"client does not support TLS", ReasonTLS},
+		{"the MySQL Server does not support TLS required by the client", ReasonTLS},
+		{"Error 1045: Access denied for user 'does not support TLS'", ReasonAuth},
 		{"Error 1045: Access denied for user 'replica'", ReasonAuth},
 		{"Error 1227: Access denied; you need the REPLICATION SLAVE privilege", ReasonPrivilege},
 		{"Error 1130: Host 'x' is not allowed to connect", ReasonAuth},

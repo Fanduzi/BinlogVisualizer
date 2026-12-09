@@ -114,7 +114,23 @@ The client registers as a pseudo-replica (`COM_BINLOG_DUMP`, or `COM_BINLOG_DUMP
 
 The read is bounded: at connect time the client snapshots `SHOW BINARY LOGS` and stops at the end of the last listed file. Events written after the probe, and a server rotation past the probed list, are excluded rather than racing the report. With no start selector the dump covers the server's whole retained history from its first binlog. `--start-file` must be in the probed list (a purged name fails `input` with `reason: start_file`) and `--start-pos` must not exceed its probed size (`usage`). `--start-gtid` means "the set already consumed": the stream begins at the first transaction after it; a bare `uuid:N` expands to `uuid:1-N`. The GTID set's format selects the wire flavor — MySQL `uuid:intervals` and MariaDB `domain-server-seq` need no `--flavor` flag.
 
-`--user` defaults to the OS login name. The password comes from `--password` or `BINLOGVIZ_MYSQL_PASSWORD` (the flag wins; the variable keeps it out of the command line) and is never logged or printed. `--server-id` defaults to a crypto-random pseudo-replica id. `--ssl-mode` is `preferred` by default (TLS when the server offers it, like the `mysql` client): `preferred` falls back to plain only when the server refuses TLS at handshake — before credentials are sent — and `required` encrypts without verifying the certificate (MySQL `REQUIRED` semantics) or fails. A dropped connection mid-read fails `input` (`reason: stream`) instead of producing a short report.
+`--user` defaults to the OS login name. Use `--password` or `BINLOGVIZ_MYSQL_PASSWORD` to supply the password. The flag takes precedence. The environment variable keeps the password out of the command line. BinlogViz generates a cryptographically random pseudo-replica ID when `--server-id` is omitted.
+
+`analyze`, `flashback`, and `redo` share the same TLS options.
+
+- `preferred` attempts TLS without verifying the server certificate. It retries in plaintext only if the server advertises no TLS capability, before authentication.
+- `required` requires TLS and skips server certificate verification.
+- `verify_ca` verifies the certificate chain against the CA certificates in `--ssl-ca` or the system roots. It accepts any hostname on a trusted certificate.
+- `verify_identity` also matches the hostname or IP from `--host` against the certificate's subject alternative names.
+- `disabled` uses plaintext and rejects certificate flags.
+
+Provide `--ssl-cert` and `--ssl-key` together to use a replication account configured with `REQUIRE X509`. Unusable certificate files and TLS certificate verification failures return `input` (exit 4) with `reason: tls`. A connection that drops while reading events returns `input` with `reason: stream`.
+
+```bash
+binlogviz analyze --host mysql.example.com --user replica \
+  --ssl-mode verify_identity --ssl-ca ca.pem \
+  --ssl-cert client-cert.pem --ssl-key client-key.pem
+```
 
 ## Flags
 
@@ -138,7 +154,10 @@ The read is bounded: at connect time the client snapshots `SHOW BINARY LOGS` and
 | `--start-file` | none | Binlog file name on the server to begin reading from; without it the read covers the server's whole retained history. |
 | `--start-pos` | `4` | Byte position in `--start-file`; requires `--start-file` and must be at least 4. |
 | `--start-gtid` | none | Executed GTID set to resume after (MySQL `uuid:intervals` or MariaDB `domain-server-seq`); mutually exclusive with `--start-file`/`--start-pos`. |
-| `--ssl-mode` | `preferred` | TLS mode for remote input: `preferred` (TLS when the server offers it), `required` (TLS or fail), or `disabled`. |
+| `--ssl-mode` | `preferred` | Remote TLS mode. Accepts `disabled`, `preferred`, `required`, `verify_ca`, or `verify_identity`. |
+| `--ssl-ca` | none | PEM file of trusted CA certificates for `verify_ca` and `verify_identity`. Defaults to the system root CAs. |
+| `--ssl-cert` | none | PEM client certificate for mutual TLS. Requires `--ssl-key`. |
+| `--ssl-key` | none | PEM private key for the client certificate. Requires `--ssl-cert`. |
 | `--format` | `text` | Report output format: `text`, `json`, `markdown` (alias `md`), `html`, `csv`, or `tsv`. |
 | `--output`, `-o` | auto | HTML output file path. Only supported with `--format html`. Default: derived cwd file on a TTY; stdout when stdout is redirected. Use `-` to force stdout. |
 | `--csv-dataset` | `tables` | Dataset written by `--format csv`/`tsv`: `tables`, `transactions`, `patterns`, or `fingerprints`. A dataset flag with any other format is a usage error (exit 3). |
@@ -228,7 +247,7 @@ binlogviz flashback verify flashback.sql | mysql --default-character-set=utf8mb4
 binlogviz flashback verify flashback.sql --format json
 ```
 
-`flashback` prints SQL that undoes the selected row changes. stdout is the script. It does not connect to a database except to read remote binlogs. Input rules match `analyze`, including remote mode: positional files, stdin `-`, `--from-dir` with `--prefix` or `--index-file`, or the replication input `--host`/`--port`/`--user`/`--password`/`--server-id`/`--start-file`/`--start-pos`/`--start-gtid`/`--ssl-mode` (see Remote mode for the credential, TLS, and start-selector contract). A remote read is bounded by the binlog manifest captured at connection time — it never follows. Remote mode rejects positional/discovery input and the local position selectors; `--start-pos` needs `--start-file`, and `--start-gtid` is mutually exclusive with `--start-file`/`--start-pos`. A remote read that starts or ends inside a transaction undoes the delivered part; `partial_transaction` warnings mark selection splits, not window cuts. Flashback is experimental: review the generated SQL before applying it.
+`flashback` prints SQL that undoes the selected row changes. stdout is the script. It does not connect to a database except to read remote binlogs. Input rules match `analyze`, including remote mode: positional files, stdin `-`, `--from-dir` with `--prefix` or `--index-file`, or the replication input `--host`/`--port`/`--user`/`--password`/`--server-id`/`--start-file`/`--start-pos`/`--start-gtid`/`--ssl-mode`/`--ssl-ca`/`--ssl-cert`/`--ssl-key` (see Remote mode for the credential, TLS, and start-selector contract). A remote read is bounded by the binlog manifest captured at connection time — it never follows. Remote mode rejects positional/discovery input and the local position selectors; `--start-pos` needs `--start-file`, and `--start-gtid` is mutually exclusive with `--start-file`/`--start-pos`. A remote read that starts or ends inside a transaction undoes the delivered part; `partial_transaction` warnings mark selection splits, not window cuts. Flashback is experimental: review the generated SQL before applying it.
 
 Selectors match `analyze`: `--include-schema`, `--exclude-schema`, `--include-table`, `--exclude-table`, `--dml`, `--start`, `--end`, `--start-position`, `--stop-position` (single explicit file only), `--include-gtids`, `--exclude-gtids`, `--thread-id`, and `--where`. `--schema-file` is optional SQL (`mysqldump --no-data`, or one or more `SHOW CREATE TABLE` results, including `mysql --batch` where newlines inside the statement are `\n`) and is not a filter. When the binlog has no row metadata (MySQL 8.x `MINIMAL`, and 5.7) it also supplies the column names, the type facts, and the primary key; the script comment, stderr, and `--plan` say the key came from that file. An `ALTER` that changes the key drops it with a `schema_file_key_unmodelled` warning, and the undo falls back to matching every column. It must describe each table as it was at incident time. A plain dump needs no `USE`: the database is the `-- Host: ... Database:` header, `--schema-file-db`, or the only schema of that table in the binlog. Several `SHOW CREATE TABLE` results may share one file with no `;` between them. An ambiguous database is a warning, and that definition is not used. A `Database:` header name may contain spaces. When the binlog name is all lower case and the file has the table only under different letter case (a dump from a `lower_case_table_names=0` server for a binlog from a `lower_case_table_names=1` or `2` server), flashback uses that table, warns with the file table name, and still checks the rows against it. A mixed-case binlog name, or two file tables that differ only in case, is not folded. A DELETE becomes `INSERT` of the before-image. An INSERT becomes `DELETE` of the after-image. An UPDATE sets every column to the before-image and matches the primary key from the after-image. Order is reverse binlog order. The undo is one XA transaction and the file does not commit. `mysql --force` does not commit a prefix, and a later `BEGIN`, `START TRANSACTION`, or DDL in the same session does not either (ADR 0014). Apply needs `CREATE`, `CREATE ROUTINE`, and `ALTER ROUTINE` on `binlogviz.*`, `SELECT, INSERT, UPDATE, DELETE` on the tables the undo changes, and the stock `mysql` client. `verify` creates a new finish procedure for that run and drops it at the end. Leftover procedures are removed with `DROP DATABASE binlogviz`. Apply with `binlogviz flashback verify <file> | mysql --default-character-set=utf8mb4`. A comment names the original GTID, or `GTID unavailable`, and `file:start-position`.
 
@@ -260,7 +279,7 @@ cat mysql-bin.000123 | binlogviz redo -
 
 `redo` prints SQL that replays the selected changes in binlog order — the `2sql` direction. stdout is the script, staged until parsing and planning complete, so a refusal or a damaged file leaves nothing behind. It does not connect to a database except to read remote binlogs. Review the script and apply it yourself — to a copy for point-in-time recovery, or for selective replay and audit. Redo is experimental.
 
-Input rules match `analyze`, including remote mode: positional files, stdin `-`, `--from-dir` with `--prefix` or `--index-file`, or the replication input `--host`/`--port`/`--user`/`--password`/`--server-id`/`--start-file`/`--start-pos`/`--start-gtid`/`--ssl-mode`. A remote read is bounded by the binlog manifest captured at connection time — it never follows. Remote mode rejects positional/discovery input and the local position selectors; `--start-pos` needs `--start-file`, and `--start-gtid` is mutually exclusive with `--start-file`/`--start-pos`. Selectors match `analyze`: `--include-schema`, `--exclude-schema`, `--include-table`, `--exclude-table`, `--dml`, `--start`, `--end`, `--start-position`, `--stop-position` (single explicit file only), `--include-gtids`, `--exclude-gtids`, `--thread-id`, and `--where`. `--schema-file` and `--schema-file-db` follow the flashback contract — the file must describe each table as it was at incident time and is not a filter.
+Input rules match `analyze`, including remote mode: positional files, stdin `-`, `--from-dir` with `--prefix` or `--index-file`, or the replication input `--host`/`--port`/`--user`/`--password`/`--server-id`/`--start-file`/`--start-pos`/`--start-gtid`/`--ssl-mode`/`--ssl-ca`/`--ssl-cert`/`--ssl-key`. A remote read is bounded by the binlog manifest captured at connection time — it never follows. Remote mode rejects positional/discovery input and the local position selectors; `--start-pos` needs `--start-file`, and `--start-gtid` is mutually exclusive with `--start-file`/`--start-pos`. Selectors match `analyze`: `--include-schema`, `--exclude-schema`, `--include-table`, `--exclude-table`, `--dml`, `--start`, `--end`, `--start-position`, `--stop-position` (single explicit file only), `--include-gtids`, `--exclude-gtids`, `--thread-id`, and `--where`. `--schema-file` and `--schema-file-db` follow the flashback contract — the file must describe each table as it was at incident time and is not a filter.
 
 `--where EXPR` keeps only the rows whose predicate is provably true, ANDed with the other selectors. The predicate reads the after image of an INSERT and the before image of a DELETE or an UPDATE — the same matched image, the same expression subset, three-valued result, `where_column` refusal, and partial-transaction warning as `flashback --where` above (ADR 0024). Under `binlog_row_metadata=MINIMAL` the predicate's column names resolve through `--schema-file` or parsed DDL exactly like the emitted columns do; with no resolving definition the `names` refusal still wins.
 
@@ -513,11 +532,12 @@ The command rejects these invalid combinations:
 - `--host` plus `--from-dir`, `--prefix`, `--index-file`, `--start-position`, or `--stop-position`
 - `--from-dir` without exactly one of `--prefix` or `--index-file`
 - `--prefix` or `--index-file` without `--from-dir`
-- `--port`, `--user`, `--password`, `--server-id`, `--start-file`, `--start-pos`, `--start-gtid`, or `--ssl-mode` without `--host`
+- `--port`, `--user`, `--password`, `--server-id`, `--start-file`, `--start-pos`, `--start-gtid`, `--ssl-mode`, `--ssl-ca`, `--ssl-cert`, or `--ssl-key` without `--host`
+- `--ssl-cert` without `--ssl-key` or the reverse, and `--ssl-ca`, `--ssl-cert`, or `--ssl-key` with `--ssl-mode disabled`
 - `--start-gtid` together with `--start-file` or an explicit `--start-pos`
 - `--start-pos` without `--start-file` (`--start-file` alone is allowed; `--start-pos` defaults to `4`)
 - a `--host` with an empty host (`:3306`) or empty port (`db:`) half
-- `--start-pos` below `4`, `--port 0` or a port past `65535`, an empty `--start-gtid`, or an `--ssl-mode` other than `disabled`/`preferred`/`required`
+- `--start-pos` below `4`, `--port 0` or a port past `65535`, an empty `--start-gtid`, or an `--ssl-mode` other than `disabled`/`preferred`/`required`/`verify_ca`/`verify_identity`
 - no positional files and no complete discovery pair and no `--host`
 - `--snapshot-name` without `--format json`
 

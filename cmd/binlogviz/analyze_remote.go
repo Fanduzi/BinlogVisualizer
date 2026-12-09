@@ -25,6 +25,23 @@ import (
 var remoteFlagNames = []string{
 	"host", "port", "user", "password", "server-id",
 	"start-file", "start-pos", "start-gtid", "ssl-mode",
+	"ssl-ca", "ssl-cert", "ssl-key",
+}
+
+func registerRemoteFlags(cmd *cobra.Command, opts *analyzeOptions) {
+	flags := cmd.Flags()
+	flags.StringVar(&opts.remoteHost, "host", "", i18n.T("cmd.analyze.flag.host"))
+	flags.Uint16Var(&opts.remotePort, "port", 3306, i18n.T("cmd.analyze.flag.port"))
+	flags.StringVar(&opts.remoteUser, "user", "", i18n.T("cmd.analyze.flag.user"))
+	flags.StringVar(&opts.remotePassword, "password", "", i18n.T("cmd.analyze.flag.password"))
+	flags.Uint32Var(&opts.remoteServerID, "server-id", 0, i18n.T("cmd.analyze.flag.serverID"))
+	flags.StringVar(&opts.remoteStartFile, "start-file", "", i18n.T("cmd.analyze.flag.startFile"))
+	flags.Uint32Var(&opts.remoteStartPos, "start-pos", 4, i18n.T("cmd.analyze.flag.startPos"))
+	flags.StringVar(&opts.remoteStartGTID, "start-gtid", "", i18n.T("cmd.analyze.flag.startGTID"))
+	flags.StringVar(&opts.remoteSSLMode, "ssl-mode", string(remote.SSLPreferred), i18n.T("cmd.analyze.flag.sslMode"))
+	flags.StringVar(&opts.remoteSSLCA, "ssl-ca", "", i18n.T("cmd.analyze.flag.sslCA"))
+	flags.StringVar(&opts.remoteSSLCert, "ssl-cert", "", i18n.T("cmd.analyze.flag.sslCert"))
+	flags.StringVar(&opts.remoteSSLKey, "ssl-key", "", i18n.T("cmd.analyze.flag.sslKey"))
 }
 
 // remoteSource is what analyze needs from an opened dump: the frame stream
@@ -66,6 +83,11 @@ func validateRemoteArgs(cmd *cobra.Command, args []string, opts *analyzeOptions)
 	if strings.TrimSpace(opts.remoteHost) == "" {
 		return clierr.Errorf(clierr.KindUsage, "%s", i18n.T("error.remoteRequiresHost"))
 	}
+	for _, name := range []string{"ssl-ca", "ssl-cert", "ssl-key"} {
+		if flag := cmd.Flags().Lookup(name); flag.Changed && flag.Value.String() == "" {
+			return clierr.Errorf(clierr.KindUsage, "--%s requires a file path", name)
+		}
+	}
 	return nil
 }
 
@@ -101,7 +123,10 @@ func buildRemoteRunConfig(cmd *cobra.Command, opts *analyzeOptions) (remoteRunCo
 	}
 	sslMode, err := remote.ParseSSLMode(opts.remoteSSLMode)
 	if err != nil {
-		return out, clierr.Errorf(clierr.KindUsage, "invalid --ssl-mode %q (allowed: disabled, preferred, required)", opts.remoteSSLMode)
+		return out, clierr.Wrap(clierr.KindUsage, err)
+	}
+	if err := remote.ValidateTLSFlags(sslMode, opts.remoteSSLCA, opts.remoteSSLCert, opts.remoteSSLKey); err != nil {
+		return out, clierr.Wrap(clierr.KindUsage, err)
 	}
 	user := opts.remoteUser
 	if user == "" {
@@ -124,6 +149,9 @@ func buildRemoteRunConfig(cmd *cobra.Command, opts *analyzeOptions) (remoteRunCo
 		Password: password,
 		ServerID: opts.remoteServerID,
 		SSLMode:  sslMode,
+		SSLCA:    opts.remoteSSLCA,
+		SSLCert:  opts.remoteSSLCert,
+		SSLKey:   opts.remoteSSLKey,
 	}
 	if opts.remoteStartGTID != "" {
 		set, flavor, err := remote.ParseStartGTID(opts.remoteStartGTID)
