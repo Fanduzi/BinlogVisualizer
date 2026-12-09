@@ -4,6 +4,27 @@ This file records user-visible changes for tagged releases.
 
 ## [Unreleased]
 
+## v0.46.0
+
+Release date: 2026-12-09
+
+Highlights:
+
+- Added strict remote TLS certificate verification (`--ssl-mode verify_ca` and `verify_identity`) and certificate/mTLS flags (`--ssl-ca`, `--ssl-cert`, `--ssl-key`) across `analyze`, `flashback`, and `redo`, verified live against MySQL 8.4 (`REQUIRE X509` mTLS and CA/SAN checks).
+- Extended the P5 fused dense-array chunk worker to zstd-compressed transactions (`TRANSACTION_PAYLOAD_EVENT` / `binlog_transaction_compression=ON`), reaching **585.4 MB/s** compressed wire throughput (**7.25×** faster, **-98.5%** heap bytes, **-98.0%** allocations) while keeping CRC32 verification and atomic fallback on corrupt payloads.
+- Extended the P5 fused chunk worker to `--include-gtids`/`--exclude-gtids` (MySQL and MariaDB) and `--thread-id`, reaching **3.53 GB/s** (**4.94×**, allocs **-99.3%**) on GTID filtering and **3.46 GB/s** (**3.78×**, allocs **-95.0%**) on `--thread-id` filtering with byte-for-byte parity across 1/2/4/8 workers.
+- Added required live CI coverage for MySQL 9.7.4 (`flashback-e2e-mysql9`), MariaDB 11.8.10 differential tests, live MySQL 8.4 TLS/mTLS e2e, and live MariaDB 10.11 & 11.8 remote `--host` / `--start-gtid` dump e2e.
+
+Fixes:
+
+- Modeled MySQL 9.3+ generated-column `DECIMAL` arithmetic rounding using the binlog source server version while keeping MySQL 8.0 and 8.4 checks strictly unchanged.
+- Split all 10 remaining oversized production files below the 800-line `codehealth` ceiling (`"files": {}`), updated module READMEs and bilingual `analyze-behavior` docs, and refreshed the version-free landing page for MariaDB atomic flashback apply and filtered parallel analysis.
+
+Related notes:
+
+- [v0.46.0 release notes](docs/releases/release-notes-v0.46.0.md)
+- [v0.46.0 中文发行说明](docs/releases/release-notes-v0.46.0.zh-CN.md)
+
 ## v0.45.0
 
 Release date: 2026-12-09
