@@ -959,7 +959,7 @@
         <section id="overview" class="hero">
           <div class="container hero-content">
             <div class="hero-badge">
-              <span class="eyebrow" data-i18n="hero.badge">Local-first CLI · Multi-GB/s parallel engine · MySQL ROW binlogs</span>
+              <span class="eyebrow" data-i18n="hero.badge">Local-first CLI · Multi-GB/s parallel engine · MySQL &amp; MariaDB ROW binlogs</span>
             </div>
             <h1 data-i18n="hero.title">Turn MySQL ROW binlogs
 into incident-ready reports</h1>
@@ -1027,12 +1027,12 @@ validate one file, widen to an incident window, undo the rows that should not ha
               <div class="card">
                 <div class="card-icon">⏱</div>
                 <h3 data-i18n="workflows.cards.window.title">Constrain the incident window</h3>
-                <p data-i18n="workflows.cards.window.desc">Use time, schema, and table filters to reduce noise and keep the report focused on the event you care about.</p>
+                <p data-i18n="workflows.cards.window.desc">Use time, schema, table, and DML filters on the same parallel fused engine to cut noise fast and keep the report focused on the incident.</p>
               </div>
               <div class="card">
                 <div class="card-icon">📄</div>
                 <h3 data-i18n="workflows.cards.handoff.title">Undo or replay the bad rows</h3>
-                <p data-i18n="workflows.cards.handoff.desc">Print SQL that reverses or replays selected INSERT, UPDATE, and DELETE row images—pushing time and table filters down before row decoding so unrelated tables are skipped. You review the script and apply it yourself; the tool never connects to write.</p>
+                <p data-i18n="workflows.cards.handoff.desc">Print sealed, atomic SQL that reverses or replays selected INSERT, UPDATE, and DELETE row images for MySQL and MariaDB—pushing time and table filters down before row decoding so unrelated tables are skipped. You review the script and apply it yourself; the tool never connects to write.</p>
               </div>
             </div>
           </div>
@@ -1057,7 +1057,7 @@ while keeping exact fallback decoding for flashback, redo, and row-image capture
               <div class="split-grid">
                 <div class="card">
                   <h3 data-i18n="how.points.stream.title">Multi-GB/s parallel engine, bounded memory</h3>
-                  <p data-i18n="how.points.stream.desc">Local files are indexed along transaction boundaries, verified with hardware CRC32, and scanned across CPU cores with zero-allocation dense state—falling back seamlessly to streaming reads on pipes and live servers.</p>
+                  <p data-i18n="how.points.stream.desc">Local files are indexed along transaction boundaries, verified with hardware CRC32, and scanned across CPU cores with zero-allocation dense state—including filtered time, table, and DML runs—falling back seamlessly to streaming reads on pipes and live servers.</p>
                 </div>
                 <div class="card">
                   <h3 data-i18n="how.points.io.title">Automation-safe I/O contract</h3>
@@ -1339,7 +1339,7 @@ Built for DBA investigation, incident review, and shareable reporting.</p>
             homeLabel: 'BinlogViz home'
           },
           hero: {
-            badge: 'Local-first CLI · Multi-GB/s parallel engine · MySQL ROW binlogs',
+            badge: 'Local-first CLI · Multi-GB/s parallel engine · MySQL &amp; MariaDB ROW binlogs',
             title: 'Turn MySQL ROW binlogs\ninto incident-ready reports',
             sub: 'BinlogViz helps DBAs and on-call engineers move from raw binlog events to a clear account of what was written, where, and when.\nFind hot tables, large transactions, write spikes, and incident-window changes, compare current versus baseline, and hand the result to your team. Reads ROW-format binlogs; STATEMENT and MIXED events are not counted.',
             primary: 'Install BinlogViz',
@@ -1368,8 +1368,8 @@ Built for DBA investigation, incident review, and shareable reporting.</p>
             sub: 'The value of BinlogViz is clearest at the moment somebody already has binlogs and needs answers fast:\nvalidate one file, widen to an incident window, undo the rows that should not have been written, then export something a teammate can read without replaying the whole investigation.',
             cards: {
               single: { title: 'Validate one file quickly', desc: 'Use a single binlog to prove the path, preview the default report, and sanity-check event volume. The same command reads a pipe or a live server instead of copied files.' },
-              window: { title: 'Constrain the incident window', desc: 'Use time, schema, and table filters to reduce noise and keep the report focused on the event you care about.' },
-              handoff: { title: 'Undo or replay the bad rows', desc: 'Print SQL that reverses or replays selected INSERT, UPDATE, and DELETE row images—pushing time and table filters down before row decoding so unrelated tables are skipped. You review the script and apply it yourself; the tool never connects to write.' }
+              window: { title: 'Constrain the incident window', desc: 'Use time, schema, table, and DML filters on the same parallel fused engine to cut noise fast and keep the report focused on the incident.' },
+              handoff: { title: 'Undo or replay the bad rows', desc: 'Print sealed, atomic SQL that reverses or replays selected INSERT, UPDATE, and DELETE row images for MySQL and MariaDB—pushing time and table filters down before row decoding so unrelated tables are skipped. You review the script and apply it yourself; the tool never connects to write.' }
             }
           },
           how: {
@@ -1380,7 +1380,7 @@ Built for DBA investigation, incident review, and shareable reporting.</p>
             step2: 'Scan in parallel<span>transaction-boundary chunks, native wire scan, pushdown filters</span>',
             step3: 'Get a report<span>deterministic reduce, alerts, charts, SQL exports</span>',
             points: {
-              stream: { title: 'Multi-GB/s parallel engine, bounded memory', desc: 'Local files are indexed along transaction boundaries, verified with hardware CRC32, and scanned across CPU cores with zero-allocation dense state—falling back seamlessly to streaming reads on pipes and live servers.' },
+              stream: { title: 'Multi-GB/s parallel engine, bounded memory', desc: 'Local files are indexed along transaction boundaries, verified with hardware CRC32, and scanned across CPU cores with zero-allocation dense state—including filtered time, table, and DML runs—falling back seamlessly to streaming reads on pipes and live servers.' },
               io: { title: 'Automation-safe I/O contract', desc: 'Reports stay on stdout while progress and runtime status stay on stderr, so redirecting output into files or pipelines remains predictable.' }
             }
           },
@@ -1496,7 +1496,7 @@ Built for DBA investigation, incident review, and shareable reporting.</p>
             homeLabel: 'BinlogViz 首页'
           },
           hero: {
-            badge: '本地 CLI · 多 GB/s 并行引擎 · MySQL ROW binlog',
+            badge: '本地 CLI · 多 GB/s 并行引擎 · MySQL 与 MariaDB ROW binlog',
             title: '把 MySQL ROW binlog\n变成可交付的事件报告',
             sub: 'BinlogViz 帮助 DBA 和值班工程师把原始 binlog 事件整理成一份报告，说清楚什么时候、哪些表、写了多少。\n定位热点表、大事务、写入尖峰和事故窗口变化，对比 current 与 baseline，并把结果交给团队。只分析 ROW 格式 binlog；STATEMENT 和 MIXED 事件不计入。',
             primary: '安装 BinlogViz',
@@ -1525,8 +1525,8 @@ Built for DBA investigation, incident review, and shareable reporting.</p>
             sub: 'BinlogViz 的价值最清楚地体现在：你已经拿到了 binlog，现在需要尽快得到答案。\n先验证一个文件，再扩大到事故窗口，把不该写进去的行撤回来，最后导出一个不用重演调查过程也能看懂的结果。',
             cards: {
               single: { title: '先快速验证一个文件', desc: '用单个 binlog 证明链路可用，快速预览默认报告形态，并检查事件规模。同一条命令也可以读管道，或直接读存活服务器。' },
-              window: { title: '收窄事故时间窗口', desc: '用时间、schema、table 过滤把噪音压下去，让报告聚焦在你真正关心的事件上。' },
-              handoff: { title: '撤销或重放误写的行', desc: '打印只反转或前滚选中 INSERT、UPDATE、DELETE 行镜像的 SQL，并在逐行解码前先下推时间与表过滤以跳过无关表。脚本给你审、由你执行，工具本身不会连库写入。' }
+              window: { title: '收窄事故时间窗口', desc: '在并行融合引擎上直接使用时间、schema、table 和 DML 过滤快速压噪，让报告聚焦在真正关心的事故窗口。' },
+              handoff: { title: '撤销或重放误写的行', desc: '为 MySQL 与 MariaDB 打印密封的原子回滚或前滚 SQL，只反转或重放选中的 INSERT、UPDATE、DELETE 行镜像，并在逐行解码前先下推时间与表过滤以跳过无关表。脚本给你审、由你执行，工具本身不会连库写入。' }
             }
           },
           how: {
@@ -1537,7 +1537,7 @@ Built for DBA investigation, incident review, and shareable reporting.</p>
             step2: '并行直扫<span>事务边界分片、原生字节扫描、过滤条件下推</span>',
             step3: '得到报告<span>确定性归约、告警、图表、SQL 导出</span>',
             points: {
-              stream: { title: '多 GB/s 并行引擎，内存有界', desc: '本地文件按事务边界切分、开启硬件 CRC32 校验，并以零分配稠密状态多核并行扫描；管道与远端存活服务器输入则无缝回退为流式读取。' },
+              stream: { title: '多 GB/s 并行引擎，内存有界', desc: '本地文件按事务边界切分、开启硬件 CRC32 校验，并以零分配稠密状态多核并行扫描（含时间、库表与 DML 过滤）；管道与远端存活服务器输入则无缝回退为流式读取。' },
               io: { title: '自动化友好的 I/O 契约', desc: '最终报告输出到 stdout，进度和运行状态输出到 stderr，因此重定向和脚本化更稳定。' }
             }
           },
