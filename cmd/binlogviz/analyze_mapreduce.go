@@ -35,7 +35,7 @@ type analyzedFiles struct {
 func analyzeFilesFast(input analysisInput, stream commandAnalyzer) (analyzedFiles, error) {
 	if _, ok := stream.(*analyzer.Analyzer); ok && !input.serial && input.normalize == nil &&
 		!input.opts.CaptureRowImages && input.opts.DetailStoreMode != analyzer.DetailStoreDuckDB &&
-		input.opts.EventSink == nil && !input.opts.HasPositionSelectors() {
+		input.opts.EventSink == nil && validMappedPositionWindow(input.opts) {
 		if schema, supported := binlog.MappedAnalysisSchema(input.parser); supported {
 			files, used, err := runAnalysisMapReduce(input, schema, runtime.GOMAXPROCS(0))
 			if used {
@@ -86,6 +86,10 @@ type mappedChunkResult struct {
 	err        error
 	consumeErr bool
 	fused      bool
+	startEdge  bool
+	stopEdge   bool
+	effStart   int64
+	effStop    int64
 }
 
 func runAnalysisMapReduce(input analysisInput, schema binlog.FlashSchemaResolver, workers int) (analyzedFiles, bool, error) {
@@ -99,7 +103,25 @@ func runAnalysisMapReduce(input analysisInput, schema binlog.FlashSchemaResolver
 		return analyzedFiles{}, false, nil
 	}
 	mapped := mapAnalysisChunks(files, maxChunks, input, schema, min(workers, maxChunks))
-	return reduceMappedChunks(input.progress, mapped, input.opts.HasGTIDSelectors() || input.opts.HasThreadIDSelector())
+	return reduceMappedChunks(input.progress, mapped, input.opts.HasGTIDSelectors() || input.opts.HasThreadIDSelector(), input.positions)
+}
+
+// applyMappedEffectivePositions restores the retained in-window span, which a
+// merged result only inherits from its first chunk.
+func applyMappedEffectivePositions(result *model.AnalysisResult, mapped []mappedChunkResult) {
+	if result == nil || result.Selection == nil {
+		return
+	}
+	var start, stop int64
+	for _, part := range mapped {
+		if part.effStart != 0 && (start == 0 || part.effStart < start) {
+			start = part.effStart
+		}
+		stop = max(stop, part.effStop)
+	}
+	if start != 0 && stop > start {
+		result.Selection.EffectiveStartPosition, result.Selection.EffectiveStopPosition = &start, &stop
+	}
 }
 
 func mapAnalysisFiles(paths []string, workers int) ([]mappedAnalysisFile, int) {
@@ -183,20 +205,35 @@ func analyzeMappedChunk(chunk mappedChunk, opts analyzer.Options, schema binlog.
 		}
 	}
 	a := analyzer.New(opts)
-	feed := &streamFeed{analyzer: a}
+	edges := &positionBoundaryValidator{start: opts.StartPosition, stop: opts.StopPosition}
+	feed := &streamFeed{analyzer: a, positions: edges}
 	var ev model.NormalizedEvent
 	var consumeErr error
 	err := binlog.ParseMappedChunkPtr(chunk.file, chunk.span, schema, func(raw *binlog.RawEvent) error {
 		consumeErr = feed.handleMapped(raw, &ev)
 		return consumeErr
 	})
-	return mappedChunkResult{analyzer: a, rawEvents: feed.rawEvents, observer: feed.observer, err: err, consumeErr: consumeErr != nil}
+	effStart, effStop := a.EffectivePositions()
+	return mappedChunkResult{
+		analyzer: a, rawEvents: feed.rawEvents, observer: feed.observer, err: err, consumeErr: consumeErr != nil,
+		startEdge: edges.startBoundary, stopEdge: edges.stopBoundary,
+		effStart: effStart, effStop: effStop,
+	}
 }
 
 // isFusedStandardAnalyze reports whether the fused worker supports the options.
 func isFusedStandardAnalyze(opts analyzer.Options) bool {
-	return !opts.HasPositionSelectors() && opts.EventSink == nil && !opts.CaptureRowImages &&
+	return validMappedPositionWindow(opts) && opts.EventSink == nil && !opts.CaptureRowImages &&
 		opts.DetailStoreMode != analyzer.DetailStoreDuckDB
+}
+
+// These bounds are rejected by the analyzer during serial parsing.
+func validMappedPositionWindow(opts analyzer.Options) bool {
+	start, stop := opts.StartPosition, opts.StopPosition
+	if start != nil && *start < binlogHeaderPosition || stop != nil && *stop < binlogHeaderPosition {
+		return false
+	}
+	return start == nil || stop == nil || *stop > *start
 }
 
 // analyzeMappedChunkFused scans one chunk straight from the mapping. The exact
@@ -209,10 +246,19 @@ func analyzeMappedChunkFused(chunk mappedChunk, opts analyzer.Options, schema bi
 		return mappedChunkResult{}, false
 	}
 	a, err := fast.ExportAnalyzer()
-	return mappedChunkResult{analyzer: a, rawEvents: rawEvents, observer: observer, fused: true, err: err, consumeErr: err != nil}, true
+	startEdge, stopEdge := fast.PositionEdges()
+	effStart, effStop := fast.EffectivePositions()
+	return mappedChunkResult{
+		analyzer: a, rawEvents: rawEvents, observer: observer, fused: true, err: err, consumeErr: err != nil,
+		startEdge: startEdge, stopEdge: stopEdge, effStart: effStart, effStop: effStop,
+	}, true
 }
 
-func reduceMappedChunks(progress *aggregateProgress, mapped []mappedChunkResult, groupSelectors bool) (analyzedFiles, bool, error) {
+func reduceMappedChunks(progress *aggregateProgress, mapped []mappedChunkResult, groupSelectors bool, validators ...*positionBoundaryValidator) (analyzedFiles, bool, error) {
+	var validator *positionBoundaryValidator
+	if len(validators) != 0 {
+		validator = validators[0]
+	}
 	var files analyzedFiles
 	chunks := make([]*analyzer.Analyzer, len(mapped))
 	for i, part := range mapped {
@@ -223,7 +269,7 @@ func reduceMappedChunks(progress *aggregateProgress, mapped []mappedChunkResult,
 			for _, chunk := range chunks {
 				chunk.Close()
 			}
-			if part.err == nil || part.consumeErr || groupSelectors {
+			if part.err == nil || part.consumeErr || groupSelectors || validator != nil {
 				// Replay when an open group, transaction numbers or the global
 				// selector limit can change which error the serial stream reports.
 				return analyzedFiles{}, false, nil
@@ -233,12 +279,31 @@ func reduceMappedChunks(progress *aggregateProgress, mapped []mappedChunkResult,
 		files.rawEvents += part.rawEvents
 		files.observer.Merge(part.observer)
 	}
+	// Serial validates boundaries after parsing and before finalization. Keep
+	// the observations local until the merged result is accepted.
+	var positions positionBoundaryValidator
+	if validator != nil {
+		positions = *validator
+		for _, part := range mapped {
+			positions.MergeEdges(part.startEdge, part.stopEdge)
+		}
+		if err := positions.Validate(); err != nil {
+			for _, chunk := range chunks {
+				chunk.Close()
+			}
+			return analyzedFiles{}, true, err
+		}
+	}
 	result, err := analyzer.FinalizeMerged(chunks)
 	if errors.Is(err, analyzer.ErrMergeNeedsSerial) {
 		return analyzedFiles{}, false, nil
 	}
 	if err != nil {
 		return analyzedFiles{}, true, finalizeAnalysisError(err)
+	}
+	if validator != nil {
+		*validator = positions
+		applyMappedEffectivePositions(result, mapped)
 	}
 	progress.FinishParse()
 	progress.Finalizing()

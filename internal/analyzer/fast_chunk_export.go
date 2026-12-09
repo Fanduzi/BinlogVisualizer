@@ -40,6 +40,15 @@ func (f *FastChunk) ExportAnalyzer() (*Analyzer, error) {
 // Close releases any spill state when a chunk is replayed.
 func (f *FastChunk) Close() { f.a.Close() }
 
+// EffectivePositions reports the retained in-window file span this chunk
+// analyzed, zero when it retained no event.
+func (a *Analyzer) EffectivePositions() (start, stop int64) {
+	if a.selection.EffectiveStartPosition == nil {
+		return 0, 0
+	}
+	return *a.selection.EffectiveStartPosition, *a.selection.EffectiveStopPosition
+}
+
 func (f *FastChunk) exportTables() {
 	for _, t := range f.tables {
 		if t.events == 0 {
