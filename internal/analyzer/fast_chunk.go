@@ -95,7 +95,7 @@ type denseMinute struct {
 // The current transaction contains only scalars. Variable-width state lives
 // in worker scratch and is reused when a group closes.
 type fusedTxn struct {
-	startPos, endPos, bytes               int64
+	startPos, endPos, bytes, wrapperStart int64
 	startTS, endTS                        uint32
 	serverID, threadID                    uint32
 	gno                                   int64
@@ -366,10 +366,14 @@ func (f *FastChunk) start(ts uint32, start, end, size int64) {
 
 func (f *FastChunk) observe(ts uint32, start, end, size int64) {
 	t := &f.cur
-	// Expanded payload frames can share offsets. The scanner rejects payloads,
-	// but replay any other repeated range that would trigger the same rule.
+	// A repeated wrapper span owns the report's file coverage. Preserve
+	// startPos separately as the opening GTID's position.
 	if t.endPos == end && start > 0 && end > start {
-		f.replay = true
+		if size == 0 {
+			t.wrapperStart = start
+		} else {
+			f.replay = true
+		}
 	}
 	t.bytes += size
 	if t.startPos == 0 {
@@ -591,8 +595,8 @@ func (f *FastChunk) commit() {
 
 func (f *FastChunk) finishTxn() {
 	t := &f.cur
-	if t.endPos > t.startPos {
-		t.bytes = t.endPos - t.startPos
+	if t.endPos > t.fileStart() {
+		t.bytes = t.endPos - t.fileStart()
 	}
 	r := f.a.reportAgg
 	if f.workloadOnly {

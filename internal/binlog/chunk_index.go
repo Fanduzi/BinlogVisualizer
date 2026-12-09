@@ -205,6 +205,8 @@ func isChunkGTID(kind replication.EventType) bool {
 func (s *chunkBoundary) observe(kind replication.EventType, pos int64, body []byte) (closed, skipped bool) {
 	switch kind {
 	case replication.XID_EVENT, replication.TRANSACTION_PAYLOAD_EVENT:
+		// A payload closes its binlog group and has private table maps.
+		// The cut still requires xaDepth == 0 for any XA spanning outer events.
 		s.closeTxn()
 		return true, false
 	case replication.QUERY_EVENT:

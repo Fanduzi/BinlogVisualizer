@@ -79,11 +79,12 @@ type fusedChunk struct {
 	sidText     string
 	sids        map[[16]byte]string
 	row         rowScanResult
+	payload     *fusedPayload
 }
 
 // ScanMappedChunkFused walks mapped binlog frames and verifies their CRCs.
-// An unsupported or corrupt frame returns ok=false so the exact reader can
-// replay the chunk and report its usual errors.
+// The sink belongs to this attempt and must be discarded if ok is false.
+// The exact reader then replays the chunk and reports its usual errors.
 func ScanMappedChunkFused(mf *MappedFile, chunk FileChunk, schema FlashSchemaResolver, sink FusedChunkSink) (rawEvents int, obs FormatObserver, ok bool, err error) {
 	if chunk.Start < binlogMagicSize || chunk.End > int64(len(mf.data)) || chunk.End < chunk.Start {
 		return 0, obs, false, nil
@@ -158,11 +159,19 @@ func (f *fusedChunk) scan(chunk FileChunk, obs *FormatObserver) (int, bool) {
 		}
 		start := max(0, end-size)
 		kind := replication.EventType(frame[4])
-		if !f.event(kind, frame, body, pos, start, end, obs) {
-			return 0, false
+		if kind == replication.TRANSACTION_PAYLOAD_EVENT {
+			innerEvents, ok := f.scanPayload(body, start, end, obs)
+			if !ok {
+				return 0, false
+			}
+			rawEvents += innerEvents
+		} else {
+			if !f.event(kind, frame, body, pos, start, end, end-start, obs) {
+				return 0, false
+			}
+			rawEvents++
 		}
 		pos, cursor = pos+size, end
-		rawEvents++
 	}
 	if f.skippedTxns != 0 {
 		f.sink.SkipTransactions(f.skippedTxns)
@@ -173,7 +182,9 @@ func (f *fusedChunk) scan(chunk FileChunk, obs *FormatObserver) (int, bool) {
 	return rawEvents, f.state == fusedClosed && (!chunk.IsLast || chunk.End == int64(len(f.mf.data)))
 }
 
-func (f *fusedChunk) event(kind replication.EventType, frame, body []byte, pos, start, end int64, obs *FormatObserver) bool {
+// event applies one frame at its file span. Payload inner events pass the
+// wrapper span and carry its byte count only on the first event.
+func (f *fusedChunk) event(kind replication.EventType, frame, body []byte, pos, start, end, size int64, obs *FormatObserver) bool {
 	switch kind {
 	case replication.FORMAT_DESCRIPTION_EVENT:
 		return pos == binlogMagicSize
@@ -190,7 +201,7 @@ func (f *fusedChunk) event(kind replication.EventType, frame, body []byte, pos, 
 		return f.state == fusedClosed && len(body) >= 8
 	}
 
-	ts, size := binary.LittleEndian.Uint32(frame[:4]), end-start
+	ts := binary.LittleEndian.Uint32(frame[:4])
 	f.inside = int64(ts) >= f.selection.Start && int64(ts) <= f.selection.End
 	if f.inside {
 		if f.skippedTxns != 0 {
@@ -354,6 +365,16 @@ func (f *fusedChunk) tableMap(frame, body []byte) *fusedTable {
 	id := mysql.FixedLengthInt(body[:width])
 	table := f.lookup(id)
 	if table == nil || !bytes.Equal(table.body, body) {
+		if f.payload != nil && f.parser == f.payload.parser {
+			p := f.payload
+			if (table == nil && len(f.tables) >= maxPayloadTableMaps) || len(frame) > payloadStageLimit-p.tableBytes {
+				return nil
+			}
+			p.tableBytes += len(frame)
+			// The payload stream reuses the buffer behind this frame.
+			frame = bytes.Clone(frame)
+			body = frame[replication.EventHeaderSize:]
+		}
 		table = f.decodeTable(frame, body)
 		if table == nil || !table.plan.supported {
 			return nil

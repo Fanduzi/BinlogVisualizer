@@ -107,15 +107,20 @@ func TestMapReduceUniqueLiteralSQLParity(t *testing.T) {
 
 func assertFullyFused(t *testing.T, paths []string, opts analyzer.Options, schema binlog.FlashSchemaResolver) {
 	t.Helper()
+	assertFusedChunks(t, paths, opts, schema, 8)
+}
+
+func assertFusedChunks(t *testing.T, paths []string, opts analyzer.Options, schema binlog.FlashSchemaResolver, workers int) int {
+	t.Helper()
 	setMapReduceTestThresholds(t, 1)
-	files, maxChunks := mapAnalysisFiles(paths, 8)
+	files, maxChunks := mapAnalysisFiles(paths, workers)
 	if maxChunks == 0 {
 		t.Skip("mmap unavailable")
 	}
 	for _, file := range files {
 		defer func() { _ = file.file.Close() }()
 	}
-	chunks := mapAnalysisChunks(files, maxChunks, analysisInput{opts: opts}, schema, 8)
+	chunks := mapAnalysisChunks(files, maxChunks, analysisInput{opts: opts}, schema, workers)
 	fused, rawEvents := 0, 0
 	var observer binlog.FormatObserver
 	for _, chunk := range chunks {
@@ -134,6 +139,7 @@ func assertFullyFused(t *testing.T, paths []string, opts analyzer.Options, schem
 	}
 	assertFusedObservations(t, paths, rawEvents, observer)
 	t.Logf("%d fused chunks, zero replayed", fused)
+	return fused
 }
 
 func assertFusedObservations(t *testing.T, paths []string, rawEvents int, observer binlog.FormatObserver) {

@@ -1,17 +1,20 @@
 package binlogviz
 
 import (
+	"bytes"
 	"encoding/binary"
 	"fmt"
 	"hash/crc32"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/go-mysql-org/go-mysql/mysql"
 	"github.com/go-mysql-org/go-mysql/replication"
+	"github.com/klauspost/compress/zstd"
 
 	"binlogviz/internal/analyzer"
 	"binlogviz/internal/binlog"
@@ -32,6 +35,10 @@ func BenchmarkRealBytesWideSchema(b *testing.B) {
 
 func BenchmarkRealBytesMultiFile(b *testing.B) {
 	benchmarkRealBytes(b, "mysql-8.0.46-dml-full.binlog", 5_000_000, 4)
+}
+
+func BenchmarkRealBytesCompressed(b *testing.B) {
+	benchmarkRealBytes(b, "mysql80_transaction_payload.binlog", 10_000_000, 1)
 }
 
 // BenchmarkRealBytesUniqueLiterals rewrites a numeric literal in every copied
@@ -218,7 +225,15 @@ func repeatableBinlogFrames(b testing.TB, source []byte) ([]byte, [][]byte, uint
 		timestamp := binary.LittleEndian.Uint32(frame)
 		first, last = min(first, timestamp), max(last, timestamp)
 	}
-	if len(frames) == 0 || replication.EventType(frames[len(frames)-1][4]) != replication.XID_EVENT {
+	if len(frames) == 0 {
+		b.Fatal("fixture has no repeatable workload")
+	}
+	switch replication.EventType(frames[len(frames)-1][4]) {
+	case replication.XID_EVENT:
+	case replication.TRANSACTION_PAYLOAD_EVENT:
+		// Keep the GTID and inner timestamps aligned without recompressing.
+		return prefix, frames, 0
+	default:
 		b.Fatal("fixture must end its repeatable workload with a committed transaction")
 	}
 	return prefix, frames, last - first + 1
@@ -278,3 +293,229 @@ func appendUniqueStatement(b testing.TB, image, frame []byte, literal int64) []b
 }
 
 func isBenchmarkDigit(c byte) bool { return c >= '0' && c <= '9' }
+
+func TestPayloadScaledRealBytesFused(t *testing.T) {
+	forceEnglishRuntimeOutput(t)
+	paths, _, _ := writeScaledBinlogs(t, mustFixturePath(t, "mysql80_transaction_payload.binlog"), 2<<20, 1)
+	opts := analyzer.DefaultOptions()
+	opts.LargeTxnRows = 2
+	assertMapReduceParity(t, paths, "", opts)
+	for _, workers := range []int{1, 2, 4, 8} {
+		if chunks := assertFusedChunks(t, paths, opts, nil, workers); chunks != workers {
+			t.Fatalf("%d workers ran %d fused chunks", workers, chunks)
+		}
+	}
+}
+
+func TestPayloadCompressedFiltersFused(t *testing.T) {
+	forceEnglishRuntimeOutput(t)
+	path, copies := writeScaledCompressed(t, 2<<20, "")
+	paths := []string{path}
+	selection := mapReduceFixtureSelection(t, path)
+	first := selection.start.Add(-time.Second)
+	start := first.Add(time.Duration(copies/3) * payloadCopyInterval)
+	end := first.Add(time.Duration(copies*2/3)*payloadCopyInterval + 2*time.Second)
+	sid, gno, _ := strings.Cut(selection.gtid, ":")
+	firstGNO, err := strconv.Atoi(gno)
+	if err != nil {
+		t.Fatal(err)
+	}
+	include := fmt.Sprintf("%s:%d-%d", sid, firstGNO+copies/3, firstGNO+copies*2/3)
+	exclude := fmt.Sprintf("%s:%d", sid, firstGNO+copies/2)
+	selector := mustGTIDSelector(t, []string{include}, []string{exclude})
+	cases := []struct {
+		name string
+		set  func(*analyzer.Options)
+	}{
+		{"unfiltered", func(*analyzer.Options) {}},
+		{"table", func(o *analyzer.Options) { o.IncludeTables = []string{"shop.wide"} }},
+		{"dml", func(o *analyzer.Options) { o.IncludeDML = []string{"INSERT"} }},
+		{"time", func(o *analyzer.Options) { o.Start, o.End = &start, &end }},
+		{"gtid", func(o *analyzer.Options) { o.GTIDSelector = selector }},
+		{"thread", func(o *analyzer.Options) { o.ThreadIDs = []uint32{selection.thread} }},
+		{"combined", func(o *analyzer.Options) {
+			o.IncludeSchemas, o.IncludeTables, o.IncludeDML = []string{"shop"}, []string{"wide"}, []string{"DELETE"}
+			o.Start, o.End, o.GTIDSelector, o.ThreadIDs = &start, &end, selector, []uint32{selection.thread}
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := analyzer.DefaultOptions()
+			opts.LargeTxnRows = 2
+			tc.set(&opts)
+			if out, err := mapReduceOracleJSON(t, paths, "", 0, opts); err != nil || !strings.Contains(out, `"transactions": [`) {
+				t.Fatalf("selection did not retain transactions: %v", err)
+			}
+			assertMapReduceParity(t, paths, "", opts)
+			assertFullyFused(t, paths, opts, nil)
+		})
+	}
+	t.Run("partial-time-window", func(t *testing.T) {
+		opts := analyzer.DefaultOptions()
+		partialStart, partialEnd := start.Add(time.Second), end.Add(-time.Second)
+		opts.Start, opts.End = &partialStart, &partialEnd
+		assertMapReduceParity(t, paths, "", opts)
+		assertTimeWindowReplay(t, paths, opts)
+	})
+}
+
+func TestPayloadCorruptionParity(t *testing.T) {
+	forceEnglishRuntimeOutput(t)
+	cases := []struct{ mode, message string }{
+		{"crc", "CRC32 checksum mismatch"},
+		{"zstd", "payload does not decompress"},
+		{"truncated", "exceeds the payload"},
+		{"json", "JSON"},
+		{"no-table-map", "has no table map before it"},
+		{"declared-size", "more than the limit"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.mode, func(t *testing.T) {
+			path, _ := writeScaledCompressed(t, 32_000, tc.mode)
+			opts := analyzer.DefaultOptions()
+			// Exclude the corrupt transaction's rows and still require wire validation.
+			opts.ExcludeTables = []string{"shop.wide"}
+			_, err := mapReduceOracleJSON(t, []string{path}, "", 0, opts)
+			if ExitCode(err) != 5 || !strings.Contains(err.Error(), tc.message) {
+				t.Fatalf("serial result: %v, want exit 5 and %q", err, tc.message)
+			}
+			assertMapReduceParity(t, []string{path}, "", opts)
+			assertCorruptPayloadReplays(t, path, opts)
+		})
+	}
+}
+
+func assertCorruptPayloadReplays(t *testing.T, path string, opts analyzer.Options) {
+	t.Helper()
+	setMapReduceTestThresholds(t, 1)
+	files, maxChunks := mapAnalysisFiles([]string{path}, 4)
+	if maxChunks == 0 {
+		t.Skip("mmap unavailable")
+	}
+	defer func() { _ = files[0].file.Close() }()
+	chunks := mapAnalysisChunks(files, maxChunks, analysisInput{opts: opts}, nil, 4)
+	replayed := 0
+	for _, chunk := range chunks {
+		chunk.analyzer.Close()
+		if !chunk.fused {
+			if chunk.err == nil {
+				t.Fatal("a clean chunk replayed")
+			}
+			replayed++
+		}
+	}
+	if replayed != 1 || len(chunks) < 2 {
+		t.Fatalf("%d chunks, %d replayed", len(chunks), replayed)
+	}
+}
+
+const payloadCopyInterval = 10 * time.Second
+
+// Compress a copy of the wide fixture's row transaction at each timestamp.
+// Keep the physical prefix intact and stamp log positions on the outer frames.
+func writeScaledCompressed(t *testing.T, target int, corrupt string) (string, int) {
+	t.Helper()
+	fixture := readMapReduceFixture(t, mustFixturePath(t, "mysql-8.4.11-wide-full.binlog"))
+	prefix, frames, _ := repeatableBinlogFrames(t, fixture)
+	encoder, err := zstd.NewWriter(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = encoder.Close() }()
+	gtid := bytes.Clone(frames[0])
+	baseGNO := binary.LittleEndian.Uint64(gtid[benchmarkGNOOffset:])
+	image := append(make([]byte, 0, target), prefix...)
+	copies := 0
+	for len(image) < target {
+		mode := ""
+		if copies == 10 {
+			mode = corrupt
+		}
+		shift := uint32(copies) * uint32(payloadCopyInterval/time.Second)
+		copy(gtid, frames[0])
+		binary.LittleEndian.PutUint64(gtid[benchmarkGNOOffset:], baseGNO+uint64(copies))
+		shiftFixtureCommitTimes(gtid, shift+2)
+		stampRealBytesFrame(gtid, shift+2, uint32(len(image)+len(gtid)))
+		image = append(image, gtid...)
+		payloadAt := len(image)
+		image = appendCompressedTransaction(t, image, encoder, gtid, frames[1:], shift, mode)
+		stampRealBytesFrame(image[payloadAt:], 3, uint32(len(image)))
+		if mode == "crc" {
+			image[len(image)-1] ^= 0xff
+		}
+		copies++
+	}
+	path := filepath.Join(t.TempDir(), "payload.binlog")
+	if err := os.WriteFile(path, image, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path, copies
+}
+
+func appendCompressedTransaction(t *testing.T, image []byte, encoder *zstd.Encoder, gtid []byte, frames [][]byte, shift uint32, corrupt string) []byte {
+	t.Helper()
+	var inner []byte
+	for _, frame := range frames {
+		kind := replication.EventType(frame[4])
+		if corrupt == "no-table-map" && kind == replication.TABLE_MAP_EVENT {
+			continue
+		}
+		at := len(inner)
+		inner = append(inner, frame[:len(frame)-replication.BinlogChecksumLength]...)
+		event := inner[at:]
+		binary.LittleEndian.PutUint32(event[9:], uint32(len(event)))
+		binary.LittleEndian.PutUint32(event[13:], 0)
+		ts := binary.LittleEndian.Uint32(event) + shift
+		switch kind {
+		case replication.QUERY_EVENT:
+			if shift/uint32(payloadCopyInterval/time.Second)%2 != 0 {
+				thread := event[replication.EventHeaderSize:]
+				binary.LittleEndian.PutUint32(thread, binary.LittleEndian.Uint32(thread)+1)
+			}
+		case replication.XID_EVENT:
+			ts += 2
+		default:
+			ts++
+		}
+		binary.LittleEndian.PutUint32(event, ts)
+		if corrupt == "json" && kind == replication.WRITE_ROWS_EVENTv2 {
+			at := bytes.Index(event, []byte{17, 0, 0, 0, 0, 1, 0, 16, 0, 11, 0, 3, 0})
+			if at < 0 {
+				t.Fatal("could not locate the JSON key offset")
+			}
+			event[at+9] = 255
+		}
+	}
+	if corrupt == "truncated" {
+		inner = inner[:len(inner)-5]
+	}
+	compressed := encoder.EncodeAll(inner, nil)
+	if corrupt == "zstd" {
+		compressed[len(compressed)-1] ^= 0xff
+	}
+	declared := uint64(len(inner))
+	if corrupt == "declared-size" {
+		declared = 1<<30 + 1
+	}
+	at := len(image)
+	image = append(image, gtid[:replication.EventHeaderSize]...)
+	image[at+4] = byte(replication.TRANSACTION_PAYLOAD_EVENT)
+	image = appendPayloadField(image, replication.OTW_PAYLOAD_SIZE_FIELD, uint64(len(compressed)))
+	image = appendPayloadField(image, replication.OTW_PAYLOAD_COMPRESSION_TYPE_FIELD, replication.ZSTD)
+	image = appendPayloadField(image, replication.OTW_PAYLOAD_UNCOMPRESSED_SIZE_FIELD, declared)
+	image = append(image, replication.OTW_PAYLOAD_HEADER_END_MARK)
+	image = append(image, compressed...)
+	image = append(image, 0, 0, 0, 0)
+	binary.LittleEndian.PutUint32(image[at+9:], uint32(len(image)-at))
+	return image
+}
+
+func appendPayloadField(dst []byte, field byte, v uint64) []byte {
+	if v < 251 {
+		return append(dst, field, 1, byte(v))
+	}
+	if v < 1<<16 {
+		return append(dst, field, 3, 0xfc, byte(v), byte(v>>8))
+	}
+	return binary.LittleEndian.AppendUint64(append(dst, field, 9, 0xfe), v)
+}
