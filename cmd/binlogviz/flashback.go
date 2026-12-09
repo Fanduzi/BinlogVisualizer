@@ -343,6 +343,8 @@ func refreshFlashbackHelp(cmd *cobra.Command) {
 		"ssl-ca":                  "cmd.analyze.flag.sslCA",
 		"ssl-cert":                "cmd.analyze.flag.sslCert",
 		"ssl-key":                 "cmd.analyze.flag.sslKey",
+		"defaults-file":           "cmd.analyze.flag.defaultsFile",
+		"defaults-group-suffix":   "cmd.analyze.flag.defaultsGroupSuffix",
 	}
 	for name, key := range usage {
 		if flag := cmd.Flags().Lookup(name); flag != nil {

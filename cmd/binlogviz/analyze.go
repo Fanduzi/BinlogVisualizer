@@ -121,6 +121,9 @@ type analyzeOptions struct {
 	filePerTable           bool
 	maxStmtsPerFile        int64
 	split                  *splitout.Spec
+
+	remoteDefaultsFile        string
+	remoteDefaultsGroupSuffix string
 }
 
 func newAnalyzeCommand() *cobra.Command {

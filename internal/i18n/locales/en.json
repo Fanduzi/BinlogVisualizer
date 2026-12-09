@@ -17,7 +17,7 @@
   },
   "cmd.analyze.use": {
     "description": "Analyze command usage",
-    "other": "analyze [binlog files... | -] | --from-dir DIR --prefix PREFIX"
+    "other": "analyze [binlog files... | -] | --from-dir DIR --prefix PREFIX | --host HOST | --defaults-file FILE"
   },
   "cmd.analyze.short": {
     "description": "Analyze command short description",
@@ -157,7 +157,7 @@
   },
   "cmd.analyze.flag.port": {
     "description": "Remote port flag description",
-    "other": "Server port for remote input; a port inside --host wins unless --port is passed"
+    "other": "Server port for remote input. Precedence is --port, port in --defaults-file, port embedded in the host, then 3306"
   },
   "cmd.analyze.flag.user": {
     "description": "Remote user flag description",
@@ -165,7 +165,7 @@
   },
   "cmd.analyze.flag.password": {
     "description": "Remote password flag description",
-    "other": "Account password for remote input; BINLOGVIZ_MYSQL_PASSWORD fills it when the flag is absent (preferred, keeps it out of the command line)"
+    "other": "Account password for remote input. When omitted, use password from --defaults-file or fall back to BINLOGVIZ_MYSQL_PASSWORD"
   },
   "cmd.analyze.flag.serverID": {
     "description": "Remote server-id flag description",
@@ -199,6 +199,14 @@
     "description": "Remote ssl-key flag description",
     "other": "PEM private key of --ssl-cert for mutual TLS; requires --ssl-cert"
   },
+  "cmd.analyze.flag.defaultsFile": {
+    "description": "Remote defaults-file flag description",
+    "other": "MySQL client option file for remote connections. Selects remote input mode. Explicit connection flags take precedence"
+  },
+  "cmd.analyze.flag.defaultsGroupSuffix": {
+    "description": "Remote defaults-group-suffix flag description",
+    "other": "Also read the [client<suffix>] and [binlogviz<suffix>] groups from --defaults-file, after [client] and [binlogviz]; requires --defaults-file"
+  },
   "cmd.version.short": {
     "description": "Version command short description",
     "other": "Print the binlogviz version"
@@ -211,9 +219,21 @@
     "description": "Error when remote input is combined with local input modes",
     "other": "remote input (--host) cannot be combined with binlog file arguments, -, --from-dir/--prefix/--index-file, or --start-position/--stop-position"
   },
+  "error.remoteDefaultsCombineArgs": {
+    "description": "Error when a remote option-file flag is combined with local input",
+    "other": "--defaults-file and --defaults-group-suffix cannot be combined with binlog file arguments, -, --from-dir/--prefix/--index-file, or --start-position/--stop-position"
+  },
   "error.remoteRequiresHost": {
     "description": "Error when remote flags are passed without --host",
     "other": "remote input flags require --host"
+  },
+  "error.remoteDefaultsFileEmpty": {
+    "description": "Error for an empty --defaults-file path",
+    "other": "--defaults-file requires a file path"
+  },
+  "error.remoteDefaultsSuffixRequiresFile": {
+    "description": "Error when --defaults-group-suffix is passed without --defaults-file",
+    "other": "--defaults-group-suffix requires --defaults-file"
   },
   "error.remotePosRequiresFile": {
     "description": "Error when --start-pos is passed without --start-file",
@@ -617,7 +637,7 @@
   },
   "cmd.flashback.use": {
     "description": "Flashback command usage",
-    "other": "flashback [binlog files... | -] | --from-dir DIR (--prefix PREFIX | --index-file FILE) | --host HOST"
+    "other": "flashback [binlog files... | -] | --from-dir DIR (--prefix PREFIX | --index-file FILE) | --host HOST | --defaults-file FILE"
   },
   "cmd.flashback.short": {
     "description": "Flashback command short description",
@@ -2001,7 +2021,7 @@
   },
   "cmd.redo.use": {
     "description": "Redo command usage",
-    "other": "redo [binlog files... | -] | --from-dir DIR (--prefix PREFIX | --index-file FILE) | --host HOST"
+    "other": "redo [binlog files... | -] | --from-dir DIR (--prefix PREFIX | --index-file FILE) | --host HOST | --defaults-file FILE"
   },
   "cmd.redo.short": {
     "description": "Redo command short description",

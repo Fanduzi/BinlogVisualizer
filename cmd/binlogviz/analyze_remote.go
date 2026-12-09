@@ -20,12 +20,12 @@ import (
 )
 
 // remoteFlagNames is the flag surface that selects remote input mode (ADR
-// 0021): any of them being set asks for a replication dump, and --host must
-// be among them.
+// 0021). The host comes from --host or an explicit --defaults-file.
 var remoteFlagNames = []string{
 	"host", "port", "user", "password", "server-id",
 	"start-file", "start-pos", "start-gtid", "ssl-mode",
-	"ssl-ca", "ssl-cert", "ssl-key",
+	"ssl-ca", "ssl-cert", "ssl-key", "defaults-file",
+	"defaults-group-suffix",
 }
 
 func registerRemoteFlags(cmd *cobra.Command, opts *analyzeOptions) {
@@ -42,6 +42,8 @@ func registerRemoteFlags(cmd *cobra.Command, opts *analyzeOptions) {
 	flags.StringVar(&opts.remoteSSLCA, "ssl-ca", "", i18n.T("cmd.analyze.flag.sslCA"))
 	flags.StringVar(&opts.remoteSSLCert, "ssl-cert", "", i18n.T("cmd.analyze.flag.sslCert"))
 	flags.StringVar(&opts.remoteSSLKey, "ssl-key", "", i18n.T("cmd.analyze.flag.sslKey"))
+	flags.StringVar(&opts.remoteDefaultsFile, "defaults-file", "", i18n.T("cmd.analyze.flag.defaultsFile"))
+	flags.StringVar(&opts.remoteDefaultsGroupSuffix, "defaults-group-suffix", "", i18n.T("cmd.analyze.flag.defaultsGroupSuffix"))
 }
 
 // remoteSource is what analyze needs from an opened dump: the frame stream
@@ -74,13 +76,25 @@ func validateRemoteArgs(cmd *cobra.Command, args []string, opts *analyzeOptions)
 	if !analyzeRemoteRequested(cmd) {
 		return nil
 	}
-	if len(args) > 0 || opts.fromDir != "" || opts.prefix != "" || opts.indexFile != "" {
+	flags := cmd.Flags()
+	defaultsFile, defaultsSuffix := flags.Changed("defaults-file"), flags.Changed("defaults-group-suffix")
+	localDiscovery := opts.fromDir != "" || opts.prefix != "" || opts.indexFile != ""
+	if defaultsFile || defaultsSuffix {
+		localDiscovery = localDiscovery || flags.Changed("from-dir") || flags.Changed("prefix") || flags.Changed("index-file")
+	}
+	if len(args) > 0 || localDiscovery || flags.Changed("start-position") || flags.Changed("stop-position") {
+		if defaultsFile || defaultsSuffix {
+			return clierr.New(clierr.KindUsage, i18n.T("error.remoteDefaultsCombineArgs"))
+		}
 		return clierr.Errorf(clierr.KindUsage, "%s", i18n.T("error.remoteCombineArgs"))
 	}
-	if cmd.Flags().Changed("start-position") || cmd.Flags().Changed("stop-position") {
-		return clierr.Errorf(clierr.KindUsage, "%s", i18n.T("error.remoteCombineArgs"))
+	if defaultsFile && opts.remoteDefaultsFile == "" {
+		return clierr.Errorf(clierr.KindUsage, "%s", i18n.T("error.remoteDefaultsFileEmpty"))
 	}
-	if strings.TrimSpace(opts.remoteHost) == "" {
+	if defaultsSuffix && !defaultsFile {
+		return clierr.Errorf(clierr.KindUsage, "%s", i18n.T("error.remoteDefaultsSuffixRequiresFile"))
+	}
+	if !defaultsFile && strings.TrimSpace(opts.remoteHost) == "" {
 		return clierr.Errorf(clierr.KindUsage, "%s", i18n.T("error.remoteRequiresHost"))
 	}
 	for _, name := range []string{"ssl-ca", "ssl-cert", "ssl-key"} {
@@ -98,48 +112,73 @@ type remoteRunConfig struct {
 }
 
 // buildRemoteRunConfig validates the remote flag combination into a Config.
-// Every failure here is a usage error — nothing has touched the network yet.
+// Every failure here is a usage error except an unreadable --defaults-file —
+// nothing has touched the network yet.
 func buildRemoteRunConfig(cmd *cobra.Command, opts *analyzeOptions) (remoteRunConfig, error) {
 	out := remoteRunConfig{}
-	host := strings.TrimSpace(opts.remoteHost)
-	host, port, err := remote.NormalizeHost(host, opts.remotePort, cmd.Flags().Changed("port"))
+	defaults, err := loadRemoteDefaults(cmd, opts)
+	if err != nil {
+		return out, err
+	}
+	changed := cmd.Flags().Changed
+	choose := func(name, flagValue, fileValue string, hasFileValue bool) string {
+		if hasFileValue && !changed(name) {
+			return fileValue
+		}
+		return flagValue
+	}
+	host := choose("host", opts.remoteHost, defaults.Host, defaults.HasHost)
+	port, portSet := opts.remotePort, changed("port")
+	if defaults.HasPort && !portSet {
+		port, portSet = defaults.Port, true
+	}
+	host, port, err = remote.NormalizeHost(strings.TrimSpace(host), port, portSet)
 	if err != nil {
 		return out, clierr.Errorf(clierr.KindUsage, "%s", err.Error())
+	}
+	if host == "" {
+		return out, clierr.Errorf(clierr.KindUsage, "%s", i18n.T("error.remoteRequiresHost"))
 	}
 	if port == 0 {
 		return out, clierr.Errorf(clierr.KindUsage, "invalid --port 0")
 	}
-	if cmd.Flags().Changed("start-pos") && !cmd.Flags().Changed("start-file") {
+	if changed("start-pos") && !changed("start-file") {
 		return out, clierr.Errorf(clierr.KindUsage, "%s", i18n.T("error.remotePosRequiresFile"))
 	}
 	if opts.remoteStartPos < uint32(binlogHeaderPosition) {
 		return out, clierr.Errorf(clierr.KindUsage, "%s", i18n.Tf("error.remotePosBeforeHeader", map[string]any{"Pos": opts.remoteStartPos}))
 	}
-	if cmd.Flags().Changed("start-gtid") && opts.remoteStartGTID == "" {
+	if changed("start-gtid") && opts.remoteStartGTID == "" {
 		return out, clierr.Errorf(clierr.KindUsage, "invalid --start-gtid: empty value")
 	}
-	if opts.remoteStartGTID != "" && (opts.remoteStartFile != "" || cmd.Flags().Changed("start-pos")) {
+	if opts.remoteStartGTID != "" && (opts.remoteStartFile != "" || changed("start-pos")) {
 		return out, clierr.Errorf(clierr.KindUsage, "%s", i18n.T("error.remoteGTIDConflict"))
 	}
-	sslMode, err := remote.ParseSSLMode(opts.remoteSSLMode)
+	sslModeText := choose("ssl-mode", opts.remoteSSLMode, string(defaults.SSLMode), defaults.HasSSLMode)
+	sslCA := choose("ssl-ca", opts.remoteSSLCA, defaults.SSLCA, defaults.HasSSLCA)
+	sslCert := choose("ssl-cert", opts.remoteSSLCert, defaults.SSLCert, defaults.HasSSLCert)
+	sslKey := choose("ssl-key", opts.remoteSSLKey, defaults.SSLKey, defaults.HasSSLKey)
+	sslMode, err := remote.ParseSSLMode(sslModeText)
 	if err != nil {
 		return out, clierr.Wrap(clierr.KindUsage, err)
 	}
-	if err := remote.ValidateTLSFlags(sslMode, opts.remoteSSLCA, opts.remoteSSLCert, opts.remoteSSLKey); err != nil {
+	if err := remote.ValidateTLSFlags(sslMode, sslCA, sslCert, sslKey); err != nil {
 		return out, clierr.Wrap(clierr.KindUsage, err)
 	}
-	user := opts.remoteUser
-	if user == "" {
+	user := choose("user", opts.remoteUser, defaults.User, defaults.HasUser)
+	if user == "" && (!changed("defaults-file") || (!changed("user") && !defaults.HasUser)) {
 		user = defaultRemoteUser()
 	}
 	if user == "" {
 		return out, clierr.Errorf(clierr.KindUsage, "%s", i18n.T("error.remoteUserMissing"))
 	}
-	// Explicit beats ambient: the flag wins over the environment variable,
-	// which is the documented way to keep the secret out of argv.
-	password := os.Getenv("BINLOGVIZ_MYSQL_PASSWORD")
-	if cmd.Flags().Changed("password") {
-		password = opts.remotePassword
+	password := opts.remotePassword
+	if !changed("password") {
+		if defaults.HasPassword {
+			password = defaults.Password
+		} else {
+			password = os.Getenv("BINLOGVIZ_MYSQL_PASSWORD")
+		}
 	}
 
 	out.cfg = remote.Config{
@@ -149,9 +188,9 @@ func buildRemoteRunConfig(cmd *cobra.Command, opts *analyzeOptions) (remoteRunCo
 		Password: password,
 		ServerID: opts.remoteServerID,
 		SSLMode:  sslMode,
-		SSLCA:    opts.remoteSSLCA,
-		SSLCert:  opts.remoteSSLCert,
-		SSLKey:   opts.remoteSSLKey,
+		SSLCA:    sslCA,
+		SSLCert:  sslCert,
+		SSLKey:   sslKey,
 	}
 	if opts.remoteStartGTID != "" {
 		set, flavor, err := remote.ParseStartGTID(opts.remoteStartGTID)
@@ -183,6 +222,24 @@ func defaultRemoteUser() string {
 		}
 	}
 	return ""
+}
+
+// loadRemoteDefaults reads --defaults-file when it was passed. Only an
+// explicit flag opts in; ~/.my.cnf is never consulted. A read failure is
+// input (exit 4); a syntax or option error is usage (exit 3).
+func loadRemoteDefaults(cmd *cobra.Command, opts *analyzeOptions) (remote.DefaultsOptions, error) {
+	if !cmd.Flags().Changed("defaults-file") {
+		return remote.DefaultsOptions{}, nil
+	}
+	defaults, err := remote.LoadDefaultsFile(opts.remoteDefaultsFile, opts.remoteDefaultsGroupSuffix)
+	if err == nil {
+		return defaults, nil
+	}
+	var pathErr *os.PathError
+	if errors.As(err, &pathErr) {
+		return defaults, clierr.WithDetails(clierr.KindInput, err, map[string]any{"reason": "defaults_file"})
+	}
+	return defaults, clierr.Wrap(clierr.KindUsage, err)
 }
 
 // remoteClierr maps a remote.Error to the shared taxonomy (ADR 0021): a
