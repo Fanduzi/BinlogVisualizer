@@ -162,8 +162,10 @@ INSERT INTO bvdiff.pk VALUES (1, 1);`)
 	diffMust(t, "FLUSH LOGS")
 	const moveKey = "UPDATE bvdiff.pk SET id = 2, v = 2 WHERE id = 1;"
 	if mariaDB {
-		diffMust(t, moveKey)
-		gtid = strings.TrimSpace(diffMust(t, "SELECT @@gtid_binlog_pos"))
+		gtid = strings.TrimSpace(diffMust(t, moveKey+"\nSELECT @@last_gtid;"))
+		if gtid == "" {
+			t.Fatal("MariaDB returned empty @@last_gtid after moveKey")
+		}
 	} else {
 		diffMust(t, "SET GTID_NEXT = '"+gtid+"';\n"+moveKey+"\nSET GTID_NEXT = 'AUTOMATIC';")
 	}

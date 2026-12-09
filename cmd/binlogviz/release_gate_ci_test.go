@@ -142,6 +142,9 @@ func TestDiffTestJobIsRequired(t *testing.T) {
 	if !strings.Contains(job, "TestDiffMySQLExpressions") || !strings.Contains(job, "TestFlashbackDiffMySQL") {
 		t.Fatal("flashback difftest does not require the differential tests")
 	}
+	if strings.Count(job, "go test -count=1 -p 1 ") < 3 {
+		t.Fatal("flashback difftest must serialize packages with -p 1 against shared live database services")
+	}
 	// The services are pinned patch releases and a step asserts each version:
 	// a floating mysql:8.0 tag can drift to a server the checker fails on.
 	for _, pin := range []string{"mysql:8.0.", "mysql:8.4."} {
@@ -167,6 +170,9 @@ func TestNightlyDiffTestWorkflow(t *testing.T) {
 	}
 	if strings.Count(wf, `BINLOGVIZ_DIFFTEST_NIGHTLY: "1"`) < 2 {
 		t.Fatal("difftest-nightly does not enlarge the corpus on both servers")
+	}
+	if strings.Count(wf, "go test -count=1 -p 1 ") < 3 {
+		t.Fatal("difftest-nightly must serialize packages with -p 1 against shared live database services")
 	}
 	for _, pin := range []string{"mysql:8.0.", "mysql:8.4."} {
 		if !strings.Contains(wf, "image: "+pin) {
@@ -212,7 +218,7 @@ func TestMariaDBDiffTestWorkflowsRequireActualPass(t *testing.T) {
 			for _, want := range []string{
 				`BINLOGVIZ_DIFFTEST: "1"`,
 				`BINLOGVIZ_DIFFTEST_DOCKER: ${{ job.services.mariadb118.id }}`,
-				`go test -count=1`,
+				`go test -count=1 -p 1`,
 				`-v ./internal/mysqlexpr ./cmd/binlogviz`,
 				`-run '^(TestDiffMariaDBExpressions|TestFlashbackDiffMariaDB)$'`,
 				`if grep -E '^[[:space:]]*--- SKIP:' "$log"; then`,
