@@ -183,9 +183,9 @@ func TestSpilledJSONMatchesEncoder(t *testing.T) {
 // those points. The file's high water mark stays within the spill factor of
 // points×68, and the bytes moved stay within a constant of the final file.
 // Output matches the in-memory series. After the shared event state is
-// released, live heap and RSS of what remains stay at or below the
-// in-memory series main retains. VmRSS does not include the unlinked file;
-// the file-size check is what bounds that tmpfs RAM.
+// released, live heap and RSS of what remains stay at or below the in-memory
+// series main retains. VmRSS does not include the unlinked file; the file-size
+// check bounds that tmpfs RAM.
 func TestAlternatingMinuteSpillStaysBounded(t *testing.T) {
 	switch os.Getenv("ACTIVITY_SPILL_SHAPE") {
 	case "spill", "inline":
@@ -196,9 +196,8 @@ func TestAlternatingMinuteSpillStaysBounded(t *testing.T) {
 		t.Fatalf("ACTIVITY_SPILL_SHAPE=%q", os.Getenv("ACTIVITY_SPILL_SHAPE"))
 	}
 
-	events, points := alternatingMinuteEvents()
-	inline := analyzeWithLimit(t, events, 1<<30)
-	spilled := analyzeWithLimit(t, events, 0)
+	inline, points := analyzeAlternating(t, 1<<30)
+	spilled, _ := analyzeAlternating(t, 0)
 	t.Cleanup(func() {
 		if spilled.MinuteTables != nil {
 			spilled.MinuteTables.Close()
@@ -297,28 +296,13 @@ func runAlternatingChild(t *testing.T, mode string) alternatingChild {
 
 func measureAlternatingShape(t *testing.T, mode string) {
 	t.Helper()
-	events, points := alternatingMinuteEvents()
 	limit := 1 << 30
 	if mode == "spill" {
 		limit = 0
 	}
-	restore := SetActivityInlineLimitForTest(limit)
-	defer restore()
-	a := New(minuteAnalyzeOptions())
-	for _, ev := range events {
-		if err := a.Consume(ev); err != nil {
-			t.Fatal(err)
-		}
-	}
-	res, err := a.Finalize()
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Drop the analyzer's other state (transactions, the event slice) and
-	// keep only the series. Whole-process samples during Consume sit on
-	// that shared state, about 100MB, and jitter by more than the series
-	// itself. What main keeps for this shape, and what a tmpfs spill adds,
-	// is the series: the in-memory points, or the index plus the file.
+	res, points := analyzeAlternating(t, limit)
+	// Keep only the series: what main keeps for this shape, and what a tmpfs
+	// spill adds, is the in-memory points, or the index plus the file.
 	var file int64
 	var retained any
 	if mode == "spill" {
@@ -338,7 +322,6 @@ func measureAlternatingShape(t *testing.T, mode string) {
 		retained = []any{res.Minutes, res.Tables}
 	}
 	res = nil
-	a = nil
 	debug.FreeOSMemory()
 	heap := liveHeap(t)
 	rss := processRSS(t)
@@ -359,25 +342,42 @@ func liveHeap(t *testing.T) uint64 {
 	return sample[0].Value.Uint64()
 }
 
-func alternatingMinuteEvents() ([]model.NormalizedEvent, int) {
-	const tables = 200
-	const pairs = 100
+func analyzeAlternating(t *testing.T, limit int) (*model.AnalysisResult, int) {
+	t.Helper()
+	restore := SetActivityInlineLimitForTest(limit)
+	defer restore()
+	a := New(minuteAnalyzeOptions())
+	points, err := streamAlternatingMinuteEvents(a.Consume)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := a.Finalize()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res, points
+}
+
+// streamAlternatingMinuteEvents feeds the shape one event at a time: allocating
+// the whole ~100MB slice first leaves fragmented pages in VmRSS afterwards.
+func streamAlternatingMinuteEvents(consume func(model.NormalizedEvent) error) (int, error) {
+	const tables, pairs = 200, 100
 	base := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
-	var events []model.NormalizedEvent
 	for wave := 0; wave < 2; wave++ {
 		for p := 0; p < pairs; p++ {
 			minute := base.Add(time.Duration(p*6) * time.Minute)
 			other := minute.Add(3 * time.Minute)
 			for tbl := 0; tbl < tables; tbl++ {
 				name := fmt.Sprintf("t%02d", tbl)
-				keyA := fmt.Sprintf("w%d-p%d-t%d-a", wave, p, tbl)
-				keyB := fmt.Sprintf("w%d-p%d-t%d-b", wave, p, tbl)
-				events = append(events, closedInsert(minute, keyA, name, 1)...)
-				events = append(events, closedInsert(other, keyB, name, 1)...)
+				for _, ev := range append(closedInsert(minute, fmt.Sprintf("w%d-p%d-t%d-a", wave, p, tbl), name, 1), closedInsert(other, fmt.Sprintf("w%d-p%d-t%d-b", wave, p, tbl), name, 1)...) {
+					if err := consume(ev); err != nil {
+						return 0, err
+					}
+				}
 			}
 		}
 	}
-	return events, tables * pairs * 2
+	return tables * pairs * 2, nil
 }
 
 // Two channels a few minutes apart, few enough tables to fit in the buffer.

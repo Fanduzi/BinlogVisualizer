@@ -1,6 +1,7 @@
 package binlogviz
 
 import (
+	"fmt"
 	"net"
 	"os"
 	"strings"
@@ -24,11 +25,11 @@ func TestRemoteTLSMutualAuthMySQL84(t *testing.T) {
 	}
 	forceEnglishRuntimeOutput(t)
 	file := setupRemoteTLSMySQL84(t)
-	host := e2eRemoteHost()
-	_, port, err := net.SplitHostPort(host)
+	hostname, port, err := net.SplitHostPort(e2eRemoteHost())
 	if err != nil {
 		t.Fatal(err)
 	}
+	host := net.JoinHostPort(hostname, port)
 	// Docker publishes the same service on both loopback addresses. The
 	// server certificate's IP SAN covers only the IPv4 address.
 	other := net.JoinHostPort("::1", port)
@@ -51,14 +52,15 @@ func TestRemoteTLSMutualAuthMySQL84(t *testing.T) {
 		args := mysqlTLSFlags(base, other, "binlogviz_tls", "verify_identity", ca)
 		assertKind(t, execRoot(t, append([]string{"analyze"}, args...)...), clierr.KindInput, string(remote.ReasonTLS))
 	})
+	commands := []struct{ command, want string }{
+		{"analyze", "Total Rows"},
+		{"flashback", "DELETE FROM `tlssrc`.`t` WHERE `id` <=> 1"},
+		{"redo", "INSERT INTO `tlssrc`.`t` (`id`, `v`) VALUES (1, 10)"},
+	}
 	t.Run("require_x509", func(t *testing.T) {
 		t.Setenv("BINLOGVIZ_MYSQL_PASSWORD", "tlstest-x509-pw")
 		args := mysqlTLSFlags(base, host, "binlogviz_x509", "verify_identity", ca)
-		for _, tc := range []struct{ command, want string }{
-			{"analyze", "Total Rows"},
-			{"flashback", "DELETE FROM `tlssrc`.`t` WHERE `id` <=> 1"},
-			{"redo", "INSERT INTO `tlssrc`.`t` (`id`, `v`) VALUES (1, 10)"},
-		} {
+		for _, tc := range commands {
 			t.Run(tc.command, func(t *testing.T) {
 				flags := append([]string{tc.command}, args...)
 				assertKind(t, execRoot(t, flags...), clierr.KindInput, string(remote.ReasonAuth))
@@ -68,6 +70,35 @@ func TestRemoteTLSMutualAuthMySQL84(t *testing.T) {
 				}
 			})
 		}
+	})
+
+	// The option file alone must reach a REQUIRE X509 account: no connection
+	// or TLS flag on the command line, and a decoy env password the file wins.
+	t.Run("defaults_file_require_x509", func(t *testing.T) {
+		t.Setenv("BINLOGVIZ_MYSQL_PASSWORD", "wrong-env-pw")
+		cnf := writeRemoteDefaults(t, fmt.Sprintf(`[client]
+host = %s
+port = %s
+user = binlogviz_x509
+password = "tlstest-x509-pw"
+
+[binlogviz_mtls]
+ssl-mode = VERIFY_IDENTITY
+ssl-ca = "%s"
+ssl-cert = "%s"
+ssl-key = "%s"
+`, hostname, port, ca, cert, key))
+		flags := append([]string{"--defaults-file", cnf, "--defaults-group-suffix", "_mtls"}, base...)
+		for _, tc := range commands {
+			t.Run(tc.command, func(t *testing.T) {
+				code, out, stderr := runRoot(t, append([]string{tc.command}, flags...)...)
+				if code != 0 || !strings.Contains(out, tc.want) {
+					t.Fatalf("%s from the option file: exit %d, missing %q\nstdout:\n%s\nstderr:\n%s", tc.command, code, tc.want, out, stderr)
+				}
+			})
+		}
+		// The plain [client] group carries no client certificate.
+		assertKind(t, execRoot(t, append([]string{"analyze", "--defaults-file", cnf}, base...)...), clierr.KindInput, string(remote.ReasonAuth))
 	})
 }
 
