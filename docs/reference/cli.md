@@ -64,7 +64,7 @@ These flags are available on the root command and apply before subcommand execut
 
 - **Positional file mode**: pass one or more local binlog file paths as positional arguments. `-` reads one binary binlog from stdin.
 - **Discovery mode**: pass `--from-dir` and `--prefix` together so BinlogViz resolves matching files from a directory, or `--from-dir` and `--index-file` to follow a server `binlog.index` manifest (the index order is the read order and every listed file must exist).
-- **Remote mode**: pass `--host` to stream binlog events from a live MySQL or MariaDB server as a pseudo-replica, instead of copying files first. Remote flags are mutually exclusive with positional files, `-`, `--from-dir`, `--prefix`, `--index-file`, `--start-position`, and `--stop-position`.
+- **Remote mode** streams binlog events from a live MySQL or MariaDB server as a pseudo-replica. Supply a host through `--host` or `--defaults-file`. Remote flags are mutually exclusive with positional files, `-`, `--from-dir`, `--prefix`, `--index-file`, `--start-position`, and `--stop-position`.
 
 Default text and JSON reports name, on each transaction, `server_id`, `thread_id`, GTID, and `xid` or XA xid when the binlog events contain them. `user@host` appears only when the binlog stored an invoker. A field the events do not have is left out; the report does not fill in `0` or an empty string. Markdown and HTML follow the same rule.
 
@@ -108,13 +108,16 @@ binlogviz analyze --host db.internal --user replica
 binlogviz analyze --host db.internal:3307 --user replica --start-file binlog.000041 --start-pos 12345
 binlogviz analyze --host db.internal --user replica --start-gtid '3e11fa47-71ca-11e1-9e33-c80aa9429562:1-5'
 binlogviz analyze --host mariadb.internal --user replica --start-gtid '0-1-300'
+binlogviz analyze --defaults-file ~/.binlogviz.my.cnf
+binlogviz flashback --defaults-file ~/.binlogviz.my.cnf --start-file binlog.000041
+binlogviz redo --defaults-file ~/.binlogviz.my.cnf --defaults-group-suffix _mtls
 ```
 
 The client registers as a pseudo-replica (`COM_BINLOG_DUMP`, or `COM_BINLOG_DUMP_GTID` for MySQL GTID start and `@slave_connect_state` for MariaDB) and streams each event through the same byte-level checks as file input. The account needs `REPLICATION SLAVE` and `REPLICATION CLIENT`.
 
 The read is bounded: at connect time the client snapshots `SHOW BINARY LOGS` and stops at the end of the last listed file. Events written after the probe, and a server rotation past the probed list, are excluded rather than racing the report. With no start selector the dump covers the server's whole retained history from its first binlog. `--start-file` must be in the probed list (a purged name fails `input` with `reason: start_file`) and `--start-pos` must not exceed its probed size (`usage`). `--start-gtid` means "the set already consumed": the stream begins at the first transaction after it; a bare `uuid:N` expands to `uuid:1-N`. The GTID set's format selects the wire flavor — MySQL `uuid:intervals` and MariaDB `domain-server-seq` need no `--flavor` flag.
 
-`--user` defaults to the OS login name. Use `--password` or `BINLOGVIZ_MYSQL_PASSWORD` to supply the password. The flag takes precedence. The environment variable keeps the password out of the command line. BinlogViz generates a cryptographically random pseudo-replica ID when `--server-id` is omitted.
+The OS login name is the default account. Set `BINLOGVIZ_MYSQL_PASSWORD` or use an option file to keep the password out of the command line. BinlogViz generates a cryptographically random pseudo-replica ID when `--server-id` is omitted.
 
 `analyze`, `flashback`, and `redo` share the same TLS options.
 
@@ -132,6 +135,42 @@ binlogviz analyze --host mysql.example.com --user replica \
   --ssl-cert client-cert.pem --ssl-key client-key.pem
 ```
 
+#### Connection settings from an option file
+
+`--defaults-file FILE` loads remote connection settings from the named MySQL client option file. BinlogViz reads `~/.my.cnf` or `/etc/my.cnf` only when you name that file explicitly. The flag selects remote mode, and a `host` entry can supply the server address.
+
+```ini
+[client]
+host = db.internal
+port = 3307
+user = replica
+password = "s3cret#not-a-comment"
+
+[binlogviz]
+ssl-mode = verify_ca
+ssl-ca = /etc/ssl/certs/db-ca.pem
+
+[binlogviz_mtls]
+ssl-cert = /etc/ssl/client-cert.pem
+ssl-key = /etc/ssl/client-key.pem
+```
+
+```bash
+chmod 600 ~/.binlogviz.my.cnf
+binlogviz analyze --defaults-file ~/.binlogviz.my.cnf
+```
+
+- Groups are read in this order, later values winning: `[client]`, `[binlogviz]`, then, with `--defaults-group-suffix SUFFIX`, `[clientSUFFIX]` and `[binlogvizSUFFIX]`. Group names are case-insensitive, and a later key wins inside a group.
+- Option names are case-insensitive and `_` and `-` are interchangeable (`ssl_ca` is `ssl-ca`). Supported keys are `host`, `port`, `user`, `password`, `ssl-mode`, `ssl-ca`, `ssl-cert`, and `ssl-key`.
+- Other keys are ignored in `[client]`/`[clientSUFFIX]`, so a DBA's real option file (`socket`, `pager`, `default-character-set`, …) works unchanged. In `[binlogviz]`/`[binlogvizSUFFIX]` an unknown key is a usage error (exit 3) naming the key and line; no value is ever printed.
+- `!include` and `!includedir` are refused (exit 3): the named file is read alone.
+- Use single or double quotes around values containing `#`, `;`, or leading or trailing spaces. Outside quotes, `#` and `;` start comments. After a closing quote, only whitespace or a comment may follow. The supported MySQL escapes are `\\`, `\'`, `\"`, `\n`, `\t`, `\r`, `\b`, and `\s`.
+- Explicit flags take precedence over file values. For passwords, `BINLOGVIZ_MYSQL_PASSWORD` applies only if both sources omit the password. An explicit `password=` supplies an empty password. The default user is the OS login name and the default TLS mode is `preferred`. Port precedence is `--port`, the file's `port`, the port embedded in `host`, then 3306.
+- TLS flags merge before validation, so `ssl-ca` from the file with `--ssl-mode verify_identity` on the command line works, and `--ssl-mode disabled` over a file that sets `ssl-ca` is refused (exit 3).
+- A missing or unreadable file is `input` (exit 4) with `details.reason: "defaults_file"`. A syntax or option error in it is `usage` (exit 3).
+- `--defaults-group-suffix` requires `--defaults-file`. Either flag excludes positional files, `-`, `--from-dir`, `--prefix`, `--index-file`, `--start-position`, and `--stop-position`.
+- Without `--host`, the file must supply a non-empty `host`; otherwise the run fails with the usual `remote input flags require --host` usage error.
+
 ## Flags
 
 | Flag | Default | Description |
@@ -147,9 +186,9 @@ binlogviz analyze --host mysql.example.com --user replica \
 | `--prefix` | none | Filename prefix used with `--from-dir`. Must be used with `--from-dir`. Optional `.` before the numeric suffix; a complete filename selects that file; for one file, pass the path. |
 | `--index-file` | none | Binlog index manifest inside `--from-dir` (for example `binlog.index`). Entries resolve relative to the directory and read in listed order; every entry must be an existing file inside `--from-dir` — `..`, absolute paths to elsewhere, entries whose symlink target escapes, the index listing itself, and a second spelling of one file all refuse rather than clamp or double-read. Mutually exclusive with `--prefix`. |
 | `--host` | none | Read binlog events from a live server: `host` or `host:port`. Its presence selects remote input mode. |
-| `--port` | `3306` | Server port for remote input; a port inside `--host` wins unless `--port` is passed. |
+| `--port` | `3306` | Explicit port for remote input. Takes precedence over the option file and an embedded host port. |
 | `--user` | OS login name | Replication account for remote input. |
-| `--password` | none | Account password for remote input; `BINLOGVIZ_MYSQL_PASSWORD` fills it when the flag is absent (preferred — keeps it out of the command line). Never logged or printed. |
+| `--password` | none | Account password. When omitted, use `password` from the option file or fall back to `BINLOGVIZ_MYSQL_PASSWORD`. |
 | `--server-id` | `0` = random | `server_id` the pseudo-replica registers with; a nonzero value, crypto-random when unset. |
 | `--start-file` | none | Binlog file name on the server to begin reading from; without it the read covers the server's whole retained history. |
 | `--start-pos` | `4` | Byte position in `--start-file`; requires `--start-file` and must be at least 4. |
@@ -158,6 +197,8 @@ binlogviz analyze --host mysql.example.com --user replica \
 | `--ssl-ca` | none | PEM file of trusted CA certificates for `verify_ca` and `verify_identity`. Defaults to the system root CAs. |
 | `--ssl-cert` | none | PEM client certificate for mutual TLS. Requires `--ssl-key`. |
 | `--ssl-key` | none | PEM private key for the client certificate. Requires `--ssl-cert`. |
+| `--defaults-file` | none | MySQL client option file to read connection settings from. Only this flag reads one; `~/.my.cnf` and `/etc/my.cnf` are never read implicitly. It selects remote input mode. See [Connection settings from an option file](#connection-settings-from-an-option-file). |
+| `--defaults-group-suffix` | none | Also read the `[client<suffix>]` and `[binlogviz<suffix>]` groups from `--defaults-file`, after `[client]` and `[binlogviz]`. Requires `--defaults-file`. |
 | `--format` | `text` | Report output format: `text`, `json`, `markdown` (alias `md`), `html`, `csv`, or `tsv`. |
 | `--output`, `-o` | auto | HTML output file path. Only supported with `--format html`. Default: derived cwd file on a TTY; stdout when stdout is redirected. Use `-` to force stdout. |
 | `--csv-dataset` | `tables` | Dataset written by `--format csv`/`tsv`: `tables`, `transactions`, `patterns`, or `fingerprints`. A dataset flag with any other format is a usage error (exit 3). |
@@ -247,7 +288,7 @@ binlogviz flashback verify flashback.sql | mysql --default-character-set=utf8mb4
 binlogviz flashback verify flashback.sql --format json
 ```
 
-`flashback` prints SQL that undoes the selected row changes. stdout is the script. It does not connect to a database except to read remote binlogs. Input rules match `analyze`, including remote mode: positional files, stdin `-`, `--from-dir` with `--prefix` or `--index-file`, or the replication input `--host`/`--port`/`--user`/`--password`/`--server-id`/`--start-file`/`--start-pos`/`--start-gtid`/`--ssl-mode`/`--ssl-ca`/`--ssl-cert`/`--ssl-key` (see Remote mode for the credential, TLS, and start-selector contract). A remote read is bounded by the binlog manifest captured at connection time — it never follows. Remote mode rejects positional/discovery input and the local position selectors; `--start-pos` needs `--start-file`, and `--start-gtid` is mutually exclusive with `--start-file`/`--start-pos`. A remote read that starts or ends inside a transaction undoes the delivered part; `partial_transaction` warnings mark selection splits, not window cuts. Flashback is experimental: review the generated SQL before applying it.
+`flashback` prints SQL that undoes the selected row changes. stdout is the script. It does not connect to a database except to read remote binlogs. Input rules match `analyze`, including remote mode: positional files, stdin `-`, `--from-dir` with `--prefix` or `--index-file`, or the replication input `--host`/`--port`/`--user`/`--password`/`--server-id`/`--start-file`/`--start-pos`/`--start-gtid`/`--ssl-mode`/`--ssl-ca`/`--ssl-cert`/`--ssl-key`/`--defaults-file`/`--defaults-group-suffix` (see Remote mode for the credential, TLS, start-selector, and option-file contract). A remote read is bounded by the binlog manifest captured at connection time — it never follows. Remote mode rejects positional/discovery input and the local position selectors; `--start-pos` needs `--start-file`, and `--start-gtid` is mutually exclusive with `--start-file`/`--start-pos`. A remote read that starts or ends inside a transaction undoes the delivered part; `partial_transaction` warnings mark selection splits, not window cuts. Flashback is experimental: review the generated SQL before applying it.
 
 Selectors match `analyze`: `--include-schema`, `--exclude-schema`, `--include-table`, `--exclude-table`, `--dml`, `--start`, `--end`, `--start-position`, `--stop-position` (single explicit file only), `--include-gtids`, `--exclude-gtids`, `--thread-id`, and `--where`. `--schema-file` is optional SQL (`mysqldump --no-data`, or one or more `SHOW CREATE TABLE` results, including `mysql --batch` where newlines inside the statement are `\n`) and is not a filter. When the binlog has no row metadata (MySQL 8.x `MINIMAL`, and 5.7) it also supplies the column names, the type facts, and the primary key; the script comment, stderr, and `--plan` say the key came from that file. An `ALTER` that changes the key drops it with a `schema_file_key_unmodelled` warning, and the undo falls back to matching every column. It must describe each table as it was at incident time. A plain dump needs no `USE`: the database is the `-- Host: ... Database:` header, `--schema-file-db`, or the only schema of that table in the binlog. Several `SHOW CREATE TABLE` results may share one file with no `;` between them. An ambiguous database is a warning, and that definition is not used. A `Database:` header name may contain spaces. When the binlog name is all lower case and the file has the table only under different letter case (a dump from a `lower_case_table_names=0` server for a binlog from a `lower_case_table_names=1` or `2` server), flashback uses that table, warns with the file table name, and still checks the rows against it. A mixed-case binlog name, or two file tables that differ only in case, is not folded. A DELETE becomes `INSERT` of the before-image. An INSERT becomes `DELETE` of the after-image. An UPDATE sets every column to the before-image and matches the primary key from the after-image. Order is reverse binlog order. The undo is one XA transaction and the file does not commit. `mysql --force` does not commit a prefix, and a later `BEGIN`, `START TRANSACTION`, or DDL in the same session does not either (ADR 0014). Apply needs `CREATE`, `CREATE ROUTINE`, and `ALTER ROUTINE` on `binlogviz.*`, `SELECT, INSERT, UPDATE, DELETE` on the tables the undo changes, and the stock `mysql` client. `verify` creates a new finish procedure for that run and drops it at the end. Leftover procedures are removed with `DROP DATABASE binlogviz`. Apply with `binlogviz flashback verify <file> | mysql --default-character-set=utf8mb4`. A comment names the original GTID, or `GTID unavailable`, and `file:start-position`.
 
@@ -279,7 +320,7 @@ cat mysql-bin.000123 | binlogviz redo -
 
 `redo` prints SQL that replays the selected changes in binlog order — the `2sql` direction. stdout is the script, staged until parsing and planning complete, so a refusal or a damaged file leaves nothing behind. It does not connect to a database except to read remote binlogs. Review the script and apply it yourself — to a copy for point-in-time recovery, or for selective replay and audit. Redo is experimental.
 
-Input rules match `analyze`, including remote mode: positional files, stdin `-`, `--from-dir` with `--prefix` or `--index-file`, or the replication input `--host`/`--port`/`--user`/`--password`/`--server-id`/`--start-file`/`--start-pos`/`--start-gtid`/`--ssl-mode`/`--ssl-ca`/`--ssl-cert`/`--ssl-key`. A remote read is bounded by the binlog manifest captured at connection time — it never follows. Remote mode rejects positional/discovery input and the local position selectors; `--start-pos` needs `--start-file`, and `--start-gtid` is mutually exclusive with `--start-file`/`--start-pos`. Selectors match `analyze`: `--include-schema`, `--exclude-schema`, `--include-table`, `--exclude-table`, `--dml`, `--start`, `--end`, `--start-position`, `--stop-position` (single explicit file only), `--include-gtids`, `--exclude-gtids`, `--thread-id`, and `--where`. `--schema-file` and `--schema-file-db` follow the flashback contract — the file must describe each table as it was at incident time and is not a filter.
+Input rules match `analyze`, including remote mode: positional files, stdin `-`, `--from-dir` with `--prefix` or `--index-file`, or the replication input `--host`/`--port`/`--user`/`--password`/`--server-id`/`--start-file`/`--start-pos`/`--start-gtid`/`--ssl-mode`/`--ssl-ca`/`--ssl-cert`/`--ssl-key`/`--defaults-file`/`--defaults-group-suffix`. A remote read is bounded by the binlog manifest captured at connection time — it never follows. Remote mode rejects positional/discovery input and the local position selectors; `--start-pos` needs `--start-file`, and `--start-gtid` is mutually exclusive with `--start-file`/`--start-pos`. Selectors match `analyze`: `--include-schema`, `--exclude-schema`, `--include-table`, `--exclude-table`, `--dml`, `--start`, `--end`, `--start-position`, `--stop-position` (single explicit file only), `--include-gtids`, `--exclude-gtids`, `--thread-id`, and `--where`. `--schema-file` and `--schema-file-db` follow the flashback contract — the file must describe each table as it was at incident time and is not a filter.
 
 `--where EXPR` keeps only the rows whose predicate is provably true, ANDed with the other selectors. The predicate reads the after image of an INSERT and the before image of a DELETE or an UPDATE — the same matched image, the same expression subset, three-valued result, `where_column` refusal, and partial-transaction warning as `flashback --where` above (ADR 0024). Under `binlog_row_metadata=MINIMAL` the predicate's column names resolve through `--schema-file` or parsed DDL exactly like the emitted columns do; with no resolving definition the `names` refusal still wins.
 
@@ -530,15 +571,19 @@ The command rejects these invalid combinations:
 - positional files plus `--from-dir`, `--prefix`, or `--index-file`
 - positional files plus `--host`
 - `--host` plus `--from-dir`, `--prefix`, `--index-file`, `--start-position`, or `--stop-position`
+- `--defaults-file` or `--defaults-group-suffix` plus positional files, `-`, `--from-dir`, `--prefix`, `--index-file`, `--start-position`, or `--stop-position`
+- `--defaults-group-suffix` without `--defaults-file`, or an empty `--defaults-file`
 - `--from-dir` without exactly one of `--prefix` or `--index-file`
 - `--prefix` or `--index-file` without `--from-dir`
-- `--port`, `--user`, `--password`, `--server-id`, `--start-file`, `--start-pos`, `--start-gtid`, `--ssl-mode`, `--ssl-ca`, `--ssl-cert`, or `--ssl-key` without `--host`
+- `--port`, `--user`, `--password`, `--server-id`, `--start-file`, `--start-pos`, `--start-gtid`, `--ssl-mode`, `--ssl-ca`, `--ssl-cert`, or `--ssl-key` without `--host` or a `host` in `--defaults-file`
+- no `--host` and no `host` in `--defaults-file`
+- a missing or unreadable `--defaults-file` (exit 4, `details.reason: "defaults_file"`), or a syntax error, unknown `[binlogviz]` option, `!include`/`!includedir`, or invalid value in it (exit 3)
 - `--ssl-cert` without `--ssl-key` or the reverse, and `--ssl-ca`, `--ssl-cert`, or `--ssl-key` with `--ssl-mode disabled`
 - `--start-gtid` together with `--start-file` or an explicit `--start-pos`
 - `--start-pos` without `--start-file` (`--start-file` alone is allowed; `--start-pos` defaults to `4`)
 - a `--host` with an empty host (`:3306`) or empty port (`db:`) half
 - `--start-pos` below `4`, `--port 0` or a port past `65535`, an empty `--start-gtid`, or an `--ssl-mode` other than `disabled`/`preferred`/`required`/`verify_ca`/`verify_identity`
-- no positional files and no complete discovery pair and no `--host`
+- no positional files and no complete discovery pair and no `--host` and no `--defaults-file`
 - `--snapshot-name` without `--format json`
 
 Representative failure cases:
