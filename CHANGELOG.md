@@ -4,6 +4,26 @@ This file records user-visible changes for tagged releases.
 
 ## [Unreleased]
 
+## v0.47.0
+
+Release date: 2026-12-10
+
+Highlights:
+
+- Extended the P5 fused parallel Map-Reduce engine to local `--start-position` and `--stop-position` windows, reaching **6,077.57 MB/s** (**16.8×** faster, **-99.3%** allocated bytes, **-98.8%** allocations) on `PositionWindow` while preserving exact frame boundary validation, zstd wrapper span semantics, and partial-transaction chunk replay with byte-for-byte parity across 1/2/4/8 workers.
+- Added explicit opt-in MySQL client option file support (`--defaults-file` and `--defaults-group-suffix`) across `analyze`, `flashback`, and `redo`, supporting `[client]` / `[binlogviz]` profiles and TLS/mTLS keys with `CLI flag > --defaults-file > BINLOGVIZ_MYSQL_PASSWORD` precedence and live MySQL 8.4 `REQUIRE X509` CI verification.
+- Added `.github/workflows/fuzz-nightly.yml` running all 7 repository Go fuzz targets nightly and on manual dispatch, locked by `TestFuzzNightlyWorkflowCoversEveryFuzzTarget`.
+
+Fixes:
+
+- Serialized differential `go test` package runs (`-p 1`) across `ci.yml` and `difftest-nightly.yml` and switched MariaDB's conflict-refusal GTID capture to session-local `@@last_gtid`.
+- Streamed `TestAlternatingMinuteSpillStaysBounded` directly into `Consume` to eliminate Linux `VmRSS` arena fragmentation flakes, and synced bilingual `limitations`, `analyze-behavior`, `production-readiness`, and the version-free landing page.
+
+Related notes:
+
+- [v0.47.0 release notes](docs/releases/release-notes-v0.47.0.md)
+- [v0.47.0 中文发行说明](docs/releases/release-notes-v0.47.0.zh-CN.md)
+
 ## v0.46.0
 
 Release date: 2026-12-09
