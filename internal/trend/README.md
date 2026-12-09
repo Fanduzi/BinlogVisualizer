@@ -15,7 +15,10 @@ Trend-result construction and renderer output for multi-snapshot historical revi
 | `drilldown.go` | Selects bounded pattern drilldowns for high-signal trend shifts. |
 | `text.go` | Renders human-readable trend output for terminal and file workflows, including pattern trend summaries, localized through `report.text.trend.*` i18n keys. |
 | `json.go` | Serializes stable JSON trend output for automation, including `pattern_trends`, with `schema_version` (`SchemaVersion`, ADR 0010) first. |
-| `html.go` | Renders the self-contained HTML trend report with embedded ECharts charts, a Pattern Trends section, and transaction replay evidence. Theme tokens come from `internal/report` SharedHTMLThemeCSS. |
+| `html.go` | Renders the self-contained HTML trend report with embedded ECharts charts, a Pattern Trends section, and transaction replay evidence. Theme tokens come from `internal/report` SharedHTMLThemeCSS. The page template lives in `html_template.go`, its body in `html_template_body.go`, and its script in `html_template_script.go`. |
+| `html_template.go` | The trend HTML page template, assembled from the head, the shared theme tokens, the styles, the body, and the script. |
+| `html_template_body.go` | The trend template body: series context, point deltas, table and pattern movement, findings, and transaction evidence. |
+| `html_template_script.go` | The trend template script: chart construction and the theme/render control. |
 | `*_test.go` | Covers ordering, completeness and baseline preservation, selector-aware comparability, findings, drilldowns, trusted replay diagnostics, i18n, and renderer anchors. |
 
 ## Exports
