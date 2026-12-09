@@ -40,6 +40,9 @@ func FinalizeMerged(chunks []*Analyzer) (result *model.AnalysisResult, err error
 			return nil, chunk.err
 		}
 		if err := chunk.flushTransactions(); err != nil {
+			if chunk.opts.HasGTIDSelectors() || chunk.opts.HasThreadIDSelector() {
+				return nil, ErrMergeNeedsSerial
+			}
 			return nil, err
 		}
 		if err := chunk.activity.Err(); err != nil {

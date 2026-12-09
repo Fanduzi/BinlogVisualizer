@@ -18,26 +18,32 @@ type FusedChunkSink interface {
 	SkipTransactions(count uint64)
 	SetServer(serverID uint32, version, flavor string)
 	OnGTID(ts uint32, start, end, size int64, sid string, gno int64, original, immediate uint64)
+	OnMariaDBGTID(ts uint32, start, end, size int64, domain, server uint32, sequence uint64, inside bool)
 	OnAnonymousGTID(ts uint32, start, end, size int64, original, immediate uint64)
 	OnBegin(ts uint32, start, end, size int64, threadID uint32)
 	OnCommit(ts uint32, start, end, size int64, threadID uint32)
 	OnXID(ts uint32, start, end, size int64, xid uint64)
 	OnRowsQuery(ts uint32, start, end, size int64, sql []byte)
 	OnTableMap(ts uint32, start, end, size int64, id uint16)
+	ObserveGTIDFlavor(flavor string)
+	KeepRowKeys() bool
 	OnSkippedRows()
 	OnRows(ts uint32, start, end, size int64, id uint16, op uint8, count int, status, prefix string, signed bool, ints []uint64, strs []string, fromSchema bool)
 }
 
-// FusedChunkSelection holds inclusive Unix-second bounds and the allowed row operations.
+// FusedChunkSelection holds inclusive Unix-second bounds and allowed row operations.
+// Group enables transaction-group selection in the sink.
 type FusedChunkSelection struct {
 	Start, End int64
 	OpMask     uint8
+	Group      bool
 }
 
 const (
 	fusedClosed = iota
 	fusedGTID
 	fusedOpen
+	fusedBegin
 )
 
 type fusedTable struct {
@@ -95,6 +101,15 @@ func ScanMappedChunkFused(mf *MappedFile, chunk FileChunk, schema FlashSchemaRes
 	rawEvents, ok = f.scan(chunk, &obs)
 	if !ok {
 		return 0, FormatObserver{}, false, nil
+	}
+	if f.selection.Group {
+		metadata := obs.UnmappedEvents
+		if chunk.IsFirst && rawEvents != 0 {
+			metadata++ // The format description is mapped but does not normalize.
+		}
+		if rawEvents > metadata {
+			sink.ObserveGTIDFlavor(f.flavor)
+		}
 	}
 	return rawEvents, obs, true, nil
 }
@@ -222,7 +237,7 @@ func (f *fusedChunk) event(kind replication.EventType, frame, body []byte, pos, 
 		}
 		obs.RowImageEvents++
 	default:
-		return false
+		return f.selection.Group && f.mariaEvent(kind, frame, body, ts, start, end, size, obs)
 	}
 	return true
 }
@@ -230,6 +245,9 @@ func (f *fusedChunk) event(kind replication.EventType, frame, body []byte, pos, 
 // Mixed groups need the exact transaction builder's partial-window coverage.
 func (f *fusedChunk) observeGroup(next uint8) bool {
 	if f.state == fusedClosed {
+		if f.selection.Group && !f.inside && next == fusedOpen {
+			return false
+		}
 		f.groupInside = f.inside
 		if !f.inside {
 			f.skippedTxns++
@@ -263,7 +281,7 @@ func (f *fusedChunk) gtid(kind replication.EventType, body []byte, ts uint32, st
 		return true
 	}
 	gno := int64(binary.LittleEndian.Uint64(body[at : at+8]))
-	if gno <= 0 || gno == math.MaxInt64 {
+	if gno <= 0 || gno == math.MaxInt64 || (f.selection.Group && f.flavor != "mysql") {
 		return false
 	}
 	if !f.inside {
@@ -297,7 +315,7 @@ func (f *fusedChunk) query(body []byte, ts uint32, start, end, size int64) bool 
 	thread := binary.LittleEndian.Uint32(body[:4])
 	switch string(body[schemaEnd+1:]) {
 	case "BEGIN":
-		if f.state == fusedOpen || !f.observeGroup(fusedOpen) {
+		if f.state == fusedOpen || !f.observeGroup(fusedBegin) {
 			return false
 		}
 		f.state = fusedOpen
@@ -400,7 +418,7 @@ func (f *fusedChunk) rows(kind replication.EventType, body []byte, ts uint32, st
 	}
 	selected := f.inside && table.allowed && f.selection.OpMask&(1<<op) != 0
 	key := scanKey{index: -1}
-	if selected && !write {
+	if selected && !write && (!f.selection.Group || f.sink.KeepRowKeys()) {
 		key = f.rowsKey(table)
 		if key.fallback {
 			return false

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -485,10 +486,13 @@ func TestMapReduceCorruptSemantics(t *testing.T) {
 
 func assertMapReduceParity(t *testing.T, paths []string, schema string, opts analyzer.Options) {
 	t.Helper()
-	want, wantErr := mapReduceOracleJSON(t, paths, schema, 0, opts)
+	want, wantStderr, wantErr := mapReduceOracleOutput(t, paths, schema, 0, opts)
 	for _, workers := range []int{1, 2, 4, 8} {
-		got, gotErr := mapReduceOracleJSON(t, paths, schema, workers, opts)
+		got, stderr, gotErr := mapReduceOracleOutput(t, paths, schema, workers, opts)
 		assertMapReduceJSON(t, workers, want, wantErr, got, gotErr)
+		if stderr != wantStderr {
+			t.Fatalf("workers %d stderr %q, want %q", workers, stderr, wantStderr)
+		}
 	}
 }
 
@@ -517,6 +521,12 @@ func setMapReduceTestThresholds(t *testing.T, minBytes int64) {
 
 func mapReduceOracleJSON(t *testing.T, paths []string, schema string, workers int, opts analyzer.Options) (string, error) {
 	t.Helper()
+	out, _, err := mapReduceOracleOutput(t, paths, schema, workers, opts)
+	return out, err
+}
+
+func mapReduceOracleOutput(t *testing.T, paths []string, schema string, workers int, opts analyzer.Options) (string, string, error) {
+	t.Helper()
 	savedMin, savedChunk := mapReduceMinBytes, mapReduceMinChunkBytes
 	defer func() { mapReduceMinBytes, mapReduceMinChunkBytes = savedMin, savedChunk }()
 	if workers == 0 {
@@ -528,12 +538,12 @@ func mapReduceOracleJSON(t *testing.T, paths []string, schema string, workers in
 	p := binlog.NewParser()
 	run := testAnalysis{parser: p}
 	applySchemaCatalog(p, &run.reportOpts, &analyzeOptions{schemaSQL: schema})
-	out, _, err := captureStdoutStderrRun(t, func() error { return run.run(paths, opts, "json") })
+	out, stderr, err := captureStdoutStderrRun(t, func() error { return run.run(paths, opts, "json") })
 	if err != nil {
 		kind, details := ErrorKind(err)
 		out += string(clierr.JSONLine(kind, ExitCode(err), err.Error(), details))
 	}
-	return out, err
+	return out, stderr, err
 }
 
 type fixtureSelection struct {
@@ -570,4 +580,206 @@ func mapReduceFixtureSelection(t testing.TB, path string) fixtureSelection {
 		t.Fatalf("fixture is missing selector evidence: %+v", selected)
 	}
 	return selected
+}
+
+// TestMapReduceFusedGroupSelectors runs the GTID and --thread-id
+// selectors through the fused chunk reader and requires byte-for-byte parity
+// with serial analysis at every worker count. The fixture's groups carry an
+// attributed thread id, so no chunk needs the exact reader.
+func TestMapReduceFusedGroupSelectors(t *testing.T) {
+	forceEnglishRuntimeOutput(t)
+	paths, _, _ := writeScaledBinlogs(t, mustFixturePath(t, "mysql-8.0.46-hot-rows-full.binlog"), 64_000, 2)
+	selection := mapReduceFixtureSelection(t, paths[0])
+	sid := strings.Split(selection.gtid, ":")[0]
+	cases := []struct {
+		name string
+		set  func(*analyzer.Options)
+	}{
+		{"gtid-include", func(o *analyzer.Options) { o.GTIDSelector = mustGTIDSelector(t, []string{selection.gtid}, nil) }},
+		{"gtid-range", func(o *analyzer.Options) { o.GTIDSelector = mustGTIDSelector(t, []string{sid + ":1-1000000"}, nil) }},
+		{"gtid-exclude", func(o *analyzer.Options) { o.GTIDSelector = mustGTIDSelector(t, nil, []string{selection.gtid}) }},
+		{"gtid-include-exclude", func(o *analyzer.Options) {
+			o.GTIDSelector = mustGTIDSelector(t, []string{sid + ":1-9999"}, []string{sid + ":1-7"})
+		}},
+		{"thread", func(o *analyzer.Options) { o.ThreadIDs = []uint32{selection.thread} }},
+		{"thread-and-gtid", func(o *analyzer.Options) {
+			o.ThreadIDs = []uint32{selection.thread}
+			o.GTIDSelector = mustGTIDSelector(t, []string{sid + ":1-9999"}, nil)
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := analyzer.DefaultOptions()
+			tc.set(&opts)
+			assertMapReduceParity(t, paths, "", opts)
+			assertFullyFused(t, paths, opts, nil)
+		})
+	}
+}
+
+func mustGTIDSelector(t *testing.T, include, exclude []string) *analyzer.GTIDSelector {
+	t.Helper()
+	selector, err := analyzer.ParseGTIDSelector(include, exclude)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return selector
+}
+
+// TestAnalyzeMapReduceFusedGroupSelectorFilters combines the group selectors
+// with the window, schema/table and DML filters and pins the exit-2 empty
+// selection messages and the matched set the report lists.
+func TestMapReduceFusedGroupSelectorFilters(t *testing.T) {
+	forceEnglishRuntimeOutput(t)
+	paths, first := timedFilterFixture(t)
+	selection := mapReduceFixtureSelection(t, paths[0])
+	sid := strings.Split(selection.gtid, ":")[0]
+	inside := []string{sid + ":1-1000000"}
+	start, end := first.Add(160*time.Second), first.Add(342*time.Second)
+	cases := []struct {
+		name string
+		set  func(*analyzer.Options)
+	}{
+		{"gtid-time", func(o *analyzer.Options) {
+			o.GTIDSelector, o.Start, o.End = mustGTIDSelector(t, inside, nil), &start, &end
+		}},
+		{"gtid-table", func(o *analyzer.Options) {
+			o.GTIDSelector, o.IncludeTables = mustGTIDSelector(t, inside, nil), []string{"aux1.heap"}
+		}},
+		{"gtid-dml", func(o *analyzer.Options) {
+			o.GTIDSelector, o.IncludeDML = mustGTIDSelector(t, inside, nil), []string{"DELETE"}
+		}},
+		{"thread-table-dml", func(o *analyzer.Options) {
+			o.ThreadIDs, o.IncludeTables, o.IncludeDML = []uint32{selection.thread}, []string{"aux1.heap"}, []string{"DELETE"}
+		}},
+		{"all", func(o *analyzer.Options) {
+			late := start.Add(time.Nanosecond)
+			o.GTIDSelector = mustGTIDSelector(t, inside, []string{selection.gtid})
+			o.ThreadIDs, o.Start, o.End = []uint32{selection.thread}, &late, &end
+			o.IncludeSchemas, o.IncludeTables, o.IncludeDML = []string{"aux1"}, []string{"aux1.heap"}, []string{"DELETE"}
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := analyzer.DefaultOptions()
+			tc.set(&opts)
+			assertMapReduceParity(t, paths, "", opts)
+		})
+	}
+	t.Run("gtid-miss", func(t *testing.T) {
+		const missing = "11111111-1111-1111-1111-111111111111:1"
+		opts := analyzer.DefaultOptions()
+		opts.GTIDSelector = mustGTIDSelector(t, []string{missing}, nil)
+		assertMapReduceParity(t, paths, "", opts)
+		setMapReduceTestThresholds(t, 1)
+		assertFusedEmptyMatch(t, paths, opts, "window matched 0 events", "--include-gtids", missing)
+	})
+	t.Run("thread-miss", func(t *testing.T) {
+		id := strconv.FormatUint(uint64(selection.thread+1), 10)
+		opts := analyzer.DefaultOptions()
+		opts.ThreadIDs = []uint32{selection.thread + 1}
+		assertMapReduceParity(t, paths, "", opts)
+		setMapReduceTestThresholds(t, 1)
+		assertFusedEmptyMatch(t, paths, opts, "window matched 0 events", "--thread-id", id)
+	})
+}
+
+func TestMapReduceGroupSelectorMatchesMariaDB(t *testing.T) {
+	forceEnglishRuntimeOutput(t)
+	for _, fixture := range []string{"mariadb-10.11.14-dml.binlog", "mariadb-11.8.9-wide-full.binlog"} {
+		t.Run(fixture, func(t *testing.T) {
+			paths := []string{mustFixturePath(t, fixture)}
+			ids := fixtureGTIDs(t, paths[0])
+			for _, exclude := range [][]string{nil, ids[:1]} {
+				opts := analyzer.DefaultOptions()
+				opts.GTIDSelector = mustGTIDSelector(t, ids, exclude)
+				assertMapReduceParity(t, paths, "", opts)
+			}
+			if strings.Contains(fixture, "wide") {
+				opts := analyzer.DefaultOptions()
+				opts.GTIDSelector = mustGTIDSelector(t, ids, nil)
+				assertFullyFused(t, paths, opts, nil)
+			}
+		})
+	}
+}
+
+// fixtureGTIDs returns the distinct transaction identities of one file.
+func fixtureGTIDs(t *testing.T, path string) []string {
+	t.Helper()
+	seen := make(map[string]struct{})
+	var out []string
+	if err := binlog.NewParser().ParseFiles([]string{path}, func(raw binlog.RawEvent) error {
+		if raw.EventType != "GTID" || raw.GTID == "" {
+			return nil
+		}
+		if _, ok := seen[raw.GTID]; !ok {
+			seen[raw.GTID] = struct{}{}
+			out = append(out, raw.GTID)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func TestMapReduceGroupSelectorsValidateExcludedWireData(t *testing.T) {
+	forceEnglishRuntimeOutput(t)
+	paths, _ := timedFilterFixture(t)
+	original := readMapReduceFixture(t, paths[0])
+	selection := mapReduceFixtureSelection(t, paths[0])
+	for _, corrupt := range []string{"crc", "json"} {
+		t.Run(corrupt, func(t *testing.T) {
+			input := []string{corruptFilteredJSONRow(t, original, corrupt == "json")}
+			for _, threadOnly := range []bool{false, true} {
+				opts := analyzer.DefaultOptions()
+				if threadOnly {
+					opts.ThreadIDs = []uint32{selection.thread + 1}
+				} else {
+					opts.GTIDSelector = mustGTIDSelector(t, nil, []string{selection.gtid})
+				}
+				if _, err := mapReduceOracleJSON(t, input, "", 0, opts); ExitCode(err) != 5 {
+					t.Fatalf("serial result: %v", err)
+				}
+				assertMapReduceParity(t, input, "", opts)
+			}
+		})
+	}
+}
+
+func TestMapReduceThreadIDDirectStatement(t *testing.T) {
+	forceEnglishRuntimeOutput(t)
+	paths := []string{mustFixturePath(t, "mysql-8.0.46-hot-rows-full.binlog")}
+	opts := analyzer.DefaultOptions()
+	opts.ThreadIDs = []uint32{15}
+	opts.GTIDSelector = mustGTIDSelector(t, fixtureGTIDs(t, paths[0])[4:5], nil)
+	out, err := mapReduceOracleJSON(t, paths, "", 0, opts)
+	if err != nil || !strings.Contains(out, "CREATE TABLE shop.counters") {
+		t.Fatalf("serial did not retain the direct statement: %v", err)
+	}
+	assertMapReduceParity(t, paths, "", opts)
+
+	tp := loadSyntheticTemplate(t)
+	mixed := filepath.Join(t.TempDir(), "mixed.binlog")
+	writeSyntheticFile(t, mixed, func(emit func([]byte)) {
+		const txn = 14 // The template gives this transaction thread id 15.
+		emit(tp.event(0, txn, txn))
+		emit(tp.event(1, txn, txn))
+		query := tp.event(1, txn, txn)
+		query = append(query[:len(query)-len("BEGIN")-4], "UPDATE shop.counters SET n = 2"...)
+		query = append(query, 0, 0, 0, 0)
+		binary.LittleEndian.PutUint32(query[9:], uint32(len(query)))
+		emit(query)
+		for _, kind := range []int{2, 3, 4} {
+			emit(tp.event(kind, txn, txn))
+		}
+	})
+	paths = append(paths, mixed)
+	opts.GTIDSelector = nil
+	_, stderr, err := mapReduceOracleOutput(t, paths, "", 0, opts)
+	if err != nil || !strings.Contains(stderr, binlog.StatementOrMixedWarning) {
+		t.Fatalf("serial mixed input: %v, stderr %q", err, stderr)
+	}
+	assertMapReduceParity(t, paths, "", opts)
 }
