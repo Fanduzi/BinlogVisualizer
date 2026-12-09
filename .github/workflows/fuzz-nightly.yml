@@ -1,0 +1,52 @@
+name: fuzz nightly
+
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+    inputs:
+      fuzztime:
+        description: Fuzz duration per target (for example, 30s or 2m)
+        required: false
+        type: string
+        default: '30s'
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    name: fuzz
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - name: Run Go fuzz targets
+        shell: bash
+        env:
+          FUZZTIME: ${{ inputs.fuzztime || '30s' }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$FUZZTIME" =~ ^[0-9]+(s|m)$ ]]; then
+            echo 'fuzztime must be a whole number followed by s or m' >&2
+            exit 1
+          fi
+          go test -count=1 -run=^$ -fuzz=^FuzzReadIndexFilePaths$ -fuzztime="${FUZZTIME}" ./cmd/binlogviz
+          go test -count=1 -run=^$ -fuzz=^FuzzFingerprintLiteralTupleParity$ -fuzztime="${FUZZTIME}" ./internal/analyzer
+          go test -count=1 -run=^$ -fuzz=^FuzzBinlogParse$ -fuzztime="${FUZZTIME}" ./internal/binlog
+          go test -count=1 -run=^$ -fuzz=^FuzzRemoteEventFrame$ -fuzztime="${FUZZTIME}" ./internal/binlog
+          go test -count=1 -run=^$ -fuzz=^FuzzDDLReferences$ -fuzztime="${FUZZTIME}" ./internal/flashback
+          go test -count=1 -run=^$ -fuzz=^FuzzCompileWhere$ -fuzztime="${FUZZTIME}" ./internal/mysqlexpr
+          go test -count=1 -run=^$ -fuzz=^FuzzParseStartGTID$ -fuzztime="${FUZZTIME}" ./internal/remote
+      - name: Upload fuzz crashers
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: fuzz-crashers
+          path: '**/testdata/fuzz/**'
+          if-no-files-found: ignore
+          retention-days: 14
