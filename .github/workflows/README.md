@@ -7,6 +7,7 @@
 | `ci.yml` | Runs on pushes to `main`, pull requests, and release workflow calls. Runs Go tests on Linux and macOS, checks GoReleaser, smoke-tests a packaged archive, runs vet and race tests, and checks landing-page overflow and release-prep. Runs MySQL 8.0, pinned 8.4.13, and pinned 9.7.4 flashback apply round trips and guard SQL integration tests, MySQL 8.4 strict remote TLS e2e (`verify_ca`, `verify_identity`, and `REQUIRE X509` mutual TLS), MariaDB 10.11 and 11.8 atomic flashback apply and live `analyze --host`, `--start-gtid`, and `flashback --host` e2e tests, MySQL 5.7.44 compatibility tests, and differential tests on MySQL 8.0 and 8.4 and MariaDB 11.8.10. The database e2e and differential jobs fail on skips or missing required passes. |
 | `lint.yml` | Runs on pushes to `main` and pull requests. Checks for new golangci-lint findings, enforces the codehealth baseline and checks that generated files match their generators. |
 | `difftest-nightly.yml` | Runs the expanded differential corpus on MySQL 8.0 and 8.4 and MariaDB 11.8.10 every night and on manual dispatch. |
+| `fuzz-nightly.yml` | Runs every Go fuzz target for 30 seconds on Ubuntu every night and on manual dispatch, with an optional `fuzztime` input. Uploads crasher files when a run fails. |
 | `release.yml` | Runs on `v*` tags and on manual dispatch. Builds and smoke-tests archives after reusable CI and release-prep pass. Checks Homebrew tap write access. Tag runs publish the archives, checksums, and bilingual notes to GitHub Releases and synchronize the Homebrew cask. |
 
 ## Notes
@@ -21,6 +22,14 @@
 - Use manual `release.yml` runs to validate the pipeline before cutting a tag. Manual runs exercise the release-prep self-test and the same Homebrew tap write check as tag runs. Official publishing requires a `v*` tag ref.
 - Cloudflare Pages is an external GitHub integration, not a repository workflow. A successful deployment check on the release-preparation commit publishes `docs/landing/index.html` to `https://binlogviz.pages.dev`.
 - GitHub Release publishing and Homebrew tap synchronization cannot be atomic across repositories. Before publishing, the workflow validates the tap token's real write access by creating and deleting a temporary branch ref; if the later tap push still fails, rerun the failed job instead of moving or recreating the tag.
+- `fuzz-nightly.yml` runs at 03:17 UTC and on manual dispatch. The optional `fuzztime` input defaults to `30s` per target and accepts a whole number followed by `s` or `m`. A crasher stops the run. On failure, the workflow collects files under `testdata/fuzz` across packages in the `fuzz-crashers` artifact and retains it for 14 days.
+  - `./cmd/binlogviz`: `FuzzReadIndexFilePaths`
+  - `./internal/analyzer`: `FuzzFingerprintLiteralTupleParity`
+  - `./internal/binlog`: `FuzzBinlogParse`, `FuzzRemoteEventFrame`
+  - `./internal/flashback`: `FuzzDDLReferences`
+  - `./internal/mysqlexpr`: `FuzzCompileWhere`
+  - `./internal/remote`: `FuzzParseStartGTID`
+- `TestFuzzNightlyWorkflowCoversEveryFuzzTarget` fails `go test ./...` when a fuzz target lacks a nightly command for its package or a command names a target that no longer exists.
 
 ## Release Checklist
 
