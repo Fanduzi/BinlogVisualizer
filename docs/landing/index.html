@@ -1022,12 +1022,12 @@ validate one file, widen to an incident window, undo the rows that should not ha
               <div class="card">
                 <div class="card-icon">🗂</div>
                 <h3 data-i18n="workflows.cards.single.title">Validate one file quickly</h3>
-                <p data-i18n="workflows.cards.single.desc">Start with a local file or stdin. Analyze, flashback, and redo also support read-only <code>--host</code> dumps, with strict TLS (<code>verify_ca</code> or <code>verify_identity</code>) and mutual TLS (mTLS).</p>
+                <p data-i18n="workflows.cards.single.desc">Start with a local file or stdin. Analyze, flashback, and redo also read live servers via <code>--host</code> or <code>--defaults-file</code> (<code>.my.cnf</code>), with strict TLS (<code>verify_ca</code> or <code>verify_identity</code>) and mutual TLS (mTLS).</p>
               </div>
               <div class="card">
                 <div class="card-icon">⏱</div>
                 <h3 data-i18n="workflows.cards.window.title">Constrain the incident window</h3>
-                <p data-i18n="workflows.cards.window.desc">Filter by time, schema, table, DML, GTID, or thread ID during parallel fused analysis of local files.</p>
+                <p data-i18n="workflows.cards.window.desc">Filter by time, position, schema, table, DML, GTID, or thread ID during parallel fused analysis of local files.</p>
               </div>
               <div class="card">
                 <div class="card-icon">📄</div>
@@ -1367,8 +1367,8 @@ Built for DBA investigation, incident review, and shareable reporting.</p>
             title: 'Start where real binlog investigations actually begin',
             sub: 'The value of BinlogViz is clearest at the moment somebody already has binlogs and needs answers fast:\nvalidate one file, widen to an incident window, undo the rows that should not have been written, then export something a teammate can read without replaying the whole investigation.',
             cards: {
-              single: { title: 'Validate one file quickly', desc: 'Start with a local file or stdin. Analyze, flashback, and redo also support read-only <code>--host</code> dumps, with strict TLS (<code>verify_ca</code> or <code>verify_identity</code>) and mutual TLS (mTLS).' },
-              window: { title: 'Constrain the incident window', desc: 'Filter by time, schema, table, DML, GTID, or thread ID during parallel fused analysis of local files.' },
+              single: { title: 'Validate one file quickly', desc: 'Start with a local file or stdin. Analyze, flashback, and redo also read live servers via <code>--host</code> or <code>--defaults-file</code> (<code>.my.cnf</code>), with strict TLS (<code>verify_ca</code> or <code>verify_identity</code>) and mutual TLS (mTLS).' },
+              window: { title: 'Constrain the incident window', desc: 'Filter by time, position, schema, table, DML, GTID, or thread ID during parallel fused analysis of local files.' },
               handoff: { title: 'Undo or replay the bad rows', desc: 'Print sealed, atomic SQL that reverses or replays selected INSERT, UPDATE, and DELETE row images for MySQL and MariaDB—pushing time and table filters down before row decoding so unrelated tables are skipped. You review the script and apply it yourself; the tool never connects to write.' }
             }
           },
@@ -1524,8 +1524,8 @@ Built for DBA investigation, incident review, and shareable reporting.</p>
             title: '从真实 binlog 排查最常开始的地方切入',
             sub: 'BinlogViz 的价值最清楚地体现在：你已经拿到了 binlog，现在需要尽快得到答案。\n先验证一个文件，再扩大到事故窗口，把不该写进去的行撤回来，最后导出一个不用重演调查过程也能看懂的结果。',
             cards: {
-              single: { title: '先快速验证一个文件', desc: '可从本地文件或 stdin 开始。analyze、flashback 和 redo 也支持通过 <code>--host</code> 读取只读转储，支持严格 TLS 校验（<code>verify_ca</code> 或 <code>verify_identity</code>）和双向 TLS（mTLS）。' },
-              window: { title: '收窄事故时间窗口', desc: '并行融合引擎分析本地文件时，支持按时间、库、表、DML、GTID 或线程 ID 过滤。' },
+              single: { title: '先快速验证一个文件', desc: '可从本地文件或 stdin 开始。analyze、flashback 和 redo 也支持通过 <code>--host</code> 或 <code>--defaults-file</code>（<code>.my.cnf</code>）读取在线库只读转储，支持严格 TLS 校验（<code>verify_ca</code> 或 <code>verify_identity</code>）和双向 TLS（mTLS）。' },
+              window: { title: '收窄事故时间窗口', desc: '并行融合引擎分析本地文件时，支持按时间、位置、库、表、DML、GTID 或线程 ID 过滤。' },
               handoff: { title: '撤销或重放误写的行', desc: '为 MySQL 与 MariaDB 打印密封的原子回滚或前滚 SQL，只反转或重放选中的 INSERT、UPDATE、DELETE 行镜像，并在逐行解码前先下推时间与表过滤以跳过无关表。脚本给你审、由你执行，工具本身不会连库写入。' }
             }
           },
