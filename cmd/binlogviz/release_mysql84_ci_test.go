@@ -56,6 +56,14 @@ func TestMySQL84FlashbackE2EJobCannotBeSilenced(t *testing.T) {
 		"gtid_mode=ON",
 		"binlog_checksum=CRC32",
 		"binlog_rows_query_log_events=ON",
+		"subjectAltName=IP:127.0.0.1,DNS:localhost",
+		"extendedKeyUsage=serverAuth",
+		"extendedKeyUsage=clientAuth",
+		"chown -R mysql:mysql /etc/mysql/binlogviz-tls",
+		"chmod 600 /etc/mysql/binlogviz-tls/server.key",
+		"ssl_ca=/etc/mysql/binlogviz-tls/ca.pem",
+		"ssl_cert=/etc/mysql/binlogviz-tls/server.pem",
+		"ssl_key=/etc/mysql/binlogviz-tls/server.key",
 	} {
 		if !strings.Contains(job, want) {
 			t.Fatalf("MySQL 8.4 e2e job lost %q:\n%s", want, job)
@@ -91,6 +99,38 @@ func TestMySQL84FlashbackE2ERequiresActualPass(t *testing.T) {
 	for _, name := range guardOnServerTests {
 		if !strings.Contains(job, name) {
 			t.Fatalf("MySQL 8.4 e2e job does not require %s", name)
+		}
+	}
+}
+
+// The remote TLS step is the only place the certificate modes meet a real
+// server, so a skip or a -run miss must fail the job that owns it.
+func TestMySQL84RemoteTLSJobRequiresActualPass(t *testing.T) {
+	_, step, found := strings.Cut(mysql84E2EJob(t), "\n      - name: Remote TLS and mTLS on MySQL 8.4\n")
+	if !found {
+		t.Fatal("MySQL 8.4 e2e is missing the remote TLS step")
+	}
+	step, _, _ = strings.Cut(step, "\n      - ")
+	if regexp.MustCompile(`(?m)^        if:`).MatchString(step) || strings.Contains(step, "|| true") || strings.Contains(step, "set +") {
+		t.Fatal("MySQL 8.4 remote TLS step must run and propagate failures")
+	}
+	for _, want := range []string{
+		`BINLOGVIZ_FLASHBACK_E2E: "1"`,
+		`BINLOGVIZ_E2E_TLS: "1"`,
+		`BINLOGVIZ_MYSQL: docker exec -i -e MYSQL_PWD=e2e84 ${{ job.services.mysql84.id }} mysql --protocol=socket -uroot`,
+		`BINLOGVIZ_E2E_TLS_CA: ${{ runner.temp }}/binlogviz-mysql84-tls/ca.pem`,
+		`BINLOGVIZ_E2E_TLS_CERT: ${{ runner.temp }}/binlogviz-mysql84-tls/client.pem`,
+		`BINLOGVIZ_E2E_TLS_KEY: ${{ runner.temp }}/binlogviz-mysql84-tls/client.key`,
+		`BINLOGVIZ_E2E_TLS_WRONG_CA: ${{ runner.temp }}/binlogviz-mysql84-tls/wrong-ca.pem`,
+		`go test -count=1 -timeout 4m -v ./cmd/binlogviz -run '^TestRemoteTLSMutualAuthMySQL84$' 2>&1 | tee "$log"`,
+		`if grep -E '^[[:space:]]*--- SKIP:' "$log"; then` + "\n" +
+			`            echo "MySQL 8.4 remote TLS e2e skipped" >&2` + "\n            exit 1",
+		`if ! grep -q -E '^--- PASS: TestRemoteTLSMutualAuthMySQL84 \(' "$log"; then` + "\n" +
+			`            echo "missing --- PASS for TestRemoteTLSMutualAuthMySQL84" >&2` + "\n            exit 1",
+		"set -euo pipefail",
+	} {
+		if !strings.Contains(step, want) {
+			t.Fatalf("MySQL 8.4 remote TLS step no longer proves real execution: missing %q", want)
 		}
 	}
 }

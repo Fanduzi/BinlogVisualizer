@@ -238,6 +238,8 @@ jobs:
         image: mariadb:10.11.20
         env:
           MARIADB_ROOT_PASSWORD: flashback
+        ports:
+          - 3311:3306
         command: >-
           --server-id=1 --log-bin=mysql-bin --binlog-format=ROW
           --binlog-row-image=FULL --binlog-row-metadata=FULL
@@ -250,6 +252,8 @@ jobs:
         image: mariadb:11.8.10
         env:
           MARIADB_ROOT_PASSWORD: flashback
+        ports:
+          - 3318:3306
         command: >-
           --server-id=1 --log-bin=mysql-bin --binlog-format=ROW
           --binlog-row-image=FULL --binlog-row-metadata=FULL
@@ -289,16 +293,16 @@ jobs:
         timeout-minutes: 22
         run: |
           set -euo pipefail
-          names='TestMariaDBCleanRoundTrip TestMariaDBPublishedScriptDoesNotCommit TestMariaDBStatementFailureRollsBack TestMariaDBPreXAFailureStaysPoisoned TestMariaDBTruncatedFileStopsImplicitly TestMariaDBCrossFlavorStop TestMariaDBGuardMismatchIsReadOnly'
+          names='TestMariaDBCleanRoundTrip TestMariaDBPublishedScriptDoesNotCommit TestMariaDBStatementFailureRollsBack TestMariaDBPreXAFailureStaysPoisoned TestMariaDBTruncatedFileStopsImplicitly TestMariaDBCrossFlavorStop TestMariaDBGuardMismatchIsReadOnly TestMariaDBRemoteDump'
           run="^(${names// /|})$"
-          for pair in "10.11:${{ job.services.mariadb1011.id }}" "11.8:${{ job.services.mariadb118.id }}"; do
-            version="${pair%%:*}"
-            id="${pair#*:}"
+          for pair in "10.11:${{ job.services.mariadb1011.id }}:${{ job.services.mariadb1011.ports[3306] }}" "11.8:${{ job.services.mariadb118.id }}:${{ job.services.mariadb118.ports[3306] }}"; do
+            IFS=: read -r version id port <<< "$pair"
             log=$(mktemp)
             echo "== MariaDB ${version}"
             BINLOGVIZ_MARIADB_E2E=1 \
             BINLOGVIZ_MARIADB_MYSQL="docker exec -i -e MYSQL_PWD=flashback ${id} mariadb --protocol=socket -uroot" \
             BINLOGVIZ_MARIADB_DATADIR_PREFIX="${id}:" \
+            BINLOGVIZ_MARIADB_REMOTE_HOST="127.0.0.1:${port}" \
               go test -count=1 -timeout 8m -v ./cmd/binlogviz -run "$run" 2>&1 | tee "$log"
             if grep -E '^[[:space:]]*--- SKIP:' "$log"; then
               echo "MariaDB ${version} e2e skipped" >&2
@@ -402,10 +406,34 @@ jobs:
         timeout-minutes: 3
         run: |
           set -euo pipefail
-          # A service container cannot pass mysqld arguments, so write the
-          # flags and restart that container. Its id is also where the tests
-          # exec their client and copy binlogs from.
-          docker exec -i "${{ job.services.mysql84.id }}" sh -c 'cat > /etc/mysql/conf.d/zz-binlogviz-e2e.cnf' <<'EOF'
+          id="${{ job.services.mysql84.id }}"
+          tls_dir="$RUNNER_TEMP/binlogviz-mysql84-tls"
+          umask 077
+          mkdir -p "$tls_dir"
+          (
+            cd "$tls_dir"
+            openssl req -new -x509 -newkey rsa:2048 -nodes -sha256 -days 2 \
+              -subj '/CN=BinlogVisualizer e2e CA' -keyout ca.key -out ca.pem
+            openssl req -new -x509 -newkey rsa:2048 -nodes -sha256 -days 2 \
+              -subj '/CN=BinlogVisualizer unrelated e2e CA' -keyout wrong-ca.key -out wrong-ca.pem
+            printf '%s\n' 'subjectAltName=IP:127.0.0.1,DNS:localhost' 'extendedKeyUsage=serverAuth' > server.ext
+            printf '%s\n' 'extendedKeyUsage=clientAuth' > client.ext
+            for leaf in server client; do
+              openssl req -new -newkey rsa:2048 -nodes -subj "/CN=binlogviz-${leaf}" \
+                -keyout "${leaf}.key" -out "${leaf}.csr"
+              openssl x509 -req -sha256 -days 2 -in "${leaf}.csr" -extfile "${leaf}.ext" \
+                -CA ca.pem -CAkey ca.key -CAcreateserial -out "${leaf}.pem"
+            done
+          )
+          docker exec "$id" mkdir -p /etc/mysql/binlogviz-tls
+          for file in ca.pem server.pem server.key; do
+            docker cp "$tls_dir/$file" "$id:/etc/mysql/binlogviz-tls/$file"
+          done
+          docker exec "$id" chown -R mysql:mysql /etc/mysql/binlogviz-tls
+          docker exec "$id" chmod 700 /etc/mysql/binlogviz-tls
+          docker exec "$id" chmod 600 /etc/mysql/binlogviz-tls/server.key
+          # Write the flags and restart the service container to load them.
+          docker exec -i "$id" sh -c 'cat > /etc/mysql/conf.d/zz-binlogviz-e2e.cnf' <<'EOF'
           [mysqld]
           server-id=1
           log_bin=mysql-bin
@@ -418,16 +446,19 @@ jobs:
           binlog_rows_query_log_events=ON
           character-set-server=utf8mb4
           collation-server=utf8mb4_0900_ai_ci
+          ssl_ca=/etc/mysql/binlogviz-tls/ca.pem
+          ssl_cert=/etc/mysql/binlogviz-tls/server.pem
+          ssl_key=/etc/mysql/binlogviz-tls/server.key
           EOF
-          docker restart "${{ job.services.mysql84.id }}"
+          docker restart "$id"
           for _ in $(seq 1 60); do
-            if docker exec -e MYSQL_PWD=e2e84 "${{ job.services.mysql84.id }}" mysql --protocol=socket -uroot --connect-timeout=5 -e 'SELECT 1' </dev/null >/dev/null 2>&1; then
+            if docker exec -e MYSQL_PWD=e2e84 "$id" mysql --protocol=socket -uroot --connect-timeout=5 -e 'SELECT 1' </dev/null >/dev/null 2>&1; then
               exit 0
             fi
             sleep 2
           done
           echo "MySQL 8.4 did not become ready within 120s" >&2
-          docker logs --tail 80 "${{ job.services.mysql84.id }}" >&2 || true
+          docker logs --tail 80 "$id" >&2 || true
           exit 1
       - name: Verify MySQL 8.4 ROW/GTID/FULL
         timeout-minutes: 2
@@ -464,6 +495,28 @@ jobs:
               exit 1
             fi
           done
+      - name: Remote TLS and mTLS on MySQL 8.4
+        timeout-minutes: 5
+        env:
+          BINLOGVIZ_FLASHBACK_E2E: "1"
+          BINLOGVIZ_E2E_TLS: "1"
+          BINLOGVIZ_MYSQL: docker exec -i -e MYSQL_PWD=e2e84 ${{ job.services.mysql84.id }} mysql --protocol=socket -uroot
+          BINLOGVIZ_E2E_TLS_CA: ${{ runner.temp }}/binlogviz-mysql84-tls/ca.pem
+          BINLOGVIZ_E2E_TLS_CERT: ${{ runner.temp }}/binlogviz-mysql84-tls/client.pem
+          BINLOGVIZ_E2E_TLS_KEY: ${{ runner.temp }}/binlogviz-mysql84-tls/client.key
+          BINLOGVIZ_E2E_TLS_WRONG_CA: ${{ runner.temp }}/binlogviz-mysql84-tls/wrong-ca.pem
+        run: |
+          set -euo pipefail
+          log=$(mktemp)
+          go test -count=1 -timeout 4m -v ./cmd/binlogviz -run '^TestRemoteTLSMutualAuthMySQL84$' 2>&1 | tee "$log"
+          if grep -E '^[[:space:]]*--- SKIP:' "$log"; then
+            echo "MySQL 8.4 remote TLS e2e skipped" >&2
+            exit 1
+          fi
+          if ! grep -q -E '^--- PASS: TestRemoteTLSMutualAuthMySQL84 \(' "$log"; then
+            echo "missing --- PASS for TestRemoteTLSMutualAuthMySQL84" >&2
+            exit 1
+          fi
       - name: Guard SQL on MySQL 8.4
         timeout-minutes: 5
         env:
