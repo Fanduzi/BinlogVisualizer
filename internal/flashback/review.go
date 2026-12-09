@@ -59,10 +59,10 @@ func (a *Planner) collectGeneratedReview() error {
 				order = append(order, key)
 			}
 			if row.Before != nil {
-				b.rev.Observe(mysqlexpr.LoggedImage{Columns: row.Columns, Values: row.Before})
+				b.rev.Observe(mysqlexpr.LoggedImage{Columns: row.Columns, Values: row.Before}, group.binds[i].roundDecimals)
 			}
 			if row.After != nil {
-				b.rev.Observe(mysqlexpr.LoggedImage{Columns: row.Columns, Values: row.After})
+				b.rev.Observe(mysqlexpr.LoggedImage{Columns: row.Columns, Values: row.After}, group.binds[i].roundDecimals)
 			}
 		}
 		return nil
@@ -87,8 +87,8 @@ func (a *Planner) collectGeneratedReview() error {
 		if !b.rev.NeedsAnyDiv() {
 			continue
 		}
-		if err := a.eachImage(key, groups, func(im mysqlexpr.LoggedImage) error {
-			b.rev.NoteDiv(im)
+		if err := a.eachImage(key, groups, func(im mysqlexpr.LoggedImage, roundDecimals bool) error {
+			b.rev.NoteDiv(im, roundDecimals)
 			return a.checkMemory()
 		}); err != nil {
 			return err
@@ -268,7 +268,7 @@ func (a *Planner) spillClashes(order []string, groups map[string]*reviewBucket) 
 	})
 }
 
-func (a *Planner) eachImage(bucketKey string, groups map[string]*reviewBucket, fn func(mysqlexpr.LoggedImage) error) error {
+func (a *Planner) eachImage(bucketKey string, groups map[string]*reviewBucket, fn func(mysqlexpr.LoggedImage, bool) error) error {
 	return a.eachFlashGroup(false, func(group *flashGroup) error {
 		for i, row := range group.rows {
 			if i >= len(group.binds) {
@@ -283,12 +283,12 @@ func (a *Planner) eachImage(bucketKey string, groups map[string]*reviewBucket, f
 				continue
 			}
 			if row.Before != nil {
-				if err := fn(mysqlexpr.LoggedImage{Columns: row.Columns, Values: row.Before}); err != nil {
+				if err := fn(mysqlexpr.LoggedImage{Columns: row.Columns, Values: row.Before}, group.binds[i].roundDecimals); err != nil {
 					return err
 				}
 			}
 			if row.After != nil {
-				if err := fn(mysqlexpr.LoggedImage{Columns: row.Columns, Values: row.After}); err != nil {
+				if err := fn(mysqlexpr.LoggedImage{Columns: row.Columns, Values: row.After}, group.binds[i].roundDecimals); err != nil {
 					return err
 				}
 			}

@@ -417,49 +417,26 @@ func (v GenVal) clone() GenVal {
 // EvalDecExprInc evaluates expr exactly as DECIMAL, with / at
 // div_precision_increment inc.
 func EvalDecExprInc(expr string, env map[string]GenVal, inc int) (DecVal, bool) {
-	if inc+1 == 0 {
-		inc = mysqlDefaultDivPrecIncrement
+	return evalDecimal(expr, env, decimalEval{inc: inc})
+}
+
+func evalDecimal(expr string, env map[string]GenVal, e decimalEval) (DecVal, bool) {
+	if e.inc == -1 {
+		e.inc = mysqlDefaultDivPrecIncrement
 	}
 	n, ok := parseExprTree(expr)
 	if !ok {
 		return DecVal{}, false
 	}
-	v, ok := n.evalDec(env, inc)
-	if !ok {
-		return DecVal{}, false
-	}
-	return v, true
+	return n.evalDec(env, e)
 }
 
-func (n *exprNode) evalDec(env map[string]GenVal, inc int) (DecVal, bool) {
+func (n *exprNode) evalDec(env map[string]GenVal, e decimalEval) (DecVal, bool) {
 	switch n.kind {
-	case exAdd:
-		left, ok := n.l.evalDec(env, inc)
-		if !ok {
-			return DecVal{}, false
-		}
-		right, ok := n.r.evalDec(env, inc)
-		if !ok {
-			return DecVal{}, false
-		}
-		return decZeroScale(applyDecAdd(left, right, n.op))
-	case exMul:
-		left, ok := n.l.evalDec(env, inc)
-		if !ok {
-			return DecVal{}, false
-		}
-		right, ok := n.r.evalDec(env, inc)
-		if !ok {
-			return DecVal{}, false
-		}
-		if n.mulOp == "/" && decIsZero(left) && right.mode == decClaim && right.n != nil && right.n.Sign() != 0 {
-			// MySQL's decimal_div returns a plain 0 for a zero dividend
-			// before it sizes the quotient.
-			return DecVal{n: new(big.Rat), scale: 0}, true
-		}
-		return decZeroScale(applyDecMul(left, right, n.mulOp, inc))
+	case exAdd, exMul:
+		return n.evalDecBinary(env, e)
 	case exUnary:
-		v, ok := n.x.evalDec(env, inc)
+		v, ok := n.x.evalDec(env, e)
 		if !ok || v.null || n.op == '+' {
 			return v, ok
 		}
@@ -477,7 +454,8 @@ func (n *exprNode) evalDec(env map[string]GenVal, inc int) (DecVal, bool) {
 		if v.intKind && !fitsSignedBigint(neg) {
 			return DecVal{}, false
 		}
-		return DecVal{n: neg, scale: v.scale, mode: v.mode, intKind: v.intKind, unsigned: v.unsigned}, true
+		v.n = neg
+		return v, true
 	case exNum:
 		i, ok := new(big.Int).SetString(n.num, 10)
 		if !ok {
@@ -511,18 +489,36 @@ func (n *exprNode) evalDec(env map[string]GenVal, inc int) (DecVal, bool) {
 		if n.quoted || !strings.EqualFold(n.name, "MOD") || n.nparts != 2 {
 			return DecVal{}, false
 		}
-		left, ok := n.args[0].evalDec(env, inc)
+		left, ok := n.args[0].evalDec(env, e)
 		if !ok {
 			return DecVal{}, false
 		}
-		right, ok := n.args[1].evalDec(env, inc)
+		right, ok := n.args[1].evalDec(env, e)
 		if !ok {
 			return DecVal{}, false
 		}
-		return decZeroScale(decIntOp(left, right, true))
+		v, ok := decIntOp(left, right, true)
+		return e.finish(v, ok, max(left.declaredScale, right.declaredScale))
 	}
 	// exArrow, exLit: not DECIMAL arithmetic.
 	return DecVal{}, false
+}
+
+func (n *exprNode) evalDecBinary(env map[string]GenVal, e decimalEval) (DecVal, bool) {
+	left, ok := n.l.evalDec(env, e)
+	if !ok {
+		return DecVal{}, false
+	}
+	right, ok := n.r.evalDec(env, e)
+	if !ok {
+		return DecVal{}, false
+	}
+	if n.kind == exAdd {
+		v, ok := applyDecAdd(left, right, n.op)
+		return e.finish(v, ok, max(left.declaredScale, right.declaredScale))
+	}
+	v, ok := applyDecMul(left, right, n.mulOp, e)
+	return e.finish(v, ok, e.mulScale(left, right, n.mulOp))
 }
 
 // evalAtom reads one atom at sc (a literal, number, call, or parenthesis)
@@ -672,8 +668,4 @@ func decZeroScale(v DecVal, ok bool) (DecVal, bool) {
 		v.scale = 0
 	}
 	return v, ok
-}
-
-func decIsZero(v DecVal) bool {
-	return !v.null && v.mode == decClaim && v.n != nil && v.n.Sign() == 0
 }

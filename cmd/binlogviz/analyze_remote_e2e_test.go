@@ -26,8 +26,8 @@ func TestAnalyzeRemoteMySQL80(t *testing.T) {
 	}
 	vars := e2eMySQL(t, "SELECT @@log_bin, @@binlog_format, @@version")
 	fields := strings.Fields(vars)
-	if len(fields) < 3 || fields[0] != "1" || fields[1] != "ROW" || !e2eMySQL80or84(fields[2]) {
-		t.Fatalf("server is not MySQL 8.0 or 8.4 with ROW binlogging: %s", vars)
+	if len(fields) < 3 || fields[0] != "1" || fields[1] != "ROW" || !e2eMySQL80plus(fields[2]) {
+		t.Fatalf("server is not MySQL 8.0 or newer with ROW binlogging: %s", vars)
 	}
 
 	e2eMySQL(t, `

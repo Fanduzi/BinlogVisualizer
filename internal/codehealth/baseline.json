@@ -16,11 +16,9 @@
   },
   "test_files": {
     "cmd/binlogviz/analyze_test.go": 842,
-    "cmd/binlogviz/flashback_test.go": 1787,
     "cmd/binlogviz/golden_test.go": 1194,
     "cmd/binlogviz/integration_test.go": 1776,
     "cmd/binlogviz/large_input_baseline_test.go": 1190,
-    "cmd/binlogviz/numeric_matrix_test.go": 1138,
     "cmd/binlogviz/trend_test.go": 823,
     "cmd/binlogviz/workflow_test.go": 3095,
     "internal/analyzer/activity_spill_test.go": 1115,

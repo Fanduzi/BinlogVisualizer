@@ -38,6 +38,15 @@ jobs:
           --health-interval=10s
           --health-timeout=5s
           --health-retries=30
+      mariadb118:
+        image: mariadb:11.8.10
+        env:
+          MARIADB_ROOT_PASSWORD: difftest
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=30
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -63,6 +72,34 @@ jobs:
           echo "8.0 service reports ${v80}; 8.4 service reports ${v84}"
           case "$v80" in 8.0.*) ;; *) echo "expected MySQL 8.0.x on 3306, got ${v80}" >&2; exit 1 ;; esac
           case "$v84" in 8.4.*) ;; *) echo "expected MySQL 8.4.x on 3307, got ${v84}" >&2; exit 1 ;; esac
+      - name: Enable and verify MariaDB 11.8 ROW/FULL/FULL binlogs
+        timeout-minutes: 3
+        env:
+          DIFFTEST_MARIADB: ${{ job.services.mariadb118.id }}
+        run: |
+          set -euo pipefail
+          docker exec -i "$DIFFTEST_MARIADB" sh -c 'cat > /etc/mysql/conf.d/zz-binlogviz-difftest.cnf' <<'EOF'
+          [mysqld]
+          server-id=1
+          log_bin=mysql-bin
+          binlog_format=ROW
+          binlog_row_image=FULL
+          binlog_row_metadata=FULL
+          EOF
+          docker restart "$DIFFTEST_MARIADB"
+          for _ in $(seq 1 60); do
+            if docker exec "$DIFFTEST_MARIADB" healthcheck.sh --connect --innodb_initialized; then
+              break
+            fi
+            sleep 2
+          done
+          line=$(docker exec -e MYSQL_PWD=difftest "$DIFFTEST_MARIADB" mariadb --no-defaults --protocol=socket -uroot -N --batch -e 'SELECT VERSION(), @@log_bin, @@binlog_format, @@binlog_row_image, @@binlog_row_metadata')
+          echo "MariaDB service: $line"
+          read -r version log_bin format row_image row_metadata <<< "$line"
+          if [[ "$version" != 11.8.*MariaDB* || "$log_bin" != 1 || "$format" != ROW || "$row_image" != FULL || "$row_metadata" != FULL ]]; then
+            echo "expected MariaDB 11.8 with ROW/FULL/FULL binlogs: $line" >&2
+            exit 1
+          fi
       - name: Nightly differential tests on MySQL 8.0
         env:
           BINLOGVIZ_DIFFTEST: "1"
@@ -100,6 +137,27 @@ jobs:
             exit 1
           fi
           for name in TestDiffMySQLExpressions TestFlashbackDiffMySQL; do
+            if ! grep -q -E "^--- PASS: ${name} \\(" "$log"; then
+              echo "missing --- PASS for ${name}" >&2
+              exit 1
+            fi
+          done
+      - name: Nightly differential tests on MariaDB 11.8
+        env:
+          BINLOGVIZ_DIFFTEST: "1"
+          BINLOGVIZ_DIFFTEST_NIGHTLY: "1"
+          BINLOGVIZ_DIFFTEST_MYSQL: docker exec -i -e MYSQL_PWD=difftest ${{ job.services.mariadb118.id }} mariadb --no-defaults --protocol=socket -uroot
+          BINLOGVIZ_DIFFTEST_DOCKER: ${{ job.services.mariadb118.id }}
+        run: |
+          set -euo pipefail
+          log=$(mktemp)
+          go test -count=1 -timeout 40m -v ./internal/mysqlexpr ./cmd/binlogviz \
+            -run '^(TestDiffMariaDBExpressions|TestFlashbackDiffMariaDB)$' 2>&1 | tee "$log"
+          if grep -E '^[[:space:]]*--- SKIP:' "$log"; then
+            echo "differential tests skipped" >&2
+            exit 1
+          fi
+          for name in TestDiffMariaDBExpressions TestFlashbackDiffMariaDB; do
             if ! grep -q -E "^--- PASS: ${name} \\(" "$log"; then
               echo "missing --- PASS for ${name}" >&2
               exit 1

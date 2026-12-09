@@ -164,10 +164,11 @@ func (a *Planner) WriteTo(w io.Writer) (int64, error) {
 // flashBind is the table definition in effect for one undo row.
 // deferCheck waits until every schema of an unqualified table has been seen.
 type flashBind struct {
-	gen         map[string]struct{}
-	cols        []mysqlexpr.SchemaCol
-	deferCheck  bool
-	fromPending bool
+	gen           map[string]struct{}
+	cols          []mysqlexpr.SchemaCol
+	deferCheck    bool
+	fromPending   bool
+	roundDecimals bool
 }
 
 type flashGroup struct {
@@ -234,6 +235,7 @@ func (a *Planner) noteFlashback(ev model.NormalizedEvent) {
 			break
 		}
 		bind.cols = res.Cols
+		bind.roundDecimals = mysqlexpr.EventDialect(ev.ServerVersion, ev.ServerFlavor, ev.SQLMode).RoundsDecimalExpressions()
 		bind.fromPending = res.Deferred
 		bind.deferCheck = res.Deferred
 		if res.Deferred {

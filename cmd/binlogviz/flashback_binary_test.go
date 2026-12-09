@@ -18,12 +18,12 @@ func TestFlashbackRoundTripMySQL80BinaryPad(t *testing.T) {
 	forceEnglishRuntimeOutput(t)
 	ver := mysqlVersion(e2eMySQL(t, "SELECT @@version"))
 	switch {
-	case e2eMySQL80or84(ver):
+	case e2eMySQL80plus(ver):
 		flashbackBinaryMySQL80(t)
 	case strings.HasPrefix(ver, "5.7"):
 		flashbackBinaryMySQL57(t)
 	default:
-		t.Fatalf("MySQL 8.0, 8.4, or 5.7 required, got %s", ver)
+		t.Fatalf("MySQL 8.0 or newer, or 5.7, required, got %s", ver)
 	}
 }
 

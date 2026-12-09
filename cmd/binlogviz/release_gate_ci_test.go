@@ -175,6 +175,62 @@ func TestNightlyDiffTestWorkflow(t *testing.T) {
 	}
 }
 
+func TestMariaDBDiffTestWorkflowsRequireActualPass(t *testing.T) {
+	for _, workflow := range []struct {
+		file, job, step string
+		nightly         bool
+	}{
+		{"ci.yml", "flashback-difftest", "Differential tests on MariaDB 11.8", false},
+		{"difftest-nightly.yml", "flashback-difftest-nightly", "Nightly differential tests on MariaDB 11.8", true},
+	} {
+		t.Run(workflow.file, func(t *testing.T) {
+			body, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", workflow.file))
+			if err != nil {
+				t.Fatal(err)
+			}
+			job := ciJob(t, string(body), workflow.job)
+			if regexp.MustCompile(`(?m)^\s+(?:- )?(?:if|continue-on-error):`).MatchString(job) {
+				t.Fatal("MariaDB difftest must run and fail the workflow on error")
+			}
+			for _, want := range []string{
+				"mariadb118:\n        image: mariadb:11.8.10\n",
+				"SELECT VERSION(), @@log_bin, @@binlog_format, @@binlog_row_image, @@binlog_row_metadata",
+				`[[ "$version" != 11.8.*MariaDB* || "$log_bin" != 1 || "$format" != ROW || "$row_image" != FULL || "$row_metadata" != FULL ]]`,
+			} {
+				if !strings.Contains(job, want) {
+					t.Fatalf("MariaDB difftest service check is missing %q", want)
+				}
+			}
+			_, tail, ok := strings.Cut(job, "      - name: "+workflow.step+"\n")
+			if !ok {
+				t.Fatalf("missing step %q", workflow.step)
+			}
+			step, _, _ := strings.Cut(tail, "\n      - ")
+			if workflow.nightly && !strings.Contains(step, `BINLOGVIZ_DIFFTEST_NIGHTLY: "1"`) {
+				t.Fatal("MariaDB nightly difftest must run the expanded corpus")
+			}
+			for _, want := range []string{
+				`BINLOGVIZ_DIFFTEST: "1"`,
+				`BINLOGVIZ_DIFFTEST_DOCKER: ${{ job.services.mariadb118.id }}`,
+				`go test -count=1`,
+				`-v ./internal/mysqlexpr ./cmd/binlogviz`,
+				`-run '^(TestDiffMariaDBExpressions|TestFlashbackDiffMariaDB)$'`,
+				`if grep -E '^[[:space:]]*--- SKIP:' "$log"; then`,
+				`for name in TestDiffMariaDBExpressions TestFlashbackDiffMariaDB; do`,
+				`if ! grep -q -E "^--- PASS: ${name} \\(" "$log"; then`,
+				"set -euo pipefail",
+			} {
+				if !strings.Contains(step, want) {
+					t.Fatalf("MariaDB difftest step is missing %q", want)
+				}
+			}
+			if strings.Count(step, "exit 1") != 2 {
+				t.Fatal("MariaDB difftest must fail on a skip or missing pass")
+			}
+		})
+	}
+}
+
 // TestReleaseWaitsForReleasePrep keeps the release-prep gate in front of the
 // build: release.yml's build job must need release-prep, and release-prep
 // must check the tag with full history (tags fetched) after its self-test.

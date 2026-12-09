@@ -502,7 +502,7 @@ func genOutcome(t *testing.T, col SchemaCol, rows []LoggedImage, meta []SchemaCo
 	}
 	review := NewStreamReview(schema)
 	for _, row := range rows {
-		review.Observe(row)
+		review.Observe(row, false)
 	}
 	review.Finish()
 	for i := 0; i < review.Len(); i++ {

@@ -58,7 +58,7 @@ func NewStreamReview(meta []SchemaCol) *StreamReview {
 }
 
 // Observe evaluates im at the default increment and discards it.
-func (r *StreamReview) Observe(im LoggedImage) {
+func (r *StreamReview) Observe(im LoggedImage, roundDecimals bool) {
 	if r == nil {
 		return
 	}
@@ -80,7 +80,7 @@ func (r *StreamReview) Observe(im LoggedImage) {
 		if c.emptyExpr || c.mismatched {
 			continue
 		}
-		switch checkGeneratedImage(c.col, mysqlDefaultDivPrecIncrement, im, env) {
+		switch checkGeneratedImage(c.col, decimalEval{inc: mysqlDefaultDivPrecIncrement, roundResults: roundDecimals}, im, env) {
 		case imageMismatch:
 			c.mismatched = true
 			c.example = exampleImage(im, r.meta)
@@ -182,7 +182,7 @@ func (r *StreamReview) NeedsAnyDiv() bool {
 }
 
 // NoteDiv evaluates increments other than the default. Order does not change the sets.
-func (r *StreamReview) NoteDiv(im LoggedImage) {
+func (r *StreamReview) NoteDiv(im LoggedImage, roundDecimals bool) {
 	if r == nil {
 		return
 	}
@@ -199,7 +199,7 @@ func (r *StreamReview) NoteDiv(im LoggedImage) {
 			if inc == mysqlDefaultDivPrecIncrement || c.inc[inc].bad {
 				continue
 			}
-			switch checkGeneratedImage(c.col, inc, im, env) {
+			switch checkGeneratedImage(c.col, decimalEval{inc: inc, roundResults: roundDecimals}, im, env) {
 			case imageMismatch:
 				c.inc[inc].bad = true
 			case imageUnknown:
@@ -305,13 +305,13 @@ func (r *StreamReview) DivIncrementFit(i int) (fit, unchecked []int) {
 	return fit, unchecked
 }
 
-func checkGeneratedImage(col SchemaCol, inc int, im LoggedImage, env map[string]GenVal) imageResult {
+func checkGeneratedImage(col SchemaCol, e decimalEval, im LoggedImage, env map[string]GenVal) imageResult {
 	lit, found := columnLit(im, col.Name)
 	if !found {
 		return imageUnknown
 	}
 	if col.base == "decimal" || integerAssign(col.base) {
-		if dec, ok := EvalDecExprInc(col.Expr, env, inc); ok {
+		if dec, ok := e.eval(col.Expr, env); ok {
 			// decOmit was parsed and must not fall through to a different
 			// arithmetic. decIntOnly is an exact product whose scale is past
 			// 30: a DECIMAL target must not claim it, and an integer target

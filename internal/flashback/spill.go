@@ -53,7 +53,7 @@ func (s *flashSpill) internBind(b flashBind) uint64 {
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	key := fmt.Sprintf("%t|%t|%t|%q|%#v", b.deferCheck, b.fromPending, b.gen != nil, names, b.cols)
+	key := fmt.Sprintf("%t|%t|%t|%t|%q|%#v", b.deferCheck, b.fromPending, b.roundDecimals, b.gen != nil, names, b.cols)
 	if id, ok := s.bindID[key]; ok {
 		return id
 	}

@@ -9,6 +9,7 @@ import (
 	"math/rand"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -22,15 +23,28 @@ import (
 // BINLOGVIZ_DIFFTEST_NIGHTLY=1 enlarges the seeded corpus.
 
 func TestDiffMySQLExpressions(t *testing.T) {
+	testDiffExpressions(t, false)
+}
+
+func TestDiffMariaDBExpressions(t *testing.T) {
+	testDiffExpressions(t, true)
+}
+
+func testDiffExpressions(t *testing.T, mariaDB bool) {
+	t.Helper()
 	if os.Getenv("BINLOGVIZ_DIFFTEST") != "1" {
-		t.Skip("set BINLOGVIZ_DIFFTEST=1 and BINLOGVIZ_DIFFTEST_MYSQL to compare expressions with MySQL")
+		t.Skip("set BINLOGVIZ_DIFFTEST=1 and BINLOGVIZ_DIFFTEST_MYSQL to compare expressions with a live server")
 	}
 	if strings.TrimSpace(os.Getenv("BINLOGVIZ_DIFFTEST_MYSQL")) == "" {
 		t.Fatal("BINLOGVIZ_DIFFTEST_MYSQL is required")
 	}
 	ver := diffMySQLMust(t, "SELECT @@version")
 	ver = strings.TrimSpace(ver)
-	if !strings.HasPrefix(ver, "8.0") && !strings.HasPrefix(ver, "8.4") {
+	if mariaDB {
+		if !strings.HasPrefix(ver, "11.8.") || !strings.Contains(ver, "MariaDB") {
+			t.Fatalf("server %q is not MariaDB 11.8", ver)
+		}
+	} else if !strings.HasPrefix(ver, "8.0") && !strings.HasPrefix(ver, "8.4") {
 		t.Fatalf("server %q is not MySQL 8.0 or 8.4", ver)
 	}
 
@@ -51,13 +65,13 @@ func TestDiffMySQLExpressions(t *testing.T) {
 					t.Fatalf("expression is unverified, category %s requires a value: %s", c.cat, c.expr)
 				}
 				if c.mustRefuse {
-					if _, _, err := selectDiff(t, c, "", ""); err == nil {
+					if _, _, err := selectDiff(t, c, "", "", mariaDB); err == nil {
 						t.Fatalf("checker refused %s but MySQL accepted it", c.expr)
 					}
 				}
 				return
 			}
-			null, text, err := selectDiff(t, c, kind, detail)
+			null, text, err := selectDiff(t, c, kind, detail, mariaDB)
 			if err != nil {
 				t.Fatalf("checker returned %s %s but MySQL rejected %s: %v", kind, detail, c.expr, err)
 			}
@@ -312,11 +326,14 @@ func normJSONEqual(a, b any) bool {
 	return bytes.Equal(aj, bj)
 }
 
-func selectDiff(t *testing.T, c diffCase, kind, detail string) (null bool, text string, err error) {
+func selectDiff(t *testing.T, c diffCase, kind, detail string, mariaDB bool) (null bool, text string, err error) {
 	t.Helper()
 	inc := c.inc
 	if c.domain != "dec" {
 		inc = 4
+	}
+	if mariaDB {
+		c = mariaDBDiffCase(c)
 	}
 	var q string
 	if c.domain == "dec" && kind == "dec" {
@@ -335,6 +352,9 @@ func selectDiff(t *testing.T, c diffCase, kind, detail string) (null bool, text 
 		}
 		expr := "(" + c.expr + ")"
 		q = fmt.Sprintf("SET NAMES utf8mb4 COLLATE utf8mb4_0900_ai_ci; SET SESSION div_precision_increment = %d; SELECT CONCAT(IF(%s IS NULL, 'N', 'V'), ':', IF(%s IS NULL, '', HEX(CAST(%s AS CHAR CHARACTER SET utf8mb4))))%s", inc, expr, expr, expr, from)
+	}
+	if mariaDB {
+		q = strings.ReplaceAll(q, "utf8mb4_0900_ai_ci", "utf8mb4_unicode_ci")
 	}
 	out, err := diffMySQL(q)
 	if err != nil {
@@ -436,8 +456,11 @@ func diffMySQLMust(t *testing.T, sql string) string {
 
 func diffMySQL(sql string) (string, error) {
 	base := strings.Fields(os.Getenv("BINLOGVIZ_DIFFTEST_MYSQL"))
+	if filepath.Base(base[0]) != "docker" {
+		base = append([]string{base[0], "--no-defaults"}, base[1:]...)
+	}
 	args := append(append([]string{}, base[1:]...), "--default-character-set=utf8mb4", "--batch", "--raw", "--skip-column-names", "--connect-timeout=10")
-	cmd := exec.Command(base[0], append([]string{"--no-defaults"}, args...)...)
+	cmd := exec.Command(base[0], args...)
 	cmd.Stdin = strings.NewReader(sql)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout

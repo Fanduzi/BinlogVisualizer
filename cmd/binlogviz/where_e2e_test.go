@@ -21,8 +21,8 @@ func TestRedoWhereReplayMySQL80(t *testing.T) {
 		t.Fatal("BINLOGVIZ_FLASHBACK_E2E requires sudo mysql or BINLOGVIZ_MYSQL")
 	}
 	ver := mysqlVersion(e2eMySQL(t, "SELECT @@version"))
-	if !e2eMySQL80or84(ver) {
-		t.Fatalf("MySQL 8.0 or 8.4 required for binlog_row_metadata=FULL, got %s", ver)
+	if !e2eMySQL80plus(ver) {
+		t.Fatalf("MySQL 8.0 or newer required for binlog_row_metadata=FULL, got %s", ver)
 	}
 	e2eMySQL(t, `
 SET GLOBAL binlog_format = 'ROW';
@@ -97,8 +97,8 @@ func TestFlashbackWhereMySQL80(t *testing.T) {
 		t.Fatal("BINLOGVIZ_FLASHBACK_E2E requires sudo mysql or BINLOGVIZ_MYSQL")
 	}
 	ver := mysqlVersion(e2eMySQL(t, "SELECT @@version"))
-	if !e2eMySQL80or84(ver) {
-		t.Fatalf("MySQL 8.0 or 8.4 required for binlog_row_metadata=FULL, got %s", ver)
+	if !e2eMySQL80plus(ver) {
+		t.Fatalf("MySQL 8.0 or newer required for binlog_row_metadata=FULL, got %s", ver)
 	}
 	e2eMySQL(t, `
 SET GLOBAL binlog_format = 'ROW';

@@ -37,7 +37,10 @@ type DecVal struct {
 	null  bool
 	n     *big.Rat
 	scale int
-	mode  uint8
+	// declaredScale is the SQL result type scale, which can differ from the
+	// digits in the decimal buffer when an intermediate value is zero.
+	declaredScale int
+	mode          uint8
 	// intKind is a signed integer type (an integer column or a BIGINT literal).
 	// + - * of two intKind values use MySQL's integer arithmetic: a result
 	// outside signed BIGINT is unverified. A DECIMAL operand clears it.
@@ -268,7 +271,7 @@ func decFromGen(v GenVal) (DecVal, bool) {
 	default:
 		return DecVal{}, false
 	}
-	return DecVal{n: new(big.Rat).Set(v.n), scale: scale}, true
+	return DecVal{n: new(big.Rat).Set(v.n), scale: scale, declaredScale: scale}, true
 }
 
 func applyDecAdd(left, right DecVal, op byte) (DecVal, bool) {
@@ -299,12 +302,15 @@ func applyDecAdd(left, right DecVal, op byte) (DecVal, bool) {
 	if intKind && !unsigned && !fitsSignedBigint(n) {
 		return DecVal{}, false
 	}
-	// The sum is exact at max(scale). MySQL does not round it here. A sum
+	if n.Sign() == 0 && (op == '-' || left.n.Sign() != right.n.Sign()) {
+		scale = 0 // Equal operands in decimal subtraction produce a plain zero.
+	}
+	// The sum is exact at max(scale). A sum
 	// that does not fit in 65 digits is unverified, not rounded down.
 	return tagIntKind(placeDec(n, scale, false), intKind, intKind && unsigned), true
 }
 
-func applyDecMul(left, right DecVal, op string, inc int) (DecVal, bool) {
+func applyDecMul(left, right DecVal, op string, e decimalEval) (DecVal, bool) {
 	if left.null || right.null {
 		return DecVal{null: true}, true
 	}
@@ -323,6 +329,9 @@ func applyDecMul(left, right DecVal, op string, inc int) (DecVal, bool) {
 		// 30 places here and again on store can carry into the stored digit.
 		scale := left.scale + right.scale
 		prod := new(big.Rat).Mul(left.n, right.n)
+		if e.roundResults && prod.Sign() == 0 {
+			scale = 0
+		}
 		intKind := left.intKind && right.intKind
 		unsigned := left.unsigned || right.unsigned
 		if intKind && unsigned && (left.n.Sign() < 0 || right.n.Sign() < 0 || !fitsUnsignedBigint(prod)) {
@@ -342,11 +351,15 @@ func applyDecMul(left, right DecVal, op string, inc int) (DecVal, bool) {
 		if left.mode != decClaim || right.mode != decClaim {
 			return DecVal{mode: decOmit}, true
 		}
-		scale := mysqlDivFrac(left.scale, right.scale, inc)
+		if left.n.Sign() == 0 {
+			return DecVal{n: new(big.Rat)}, true
+		}
+		scale := mysqlDivFrac(left.scale, right.scale, e.inc)
 		q := truncRatToScale(new(big.Rat).Quo(left.n, right.n), scale)
-		// The cut to mysqlDivFrac is MySQL's division, not a second round.
-		// A width past 30, or a quotient past 65 digits, is unverified.
-		return placeDec(q, scale, false), true
+		if e.roundResults && q.Sign() == 0 {
+			scale = 0
+		}
+		return placeDec(q, scale, e.roundResults), true
 	case "DIV":
 		return decIntOp(left, right, false)
 	case "%", "MOD":
