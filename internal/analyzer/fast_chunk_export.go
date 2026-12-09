@@ -116,6 +116,13 @@ func (f *FastChunk) finishStatements(r *ReportAggregator) {
 	}
 }
 
+func (t *fusedTxn) fileStart() int64 {
+	if t.wrapperStart != 0 {
+		return t.wrapperStart
+	}
+	return t.startPos
+}
+
 func (f *FastChunk) transaction() model.Transaction {
 	t := &f.cur
 	start, end := time.Unix(int64(t.startTS), 0), time.Unix(int64(t.endTS), 0)
@@ -124,7 +131,7 @@ func (f *FastChunk) transaction() model.Transaction {
 		OriginalCommitUs: t.original, ImmediateCommitUs: t.immediate,
 		TxnStartPath: f.path, TxnStartPos: t.startPos, ThreadID: t.threadID,
 		StartTime: start, EndTime: end, Duration: end.Sub(start), TotalRows: t.rows, EventCount: t.events,
-		BinlogBytes: t.bytes, BinlogPathStart: f.path, BinlogPathEnd: f.path, PositionStart: t.startPos, PositionEnd: t.endPos,
+		BinlogBytes: t.bytes, BinlogPathStart: f.path, BinlogPathEnd: f.path, PositionStart: t.fileStart(), PositionEnd: t.endPos,
 		Completeness: model.TransactionUnknown, Tables: f.txnTables(),
 	}
 	details := txnDetails{seq: f.seq, gtidSID: f.sid(t.sid), gtidGNO: t.gno, xidUint: t.xid, rawSQL: f.retainedQuery}
@@ -134,9 +141,9 @@ func (f *FastChunk) transaction() model.Transaction {
 	}
 	if t.startBoundary {
 		txn.Completeness = model.TransactionComplete
-		if t.startPos > 0 && t.endPos > t.startPos {
+		if t.fileStart() > 0 && t.endPos > t.fileStart() {
 			details.replay = model.TransactionReplaySpan{
-				BinlogPathStart: f.path, BinlogPathEnd: f.path, PositionStart: t.startPos, PositionEnd: t.endPos, BinlogBytes: t.bytes,
+				BinlogPathStart: f.path, BinlogPathEnd: f.path, PositionStart: t.fileStart(), PositionEnd: t.endPos, BinlogBytes: t.bytes,
 			}
 		}
 	}
