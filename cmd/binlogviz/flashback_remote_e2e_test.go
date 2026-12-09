@@ -22,8 +22,8 @@ func TestFlashbackRemoteMySQL80(t *testing.T) {
 	}
 	vars := e2eMySQL(t, "SELECT @@log_bin, @@binlog_format, @@binlog_row_metadata, @@version")
 	fields := strings.Fields(vars)
-	if len(fields) < 4 || fields[0] != "1" || fields[1] != "ROW" || fields[2] != "FULL" || !e2eMySQL80or84(fields[3]) {
-		t.Fatalf("server is not MySQL 8.0 or 8.4 with FULL metadata ROW binlogging: %s", vars)
+	if len(fields) < 4 || fields[0] != "1" || fields[1] != "ROW" || fields[2] != "FULL" || !e2eMySQL80plus(fields[3]) {
+		t.Fatalf("server is not MySQL 8.0 or newer with FULL metadata ROW binlogging: %s", vars)
 	}
 	setupRedoTable(t)
 

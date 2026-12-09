@@ -12,22 +12,23 @@ import (
 // --schema-file must make the undo usable there: named columns, the keyed
 // WHERE, and an apply that restores the rows (ADR 0030).
 func TestFlashbackMinimalMetadataMySQL80(t *testing.T) {
-	e2eMinimalMetadataUndo(t, "8.0", "8.4", "9.")
+	e2eMinimalMetadataUndo(t, e2eMySQL80plus)
 }
 
 // MySQL 5.7 has no row metadata at all, which is the same gap in a different
 // shape: the definition is the only source of names and the key.
 func TestFlashbackMinimalMetadataMySQL57(t *testing.T) {
-	e2eMinimalMetadataUndo(t, "5.7")
+	e2eMinimalMetadataUndo(t, func(version string) bool { return strings.HasPrefix(version, "5.7") })
 }
 
 // e2eBinlogPosition returns the position after the statements written so far,
 // so a later run can select what follows without selecting the DDL.
 func e2eBinlogPosition(t *testing.T, version string) string {
 	t.Helper()
-	query := "SHOW MASTER STATUS"
-	if strings.HasPrefix(version, "8.4.") {
-		query = "SHOW BINARY LOG STATUS"
+	// MySQL 8.4 and later use SHOW BINARY LOG STATUS.
+	query := "SHOW BINARY LOG STATUS"
+	if strings.HasPrefix(version, "5.7") || strings.HasPrefix(version, "8.0.") {
+		query = "SHOW MASTER STATUS"
 	}
 	out := e2eMySQL(t, query)
 	if fields := strings.Fields(out); len(fields) >= 2 {
@@ -37,34 +38,30 @@ func e2eBinlogPosition(t *testing.T, version string) string {
 	return ""
 }
 
-func e2eMySQL80or84(version string) bool {
-	return strings.HasPrefix(version, "8.0.") || strings.HasPrefix(version, "8.4.")
+// e2eMySQL80plus lists the MySQL release lines covered by these live tests.
+func e2eMySQL80plus(version string) bool {
+	return strings.HasPrefix(version, "8.0.") || strings.HasPrefix(version, "8.4.") || strings.HasPrefix(version, "9.")
 }
 
 func e2eResetBinlogs(t *testing.T, version string) {
 	t.Helper()
-	query := "RESET MASTER"
-	if strings.HasPrefix(version, "8.4.") {
-		query = "RESET BINARY LOGS AND GTIDS"
+	// The same 8.4 rename applies to RESET MASTER.
+	query := "RESET BINARY LOGS AND GTIDS"
+	if strings.HasPrefix(version, "5.7") || strings.HasPrefix(version, "8.0.") {
+		query = "RESET MASTER"
 	}
 	e2eMySQL(t, query)
 }
 
-func e2eMinimalMetadataUndo(t *testing.T, prefixes ...string) {
+func e2eMinimalMetadataUndo(t *testing.T, supported func(string) bool) {
 	t.Helper()
 	if os.Getenv("BINLOGVIZ_FLASHBACK_E2E") == "" {
 		t.Skip("set BINLOGVIZ_FLASHBACK_E2E=1 to round-trip on a local MySQL server")
 	}
 	forceEnglishRuntimeOutput(t)
 	ver := mysqlVersion(e2eMySQL(t, "SELECT @@version"))
-	wanted := false
-	for _, prefix := range prefixes {
-		if strings.HasPrefix(ver, prefix) {
-			wanted = true
-		}
-	}
-	if !wanted {
-		t.Fatalf("server %s is not one of %v", ver, prefixes)
+	if !supported(ver) {
+		t.Fatalf("unsupported server for %s: %s", t.Name(), ver)
 	}
 	hasMetadata := !strings.HasPrefix(ver, "5.7")
 

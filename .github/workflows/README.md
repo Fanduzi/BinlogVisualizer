@@ -4,9 +4,9 @@
 
 | File | Responsibility |
 |------|----------------|
-| `ci.yml` | Runs on pushes to `main`, pull requests, and release workflow calls. Runs Go tests on Linux and macOS, checks GoReleaser, smoke-tests a packaged archive, runs vet and race tests, and checks landing-page overflow and release-prep. Runs MySQL 8.0 and 8.4 flashback apply round trips and guard SQL integration tests, MariaDB 10.11 and 11.8 atomic flashback apply e2e tests, MySQL 5.7.44 compatibility tests, and MySQL 8.0 and 8.4 differential tests. The database e2e jobs fail on skips or missing required passes. |
+| `ci.yml` | Runs on pushes to `main`, pull requests, and release workflow calls. Runs Go tests on Linux and macOS, checks GoReleaser, smoke-tests a packaged archive, runs vet and race tests, and checks landing-page overflow and release-prep. Runs MySQL 8.0, pinned 8.4.13, and pinned 9.7.4 flashback apply round trips and guard SQL integration tests, MariaDB 10.11 and 11.8 atomic flashback apply e2e tests, MySQL 5.7.44 compatibility tests, and differential tests on MySQL 8.0 and 8.4 and MariaDB 11.8.10. The database e2e and differential jobs fail on skips or missing required passes. |
 | `lint.yml` | Runs on pushes to `main` and pull requests. Checks for new golangci-lint findings, enforces the codehealth baseline and checks that generated files match their generators. |
-| `difftest-nightly.yml` | Runs the expanded differential corpus on MySQL 8.0 and 8.4 every night and on manual dispatch. |
+| `difftest-nightly.yml` | Runs the expanded differential corpus on MySQL 8.0 and 8.4 and MariaDB 11.8.10 every night and on manual dispatch. |
 | `release.yml` | Runs on `v*` tags and on manual dispatch. Builds and smoke-tests archives after reusable CI and release-prep pass. Checks Homebrew tap write access. Tag runs publish the archives, checksums, and bilingual notes to GitHub Releases and synchronize the Homebrew cask. |
 
 ## Notes

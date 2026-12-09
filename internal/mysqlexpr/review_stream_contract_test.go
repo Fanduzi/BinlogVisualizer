@@ -52,7 +52,7 @@ func TestStreamReviewLifecycle(t *testing.T) {
 				t.Fatalf("generated metadata = %+v, want %+v", review.Col(0), meta[1])
 			}
 			for _, image := range tt.images {
-				review.Observe(image)
+				review.Observe(image, false)
 			}
 			review.Finish()
 			example, unknown := review.Outcome(0)
@@ -97,8 +97,8 @@ func TestStreamReviewDependencyRecordsUseCaseFoldedNames(t *testing.T) {
 	first := LoggedImage{Columns: []string{"a", "g"}, Values: []string{"1", "2"}}
 	folded := LoggedImage{Columns: []string{"A", "G"}, Values: []string{"1", "2"}}
 	review := NewStreamReview(meta)
-	review.Observe(first)
-	review.Observe(folded)
+	review.Observe(first, false)
+	review.Observe(folded, false)
 	review.Finish()
 	if !review.NeedsClash() || !review.NeedsExactClash(0) {
 		t.Fatal("verified generated column must request exact dependency checks")
@@ -137,7 +137,7 @@ func TestStreamReviewClashWriterErrorStopsBeforeNextColumn(t *testing.T) {
 	}
 	image := LoggedImage{Columns: []string{"a", "g", "h"}, Values: []string{"1", "2", "2"}}
 	review := NewStreamReview(meta)
-	review.Observe(image)
+	review.Observe(image, false)
 	review.Finish()
 	if !review.NeedsExactClash(0) || !review.NeedsExactClash(1) {
 		t.Fatal("both generated columns must need dependency records")
@@ -165,7 +165,7 @@ func TestStreamReviewUnknownImagesStillDetectDependencyClash(t *testing.T) {
 	second := LoggedImage{Columns: []string{"a", "g"}, Values: []string{"1", "3"}}
 	for _, image := range []LoggedImage{first, second} {
 		review := NewStreamReview(meta)
-		review.Observe(image)
+		review.Observe(image, false)
 		review.Finish()
 		example, unknown := review.Outcome(0)
 		if example != "" || !unknown || !review.NeedsClash() || !review.NeedsExactClash(0) || review.NeedsDiv(0) {
@@ -174,8 +174,8 @@ func TestStreamReviewUnknownImagesStillDetectDependencyClash(t *testing.T) {
 		}
 	}
 	review := NewStreamReview(meta)
-	review.Observe(first)
-	review.Observe(second)
+	review.Observe(first, false)
+	review.Observe(second, false)
 	review.Finish()
 	for _, invalid := range []int{-1, 1, 99} {
 		review.SetSawClash(invalid)
@@ -215,7 +215,7 @@ func TestStreamReviewMismatchPrecedesLaterExactClash(t *testing.T) {
 	}
 	image := LoggedImage{Columns: []string{"a", "g"}, Values: []string{"1", "3"}}
 	review := NewStreamReview(meta)
-	review.Observe(image)
+	review.Observe(image, false)
 	review.Finish()
 	want := review.Example(image)
 	if want == "" || review.NeedsClash() || review.NeedsExactClash(0) {
@@ -242,7 +242,7 @@ func TestStreamReviewDivisionSweep(t *testing.T) {
 	}
 	review := NewStreamReview(meta)
 	for _, image := range images {
-		review.Observe(image)
+		review.Observe(image, false)
 	}
 	review.Finish()
 	if !review.NeedsClash() || review.NeedsExactClash(0) || !review.NeedsDiv(0) || !review.NeedsAnyDiv() {
@@ -271,8 +271,8 @@ func TestStreamReviewDivisionSweep(t *testing.T) {
 		t.Fatalf("division dependency records = %#v, want %#v", records, wantRecords)
 	}
 	for _, image := range images {
-		review.NoteDiv(image)
-		review.NoteDiv(image)
+		review.NoteDiv(image, false)
+		review.NoteDiv(image, false)
 	}
 	review.MarkDivDone()
 	fit, unchecked := review.DivIncrementFit(0)
@@ -300,7 +300,7 @@ func TestStreamReviewClashStopsPendingDivision(t *testing.T) {
 	}
 	image := LoggedImage{Columns: []string{"a", "b", "g"}, Values: []string{"-616", "-374", "1.0000"}}
 	review := NewStreamReview(meta)
-	review.Observe(image)
+	review.Observe(image, false)
 	review.Finish()
 	if !review.NeedsDiv(0) || !review.NeedsAnyDiv() {
 		t.Fatal("default-increment mismatch must request a division sweep")
@@ -309,7 +309,7 @@ func TestStreamReviewClashStopsPendingDivision(t *testing.T) {
 	if review.NeedsDiv(0) || review.NeedsAnyDiv() {
 		t.Fatal("dependency clash must stop the pending division sweep")
 	}
-	review.NoteDiv(image)
+	review.NoteDiv(image, false)
 	review.MarkDivDone()
 	if fit, unchecked := review.DivIncrementFit(0); fit != nil || unchecked != nil {
 		t.Fatalf("clashing column produced fit %v and unchecked %v", fit, unchecked)
@@ -319,7 +319,7 @@ func TestStreamReviewClashStopsPendingDivision(t *testing.T) {
 func TestStreamReviewNilAndZeroValue(t *testing.T) {
 	image := LoggedImage{Columns: []string{"A", "a"}, Values: []string{"1", "1"}}
 	var review *StreamReview
-	review.Observe(image)
+	review.Observe(image, false)
 	review.Finish()
 	if review.NeedsClash() || review.NeedsExactClash(0) || review.NeedsDiv(0) || review.NeedsAnyDiv() {
 		t.Fatal("nil review must not need clash or division work")
@@ -327,7 +327,7 @@ func TestStreamReviewNilAndZeroValue(t *testing.T) {
 	if err := review.NoteClash(1, image, nil); err != nil {
 		t.Fatalf("nil review clash: %v", err)
 	}
-	review.NoteDiv(image)
+	review.NoteDiv(image, false)
 	review.MarkDivDone()
 	if review.Len() != 0 || review.Example(image) != "" {
 		t.Fatal("nil review must have no columns or example")
@@ -336,8 +336,8 @@ func TestStreamReviewNilAndZeroValue(t *testing.T) {
 	review.SetExactClash(0, "example", "1")
 
 	var zero StreamReview
-	zero.Observe(image)
-	zero.Observe(LoggedImage{Columns: []string{"a", "B"}, Values: []string{"1", "2"}})
+	zero.Observe(image, false)
+	zero.Observe(LoggedImage{Columns: []string{"a", "B"}, Values: []string{"1", "2"}}, false)
 	zero.Finish()
 	if zero.Len() != 0 || zero.NeedsClash() || zero.NeedsAnyDiv() {
 		t.Fatal("zero-value review must not invent generated columns")
