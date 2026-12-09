@@ -200,180 +200,6 @@ func TestMapReduceAnalyzeFiltersParity(t *testing.T) {
 	}
 }
 
-func TestAnalyzeMapReduceFusedObjectAndDMLFilters(t *testing.T) {
-	forceEnglishRuntimeOutput(t)
-	paths, _ := timedFilterFixture(t)
-	deleteOnly := []string{mustFixturePath(t, "mysql-8.4.11-minimal-delete-only.binlog")}
-	cases := []struct {
-		name string
-		set  func(*analyzer.Options)
-	}{
-		{"include-table", func(o *analyzer.Options) { o.IncludeTables = []string{" `aux1` . `heap` "} }},
-		{"include-multiple-tables", func(o *analyzer.Options) { o.IncludeTables = []string{"shop.wide", "heap"} }},
-		{"exclude-table", func(o *analyzer.Options) { o.ExcludeTables = []string{"wide"} }},
-		{"exclude-multiple-tables", func(o *analyzer.Options) { o.ExcludeTables = []string{"shop.wide", "heap"} }},
-		{"include-table-miss", func(o *analyzer.Options) { o.IncludeTables = []string{"missing"} }},
-		{"include-schema", func(o *analyzer.Options) { o.IncludeSchemas = []string{"shop"} }},
-		{"exclude-schema", func(o *analyzer.Options) { o.ExcludeSchemas = []string{"shop"} }},
-		{"exclude-takes-priority", func(o *analyzer.Options) {
-			o.IncludeSchemas, o.ExcludeTables = []string{"aux1", "shop"}, []string{"shop.wide"}
-		}},
-		{"dml-insert", func(o *analyzer.Options) { o.IncludeDML = []string{"INSERT"} }},
-		{"dml-update", func(o *analyzer.Options) { o.IncludeDML = []string{"UPDATE"} }},
-		{"dml-delete", func(o *analyzer.Options) { o.IncludeDML = []string{"DELETE"} }},
-		{"dml-update-delete", func(o *analyzer.Options) { o.IncludeDML = []string{"UPDATE", "DELETE"} }},
-		{"dml-miss", func(o *analyzer.Options) { o.IncludeDML = []string{"INSERT"} }},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			opts, input := analyzer.DefaultOptions(), paths
-			tc.set(&opts)
-			if tc.name == "dml-miss" {
-				input = deleteOnly
-			}
-			assertMapReduceParity(t, input, "", opts)
-			assertFullyFused(t, input, opts, nil)
-			switch tc.name {
-			case "include-table-miss":
-				assertFusedEmptyMatch(t, input, opts, "schema/table filter matched no events", "--include-table", "missing")
-			case "dml-miss":
-				assertFusedEmptyMatch(t, input, opts, "dml filter matched no events", "--dml", "insert")
-			}
-		})
-	}
-}
-
-func TestAnalyzeMapReduceFusedTimeWindow(t *testing.T) {
-	forceEnglishRuntimeOutput(t)
-	paths, first := timedFilterFixture(t)
-	start, end := first.Add(160*time.Second), first.Add(342*time.Second)
-	lateStart, earlyEnd := start.Add(time.Nanosecond), end.Add(-time.Nanosecond)
-	before, after := first.Add(-time.Second), first.Add(time.Hour)
-	subsecondStart, subsecondEnd := start.Add(time.Nanosecond), start.Add(2*time.Nanosecond)
-	cases := []struct {
-		name                string
-		start, end          *time.Time
-		partial, empty, mix bool
-	}{
-		{name: "strictly-inside", start: &start, end: &end},
-		{name: "start-only", start: &start},
-		{name: "end-only", end: &end},
-		{name: "partial-start", start: &lateStart, end: &end, partial: true},
-		{name: "partial-end", start: &start, end: &earlyEnd, partial: true},
-		{name: "partial-both-ends", start: &lateStart, end: &earlyEnd, partial: true},
-		{name: "before-all", end: &before, empty: true},
-		{name: "after-all", start: &after, empty: true},
-		{name: "no-integral-second", start: &subsecondStart, end: &subsecondEnd, empty: true},
-		{name: "combined", start: &lateStart, end: &earlyEnd, partial: true, mix: true},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			opts := analyzer.DefaultOptions()
-			opts.Start, opts.End = tc.start, tc.end
-			if tc.mix {
-				opts.IncludeTables, opts.IncludeDML = []string{"aux1.heap"}, []string{"DELETE"}
-			}
-			assertMapReduceParity(t, paths, "", opts)
-			if tc.partial {
-				assertTimeWindowReplay(t, paths, opts)
-			} else {
-				assertFullyFused(t, paths, opts, nil)
-			}
-			if tc.name == "after-all" {
-				assertFusedEmptyMatch(t, paths, opts, "window matched 0 events", "--start", after.Format(time.RFC3339))
-			} else if tc.empty {
-				_, err := mapReduceOracleJSON(t, paths, "", 4, opts)
-				if ExitCode(err) != 2 || !strings.Contains(err.Error(), "window matched 0 events") {
-					t.Fatalf("empty window: %v", err)
-				}
-			}
-		})
-	}
-}
-
-func assertFusedEmptyMatch(t *testing.T, paths []string, opts analyzer.Options, message string, flags ...string) {
-	t.Helper()
-	result, used, err := runAnalysisMapReduce(analysisInput{paths: paths, opts: opts}, nil, 4)
-	if err != nil || !used {
-		t.Fatalf("map-reduce: used=%t, err=%v", used, err)
-	}
-	if summary := result.result.Summary; summary.TotalEvents != 0 || !summary.StartTime.IsZero() || !summary.EndTime.IsZero() {
-		t.Fatalf("expected an empty summary, got %+v", summary)
-	}
-	args := append([]string{"--quiet", "analyze", "--format", "json", paths[0]}, flags...)
-	code, stdout, stderr := runRoot(t, args...)
-	if code != 2 || stdout != "" || strings.TrimSpace(stderr) != "Error: "+message {
-		t.Fatalf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
-	}
-}
-
-func assertTimeWindowReplay(t *testing.T, paths []string, opts analyzer.Options) {
-	t.Helper()
-	setMapReduceTestThresholds(t, 1)
-	files, maxChunks := mapAnalysisFiles(paths, 4)
-	if maxChunks == 0 {
-		t.Skip("mmap unavailable")
-	}
-	defer func() { _ = files[0].file.Close() }()
-	chunks := mapAnalysisChunks(files, maxChunks, analysisInput{opts: opts}, nil, 4)
-	replayed := 0
-	for _, chunk := range chunks {
-		if !chunk.fused {
-			replayed++
-		}
-	}
-	result, used, err := reduceMappedChunks(nil, chunks, false)
-	if err != nil || !used {
-		t.Fatalf("reduce: used=%t, err=%v", used, err)
-	}
-	if replayed < 1 || replayed > 2 || replayed == len(chunks) || result.result.Summary.PartialTransactions == 0 {
-		t.Fatalf("%d of %d chunks replayed, %d partial transactions", replayed, len(chunks), result.result.Summary.PartialTransactions)
-	}
-	assertFusedObservations(t, paths, result.rawEvents, result.observer)
-}
-
-// Each fixture copy is one mixed-table transaction. Give BEGIN, row events
-// and XID distinct seconds, and put GTID at commit time as MySQL can.
-func timedFilterFixture(t *testing.T) ([]string, time.Time) {
-	t.Helper()
-	paths, _, _ := writeScaledBinlogs(t, mustFixturePath(t, "mysql-8.4.11-wide-full.binlog"), 110_000, 1)
-	data := readMapReduceFixture(t, paths[0])
-	const first = uint32(1_792_485_700)
-	base := first - 10
-	for at := 4; at < len(data); {
-		end := at + int(binary.LittleEndian.Uint32(data[at+9:]))
-		frame := data[at:end]
-		ts := base + 1
-		switch replication.EventType(frame[4]) {
-		case replication.FORMAT_DESCRIPTION_EVENT, replication.PREVIOUS_GTIDS_EVENT:
-			at = end
-			continue
-		case replication.GTID_EVENT:
-			base += 10
-			ts = base + 2
-		case replication.QUERY_EVENT:
-			ts = base
-		case replication.XID_EVENT:
-			ts = base + 2
-		case replication.TABLE_MAP_EVENT:
-			if off := bytes.Index(frame, []byte("shop\x00\x04heap")); off >= 0 {
-				copy(frame[off:], "aux1")
-			}
-		case replication.ROWS_QUERY_EVENT:
-			if off := bytes.Index(frame, []byte("shop.heap")); off >= 0 {
-				copy(frame[off:], "aux1")
-			}
-		}
-		binary.LittleEndian.PutUint32(frame, ts)
-		stampRealBytesFrame(frame, 0, uint32(end))
-		at = end
-	}
-	if err := os.WriteFile(paths[0], data, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return paths, time.Unix(int64(first), 0).UTC()
-}
-
 func readMapReduceFixture(t *testing.T, path string) []byte {
 	t.Helper()
 	data, err := os.ReadFile(path)
@@ -533,6 +359,11 @@ func mapReduceOracleJSON(t *testing.T, paths []string, schema string, workers in
 
 func mapReduceOracleOutput(t *testing.T, paths []string, schema string, workers int, opts analyzer.Options) (string, string, error) {
 	t.Helper()
+	return mapReduceOracleFormat(t, paths, schema, workers, opts, "json")
+}
+
+func mapReduceOracleFormat(t *testing.T, paths []string, schema string, workers int, opts analyzer.Options, format string) (string, string, error) {
+	t.Helper()
 	savedMin, savedChunk := mapReduceMinBytes, mapReduceMinChunkBytes
 	defer func() { mapReduceMinBytes, mapReduceMinChunkBytes = savedMin, savedChunk }()
 	if workers == 0 {
@@ -544,7 +375,7 @@ func mapReduceOracleOutput(t *testing.T, paths []string, schema string, workers 
 	p := binlog.NewParser()
 	run := testAnalysis{parser: p}
 	applySchemaCatalog(p, &run.reportOpts, &analyzeOptions{schemaSQL: schema})
-	out, stderr, err := captureStdoutStderrRun(t, func() error { return run.run(paths, opts, "json") })
+	out, stderr, err := captureStdoutStderrRun(t, func() error { return run.run(paths, opts, format) })
 	if err != nil {
 		kind, details := ErrorKind(err)
 		out += string(clierr.JSONLine(kind, ExitCode(err), err.Error(), details))
@@ -788,4 +619,154 @@ func TestMapReduceThreadIDDirectStatement(t *testing.T) {
 		t.Fatalf("serial mixed input: %v, stderr %q", err, stderr)
 	}
 	assertMapReduceParity(t, paths, "", opts)
+}
+
+func TestAnalyzeMapReducePositionWindows(t *testing.T) {
+	forceEnglishRuntimeOutput(t)
+	paths, first := timedFilterFixture(t)
+	gtids := fixtureFramePositions(t, paths[0], replication.GTID_EVENT)
+	rows := fixtureFramePositions(t, paths[0], replication.DELETE_ROWS_EVENTv2)
+	fdeEnd := fixtureFramePositions(t, paths[0], replication.PREVIOUS_GTIDS_EVENT)[0]
+	set := mapReduceFixtureSelection(t, paths[0])
+	sid, _, _ := strings.Cut(set.gtid, ":")
+	start, end := first.Add(160*time.Second), first.Add(342*time.Second)
+	for _, tc := range []struct {
+		name        string
+		start, stop *int64
+		replay      int
+		match       string
+	}{
+		{"start", &gtids[12], nil, 0, ""},
+		{"stop", nil, &gtids[36], 0, ""},
+		{"both", &gtids[12], &gtids[36], 0, ""},
+		{"partial-start", &rows[12], nil, 1, `"partial_start"`},
+		{"partial-end", nil, &rows[36], 1, `"partial_end"`},
+		{"all-filters", &gtids[12], &gtids[36], 0, `"matched_gtid_set"`},
+		{"fde-only", int64Pointer(4), &fdeEnd, 0, "window matched 0 events"},
+		{"disjoint-time-and-position", &gtids[36], nil, 0, "window matched 0 events"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := analyzer.DefaultOptions()
+			opts.StartPosition, opts.StopPosition = tc.start, tc.stop
+			if tc.name == "all-filters" {
+				opts.Start, opts.End = &start, &end
+				opts.IncludeTables, opts.IncludeDML = []string{"aux1.heap"}, []string{"DELETE"}
+				opts.GTIDSelector = mustGTIDSelector(t, []string{sid + ":1-1000000"}, []string{set.gtid})
+				opts.ThreadIDs = []uint32{set.thread}
+			}
+			if tc.name == "disjoint-time-and-position" {
+				opts.End = &end
+			}
+			assertPositionParity(t, paths, opts, tc.match, tc.replay)
+		})
+	}
+}
+
+func TestAnalyzeMapReducePositionPayload(t *testing.T) {
+	forceEnglishRuntimeOutput(t)
+	path, _ := writeScaledCompressed(t, 85_000, "")
+	paths := []string{path}
+	gtids := fixtureFramePositions(t, path, replication.GTID_EVENT)
+	payloads := fixtureFramePositions(t, path, replication.TRANSACTION_PAYLOAD_EVENT)
+	opts := analyzer.DefaultOptions()
+	opts.StartPosition, opts.StopPosition = &gtids[15], &gtids[35]
+	t.Run("whole-wrappers", func(t *testing.T) {
+		assertPositionParity(t, paths, opts, `"effective_stop_position"`, 0)
+	})
+	opts.StartPosition = &payloads[15]
+	t.Run("start-on-wrapper", func(t *testing.T) {
+		assertPositionParity(t, paths, opts, `"partial_start"`, 1)
+	})
+}
+
+func assertPositionParity(t *testing.T, paths []string, opts analyzer.Options, match string, replay int) {
+	t.Helper()
+	for _, format := range []string{"json", "text"} {
+		want, wantStderr, wantErr := mapReduceOracleFormat(t, paths, "", 0, opts, format)
+		wantExit := 0
+		if match == "window matched 0 events" {
+			wantExit = 2
+		}
+		if ExitCode(wantErr) != wantExit || format == "json" && !strings.Contains(want, match) {
+			t.Fatalf("serial %s: expected exit %d and %q, got %v", format, wantExit, match, wantErr)
+		}
+		for _, workers := range []int{1, 2, 4, 8} {
+			got, stderr, gotErr := mapReduceOracleFormat(t, paths, "", workers, opts, format)
+			assertMapReduceJSON(t, workers, want, wantErr, got, gotErr)
+			if stderr != wantStderr {
+				t.Fatalf("%s with %d workers: stderr %q, want %q", format, workers, stderr, wantStderr)
+			}
+		}
+	}
+	setMapReduceTestThresholds(t, 1)
+	for _, workers := range []int{1, 2, 4, 8} {
+		assertPositionChunks(t, paths, opts, workers, replay)
+	}
+}
+
+func assertPositionChunks(t *testing.T, paths []string, opts analyzer.Options, workers, wantReplay int) {
+	t.Helper()
+	files, maxChunks := mapAnalysisFiles(paths, workers)
+	if maxChunks == 0 {
+		t.Skip("mmap unavailable")
+	}
+	defer func() { _ = files[0].file.Close() }()
+	positions, err := newPositionBoundaryValidator(paths, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chunks := mapAnalysisChunks(files, maxChunks, analysisInput{opts: opts}, nil, workers)
+	replay := 0
+	for _, chunk := range chunks {
+		if !chunk.fused {
+			replay++
+		}
+	}
+	result, used, err := reduceMappedChunks(nil, chunks, opts.HasGTIDSelectors() || opts.HasThreadIDSelector(), positions)
+	if err != nil || !used || replay != wantReplay || len(chunks) != workers {
+		t.Fatalf("workers %d: used=%t, chunks=%d (replayed %d, want %d), err=%v", workers, used, len(chunks), replay, wantReplay, err)
+	}
+	if result.result.MinuteTables != nil {
+		defer result.result.MinuteTables.Close()
+	}
+	assertFusedObservations(t, paths, result.rawEvents, result.observer)
+}
+
+func TestAnalyzeMapReducePositionErrors(t *testing.T) {
+	forceEnglishRuntimeOutput(t)
+	paths, _ := timedFilterFixture(t)
+	image := readMapReduceFixture(t, paths[0])
+	gtids := fixtureFramePositions(t, paths[0], replication.GTID_EVENT)
+	for _, tc := range []struct {
+		name        string
+		path        string
+		start, stop *int64
+		exit        int
+		message     string
+	}{
+		{"not-boundary", paths[0], int64Pointer(gtids[9] + 1), nil, 3, "not an exact event boundary"},
+		{"past-eof", paths[0], nil, int64Pointer(int64(len(image)) + 1), 3, "out of range"},
+		{"start-below-header", paths[0], int64Pointer(2), nil, 5, "before the first binlog event boundary"},
+		{"stop-below-header", paths[0], nil, int64Pointer(3), 5, "before the first binlog event boundary"},
+		{"crc-outside", corruptFilteredJSONRow(t, image, false), &gtids[9], nil, 5, "CRC32"},
+		{"json-outside", corruptFilteredJSONRow(t, image, true), &gtids[9], nil, 5, "JSON"},
+		{"corruption-before-boundary-check", corruptFilteredJSONRow(t, image, false), int64Pointer(gtids[9] + 1), nil, 5, "CRC32"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := analyzer.DefaultOptions()
+			opts.StartPosition, opts.StopPosition = tc.start, tc.stop
+			input := []string{tc.path}
+			_, err := mapReduceOracleJSON(t, input, "", 0, opts)
+			if ExitCode(err) != tc.exit || !strings.Contains(err.Error(), tc.message) {
+				t.Fatalf("serial error: %v, want exit %d and %q", err, tc.exit, tc.message)
+			}
+			assertMapReduceParity(t, input, "", opts)
+		})
+	}
+	for _, stop := range []string{"5", "4"} {
+		code, _, stderr := runRoot(t, "--quiet", "analyze", paths[0], "--start-position", "5", "--stop-position", stop)
+		if code != 3 || strings.TrimSpace(stderr) != "Error: --stop-position must be greater than --start-position" {
+			t.Fatalf("reversed range: exit %d, %q", code, stderr)
+		}
+	}
 }

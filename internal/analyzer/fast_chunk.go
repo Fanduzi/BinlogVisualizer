@@ -57,6 +57,9 @@ type FastChunk struct {
 
 	events, workloadEvents eventSpan
 	replay                 bool
+	startEdge, stopEdge    bool
+	trackPositions         bool
+	effStart, effStop      int64
 }
 
 type eventSpan struct {
@@ -148,6 +151,12 @@ func NewFastChunk(opts Options, binlogPath string) *FastChunk {
 	if opts.End != nil {
 		selection.End = opts.End.Unix()
 	}
+	if opts.StartPosition != nil {
+		selection.StartPosition = *opts.StartPosition
+	}
+	if opts.StopPosition != nil {
+		selection.StopPosition = *opts.StopPosition
+	}
 	for i, operation := range fusedOperations {
 		if a.filter.AllowOperation(operation) {
 			selection.OpMask |= 1 << i
@@ -156,6 +165,7 @@ func NewFastChunk(opts Options, binlogPath string) *FastChunk {
 	f := &FastChunk{
 		path: binlogPath, a: a, tableIDs: make(map[tableIdentity]uint16), lastThread: -1,
 		selection: selection, workloadOnly: opts.HasObjectFilters() || opts.HasDMLFilter(),
+		trackPositions: opts.HasPositionSelectors(),
 	}
 	if opts.HasGTIDSelectors() || opts.HasThreadIDSelector() {
 		f.group = &fusedGroupSelection{selector: opts.GTIDSelector, thread: opts.HasThreadIDSelector(), matched: !opts.HasGTIDSelectors()}
@@ -261,6 +271,9 @@ func (f *FastChunk) OnCommit(ts uint32, start, end, size int64, threadID uint32)
 	}
 	if f.group == nil || f.retainGroupEvent(ts) {
 		f.countEvent(ts)
+		if !f.cur.open {
+			f.observeEffectiveSpan(start, end)
+		}
 	}
 	if f.cur.open {
 		f.observe(ts, start, end, size)
@@ -272,6 +285,9 @@ func (f *FastChunk) OnCommit(ts uint32, start, end, size int64, threadID uint32)
 func (f *FastChunk) OnXID(ts uint32, start, end, size int64, xid uint64) {
 	if f.group == nil || f.retainGroupEvent(ts) {
 		f.countEvent(ts)
+		if !f.cur.open {
+			f.observeEffectiveSpan(start, end)
+		}
 	}
 	if f.cur.open {
 		f.cur.xid = xid
@@ -297,6 +313,9 @@ func (f *FastChunk) OnRowsQuery(ts uint32, start, end, size int64, sql []byte) {
 func (f *FastChunk) OnTableMap(ts uint32, start, end, size int64, _ uint16) {
 	if f.group == nil || f.retainGroupEvent(ts) {
 		f.countEvent(ts)
+		if !f.cur.open {
+			f.observeEffectiveSpan(start, end)
+		}
 	}
 	if f.cur.open {
 		f.observe(ts, start, end, size)
@@ -348,6 +367,31 @@ func (f *FastChunk) OnRows(ts uint32, start, end, size int64, id uint16, op uint
 
 // NeedsReplay reports whether the exact analyzer must finish this chunk.
 func (f *FastChunk) NeedsReplay() bool { return f.replay || f.cur.open }
+
+// OnPositionWindow records the --start-position/--stop-position edges this
+// chunk read, so the merge can validate them once all chunks are merged.
+func (f *FastChunk) OnPositionWindow(start, stop bool) {
+	f.startEdge, f.stopEdge = start, stop
+}
+
+// PositionEdges reports the position window edges this chunk observed.
+func (f *FastChunk) PositionEdges() (start, stop bool) { return f.startEdge, f.stopEdge }
+
+// EffectivePositions reports the retained in-window file span, zero when the
+// chunk retained no event.
+func (f *FastChunk) EffectivePositions() (start, stop int64) { return f.effStart, f.effStop }
+
+// observeEffectiveSpan records the span of the events this chunk retains, the
+// ones the serial analyzer lists as the effective selection.
+func (f *FastChunk) observeEffectiveSpan(start, end int64) {
+	if !f.trackPositions || start <= 0 || end <= start {
+		return
+	}
+	if f.effStart == 0 || start < f.effStart {
+		f.effStart = start
+	}
+	f.effStop = max(f.effStop, end)
+}
 
 func (f *FastChunk) countEvent(ts uint32) {
 	if f.events.count == 0 {
@@ -579,6 +623,9 @@ func (f *FastChunk) sid(sid uint16) string {
 }
 
 func (f *FastChunk) commit() {
+	if f.trackPositions && (f.group == nil || f.group.retained) {
+		f.observeEffectiveSpan(f.cur.startPos, f.cur.endPos)
+	}
 	if f.group != nil {
 		f.finishGroup()
 	}

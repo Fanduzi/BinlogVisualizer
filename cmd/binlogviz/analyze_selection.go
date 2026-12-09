@@ -52,6 +52,15 @@ func (v *positionBoundaryValidator) Observe(raw *binlog.RawEvent) {
 	}
 }
 
+// MergeEdges folds one chunk's observed window edges into the run's validator.
+func (v *positionBoundaryValidator) MergeEdges(start, stop bool) {
+	if v == nil {
+		return
+	}
+	v.startBoundary = v.startBoundary || start
+	v.stopBoundary = v.stopBoundary || stop
+}
+
 func (v *positionBoundaryValidator) Validate() error {
 	if v == nil {
 		return nil

@@ -16,6 +16,8 @@ type FusedChunkSink interface {
 	Selection() FusedChunkSelection
 	RegisterTable(schema, table string) (id uint16, allowed bool)
 	SkipTransactions(count uint64)
+	// OnPositionWindow reports which requested window edges this chunk read.
+	OnPositionWindow(start, stop bool)
 	SetServer(serverID uint32, version, flavor string)
 	OnGTID(ts uint32, start, end, size int64, sid string, gno int64, original, immediate uint64)
 	OnMariaDBGTID(ts uint32, start, end, size int64, domain, server uint32, sequence uint64, inside bool)
@@ -31,12 +33,15 @@ type FusedChunkSink interface {
 	OnRows(ts uint32, start, end, size int64, id uint16, op uint8, count int, status, prefix string, signed bool, ints []uint64, strs []string, fromSchema bool)
 }
 
-// FusedChunkSelection holds inclusive Unix-second bounds and allowed row operations.
+// FusedChunkSelection holds inclusive Unix-second bounds, the half-open
+// [StartPosition, StopPosition) window and allowed row operations. A zero
+// position is unset; exact boundaries are never below 4.
 // Group enables transaction-group selection in the sink.
 type FusedChunkSelection struct {
-	Start, End int64
-	OpMask     uint8
-	Group      bool
+	Start, End                  int64
+	StartPosition, StopPosition int64
+	OpMask                      uint8
+	Group                       bool
 }
 
 const (
@@ -57,29 +62,31 @@ type fusedTable struct {
 }
 
 type fusedChunk struct {
-	mf          *MappedFile
-	sink        FusedChunkSink
-	schema      FlashSchemaResolver
-	parser      *replication.BinlogParser
-	checksum    int64
-	flavor      string
-	server      uint32
-	serverSet   bool
-	selection   FusedChunkSelection
-	inside      bool
-	groupInside bool
-	skippedTxns uint64
-	state       uint8
-	generation  uint64
-	lastID      uint64
-	last        *fusedTable
-	tables      map[uint64]*fusedTable
-	schemaKeys  map[string]definitionKey
-	lastSID     [16]byte
-	sidText     string
-	sids        map[[16]byte]string
-	row         rowScanResult
-	payload     *fusedPayload
+	mf                  *MappedFile
+	sink                FusedChunkSink
+	schema              FlashSchemaResolver
+	parser              *replication.BinlogParser
+	checksum            int64
+	frameTimeEnd        int64
+	flavor              string
+	server              uint32
+	serverSet           bool
+	selection           FusedChunkSelection
+	inside              bool
+	groupInside         bool
+	skippedTxns         uint64
+	state               uint8
+	generation          uint64
+	lastID              uint64
+	last                *fusedTable
+	tables              map[uint64]*fusedTable
+	schemaKeys          map[string]definitionKey
+	lastSID             [16]byte
+	sidText             string
+	sids                map[[16]byte]string
+	row                 rowScanResult
+	payload             *fusedPayload
+	startEdge, stopEdge bool
 }
 
 // ScanMappedChunkFused walks mapped binlog frames and verifies their CRCs.
@@ -146,6 +153,8 @@ func (f *fusedChunk) frame(pos, end int64) (frame, body []byte) {
 
 func (f *fusedChunk) scan(chunk FileChunk, obs *FormatObserver) (int, bool) {
 	cursor := chunk.Start
+	f.frameTimeEnd = f.selection.End
+	positionWindow := f.selection.StartPosition != 0 || f.selection.StopPosition != 0
 	rawEvents := 0
 	for pos := chunk.Start; pos < chunk.End; {
 		frame, body := f.frame(pos, chunk.End)
@@ -158,6 +167,19 @@ func (f *fusedChunk) scan(chunk FileChunk, obs *FormatObserver) (int, bool) {
 			end = cursor + size
 		}
 		start := max(0, end-size)
+		if positionWindow {
+			// Let the exact reader handle overlapping or invalid log positions.
+			if start < cursor {
+				return 0, false
+			}
+			f.observeWindowEdges(start, end)
+			// A negative end excludes every event timestamp, including a
+			// payload's inner events, without another check in event.
+			f.frameTimeEnd = f.selection.End
+			if start < f.selection.StartPosition || (f.selection.StopPosition != 0 && start >= f.selection.StopPosition) {
+				f.frameTimeEnd = -1
+			}
+		}
 		kind := replication.EventType(frame[4])
 		if kind == replication.TRANSACTION_PAYLOAD_EVENT {
 			innerEvents, ok := f.scanPayload(body, start, end, obs)
@@ -178,6 +200,9 @@ func (f *fusedChunk) scan(chunk FileChunk, obs *FormatObserver) (int, bool) {
 	}
 	if rawEvents != 0 {
 		obs.ServerVersion = f.mf.fde.ServerVersion
+	}
+	if positionWindow {
+		f.sink.OnPositionWindow(f.startEdge, f.stopEdge)
 	}
 	return rawEvents, f.state == fusedClosed && (!chunk.IsLast || chunk.End == int64(len(f.mf.data)))
 }
@@ -202,7 +227,7 @@ func (f *fusedChunk) event(kind replication.EventType, frame, body []byte, pos, 
 	}
 
 	ts := binary.LittleEndian.Uint32(frame[:4])
-	f.inside = int64(ts) >= f.selection.Start && int64(ts) <= f.selection.End
+	f.inside = int64(ts) >= f.selection.Start && int64(ts) <= f.frameTimeEnd
 	if f.inside {
 		if f.skippedTxns != 0 {
 			f.sink.SkipTransactions(f.skippedTxns)
@@ -251,6 +276,14 @@ func (f *fusedChunk) event(kind replication.EventType, frame, body []byte, pos, 
 		return f.selection.Group && f.mariaEvent(kind, frame, body, ts, start, end, size, obs)
 	}
 	return true
+}
+
+// observeWindowEdges records the window edges the exact reader's boundary
+// validator checks: any frame edge equal to the requested one.
+func (f *fusedChunk) observeWindowEdges(start, end int64) {
+	s := f.selection
+	f.startEdge = f.startEdge || (s.StartPosition != 0 && (start == s.StartPosition || end == s.StartPosition))
+	f.stopEdge = f.stopEdge || (s.StopPosition != 0 && (start == s.StopPosition || end == s.StopPosition))
 }
 
 // Mixed groups need the exact transaction builder's partial-window coverage.

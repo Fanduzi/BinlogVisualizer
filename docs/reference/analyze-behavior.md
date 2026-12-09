@@ -76,7 +76,7 @@ The `binlogviz analyze --format json -q` subprocess measurements include process
 
 Multi-GB/s throughput assumes a warm OS page cache or fast local NVMe. Cold cloud block storage such as EBS gp3 caps throughput at the storage bandwidth. Remote `--host` dumps stream sequentially and are limited by the server and network. Stdin pipes, `--detail-store duckdb`, and `--show-rows` automatically use the streaming path. Analysis also replays through that path if a chunk boundary leaves a transaction open.
 
-Filtered runs stay on the fused parallel fast path: time-window, schema/table, and `--dml` filters, and also `--include-gtids`/`--exclude-gtids` and `--thread-id` selection, are applied inside each fused chunk, so they run at the same 3.5 GB/s class on an Apple M4 Pro instead of falling back to the streaming path. A selection that leaves a transaction group open across a chunk boundary still replays through the streaming path.
+Fused parallel chunks apply time windows, `--start-position`/`--stop-position`, schema/table and `--dml` filters, `--include-gtids`/`--exclude-gtids`, and `--thread-id` selection. Position windows still require exact event boundaries. If the window cuts through a transaction, the affected chunk replays through the streaming analyzer to report partial-transaction coverage. A transaction that stays open across a chunk boundary takes the full run through the streaming path.
 
 Zstd-compressed transactions (`TRANSACTION_PAYLOAD_EVENT` with `binlog_transaction_compression=ON`) also use the fused parallel fast path, reaching 585 MB/s in compressed wire bytes (7.25× speedup on an Apple M4 Pro) while preserving CRC32 checks and atomic fallback to the streaming reader on corrupt payloads.
 
