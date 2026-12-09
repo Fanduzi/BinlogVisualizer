@@ -22,34 +22,6 @@ import (
 // a connect failure, not a wait.
 const probeTimeout = 15 * time.Second
 
-// SSLMode is the MySQL --ssl-mode vocabulary: disabled, preferred, required.
-type SSLMode string
-
-const (
-	SSLDisabled  SSLMode = "disabled"
-	SSLPreferred SSLMode = "preferred"
-	SSLRequired  SSLMode = "required"
-)
-
-// ParseSSLMode validates a --ssl-mode value.
-func ParseSSLMode(value string) (SSLMode, error) {
-	switch SSLMode(value) {
-	case SSLDisabled, SSLPreferred, SSLRequired:
-		return SSLMode(value), nil
-	default:
-		return "", fmt.Errorf("invalid ssl-mode %q", value)
-	}
-}
-
-// tlsConfig follows MySQL semantics: REQUIRED encrypts without verifying the
-// certificate; verify modes need certificate flags this package does not have.
-func (m SSLMode) tlsConfig() *tls.Config {
-	if m == SSLRequired || m == SSLPreferred {
-		return &tls.Config{InsecureSkipVerify: true}
-	}
-	return nil
-}
-
 // StartPos is a file:pos dump start. File "" means the server's first binlog,
 // the same meaning an empty MASTER_LOG_FILE carries for a real replica.
 type StartPos struct {
@@ -66,6 +38,9 @@ type Config struct {
 	Password string
 	ServerID uint32
 	SSLMode  SSLMode
+	SSLCA    string
+	SSLCert  string
+	SSLKey   string
 	// Flavor is go-mysql's "mysql" or "mariadb". GTID start sets it from the
 	// parsed set; file:pos leaves it empty, which defaults to mysql.
 	Flavor  string
@@ -131,16 +106,18 @@ func (s *Source) Close() {
 // dump. A preferred ssl-mode retries plain only when the server reports it
 // cannot do TLS at all; any other failure is returned as-is (ADR 0021).
 func Open(ctx context.Context, cfg Config) (*Source, error) {
-	src, err := open(ctx, cfg)
+	tlsConfig, err := buildTLSConfig(cfg)
+	if err != nil {
+		return nil, &Error{Reason: ReasonTLS, Err: err}
+	}
+	src, err := open(ctx, cfg, tlsConfig)
 	if err != nil && cfg.SSLMode == SSLPreferred && isTLSCapabilityError(err) {
-		retry := cfg
-		retry.SSLMode = SSLDisabled
-		return open(ctx, retry)
+		return open(ctx, cfg, nil)
 	}
 	return src, err
 }
 
-func open(ctx context.Context, cfg Config) (*Source, error) {
+func open(ctx context.Context, cfg Config, tlsConfig *tls.Config) (*Source, error) {
 	serverID := cfg.ServerID
 	if serverID == 0 {
 		var err error
@@ -158,7 +135,7 @@ func open(ctx context.Context, cfg Config) (*Source, error) {
 		Port:      cfg.Port,
 		User:      cfg.User,
 		Password:  cfg.Password,
-		TLSConfig: cfg.SSLMode.tlsConfig(),
+		TLSConfig: tlsConfig,
 		// Raw frames feed the same checked decode as file bytes. go-mysql's
 		// own checksum verify does not mask the in-use flag of an open
 		// binlog's Format Description; event_reader.go's check does.

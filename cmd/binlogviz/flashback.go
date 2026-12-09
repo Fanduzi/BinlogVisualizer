@@ -19,7 +19,6 @@ import (
 	"binlogviz/internal/flashback"
 	"binlogviz/internal/i18n"
 	"binlogviz/internal/model"
-	"binlogviz/internal/remote"
 	"binlogviz/internal/report"
 	"binlogviz/internal/splitout"
 )
@@ -268,15 +267,7 @@ func registerFlashbackFlags(cmd *cobra.Command, opts *analyzeOptions) {
 	cmd.Flags().StringVar(&opts.splitDir, "output-dir", "", i18n.T("cmd.flashback.flag.outputDir"))
 	cmd.Flags().BoolVar(&opts.filePerTable, "file-per-table", false, i18n.T("cmd.flashback.flag.filePerTable"))
 	cmd.Flags().Int64Var(&opts.maxStmtsPerFile, "max-statements-per-file", 0, i18n.T("cmd.flashback.flag.maxStatementsPerFile"))
-	cmd.Flags().StringVar(&opts.remoteHost, "host", "", i18n.T("cmd.analyze.flag.host"))
-	cmd.Flags().Uint16Var(&opts.remotePort, "port", 3306, i18n.T("cmd.analyze.flag.port"))
-	cmd.Flags().StringVar(&opts.remoteUser, "user", "", i18n.T("cmd.analyze.flag.user"))
-	cmd.Flags().StringVar(&opts.remotePassword, "password", "", i18n.T("cmd.analyze.flag.password"))
-	cmd.Flags().Uint32Var(&opts.remoteServerID, "server-id", 0, i18n.T("cmd.analyze.flag.serverID"))
-	cmd.Flags().StringVar(&opts.remoteStartFile, "start-file", "", i18n.T("cmd.analyze.flag.startFile"))
-	cmd.Flags().Uint32Var(&opts.remoteStartPos, "start-pos", 4, i18n.T("cmd.analyze.flag.startPos"))
-	cmd.Flags().StringVar(&opts.remoteStartGTID, "start-gtid", "", i18n.T("cmd.analyze.flag.startGTID"))
-	cmd.Flags().StringVar(&opts.remoteSSLMode, "ssl-mode", string(remote.SSLPreferred), i18n.T("cmd.analyze.flag.sslMode"))
+	registerRemoteFlags(cmd, opts)
 }
 
 const experimentalMark = "[experimental] "
@@ -349,6 +340,9 @@ func refreshFlashbackHelp(cmd *cobra.Command) {
 		"start-pos":               "cmd.analyze.flag.startPos",
 		"start-gtid":              "cmd.analyze.flag.startGTID",
 		"ssl-mode":                "cmd.analyze.flag.sslMode",
+		"ssl-ca":                  "cmd.analyze.flag.sslCA",
+		"ssl-cert":                "cmd.analyze.flag.sslCert",
+		"ssl-key":                 "cmd.analyze.flag.sslKey",
 	}
 	for name, key := range usage {
 		if flag := cmd.Flags().Lookup(name); flag != nil {

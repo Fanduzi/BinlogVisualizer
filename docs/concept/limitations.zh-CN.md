@@ -22,7 +22,7 @@ BinlogViz 可以从本地文件集、stdin 管道，或通过复制协议从存�
 - 通过 `analyze -` 读取 stdin：把管道复制到临时文件，命令结束时删除
 - 通过 `--host` 读取存活服务器：执行只读复制转储（类似 `mysqlbinlog -R`），范围以连接时 `SHOW BINARY LOGS` 的清单为界
 
-远程读取绝不向服务器写入。账号需要 `REPLICATION SLAVE` 和 `REPLICATION CLIENT`，密码来自 `--password` 或 `BINLOGVIZ_MYSQL_PASSWORD`。BinlogViz 仍然不管理复制位点、不推进副本位点，也不作为持续 tail binlog 的守护进程；远程连接中途断开属于 `input` 失败，不会产出截短的报告。远程参数契约见 [CLI 参考](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/reference/cli.zh-CN.md)。
+远程读取绝不向服务器写入。账号需要 `REPLICATION SLAVE` 和 `REPLICATION CLIENT`，密码来自 `--password` 或 `BINLOGVIZ_MYSQL_PASSWORD`。默认的 `preferred` 模式跳过服务器证书校验。`verify_identity` 校验证书链和服务器名称，`verify_ca` 仅校验证书链。账号需要客户端证书时，请同时提供 `--ssl-cert` 和 `--ssl-key`。BinlogViz 仍然不管理复制位点、不推进副本位点，也不作为持续 tail binlog 的守护进程；远程连接中途断开属于 `input` 失败，不会产出截短的报告。远程参数契约见 [CLI 参考](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/reference/cli.zh-CN.md)。
 
 这让输入契约保持可预测，但不开 stdin 或服务器读取时，仍需要运维人员自行准备本地文件。
 

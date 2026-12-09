@@ -133,7 +133,7 @@ func TestFlashbackRemoteSelectorValidation(t *testing.T) {
 		{"start-pos without start-file", []string{"--host", "db", "--start-pos", "100"}},
 		{"start-gtid with start-file", []string{"--host", "db", "--start-gtid", "0-1-3", "--start-file", "binlog.000001"}},
 		{"start-pos below header", []string{"--host", "db", "--start-file", "binlog.000001", "--start-pos", "2"}},
-		{"invalid ssl-mode", []string{"--host", "db", "--ssl-mode", "verify_ca"}},
+		{"invalid ssl-mode", []string{"--host", "db", "--ssl-mode", "verify-full"}},
 		{"invalid gtid", []string{"--host", "db", "--start-gtid", "garbage"}},
 		{"port zero", []string{"--host", "db", "--port", "0"}},
 	}

@@ -185,7 +185,19 @@
   },
   "cmd.analyze.flag.sslMode": {
     "description": "Remote ssl-mode flag description",
-    "other": "TLS mode for remote input: preferred (default, TLS when the server offers it), required (TLS or fail), or disabled"
+    "other": "TLS mode for remote input: disabled, preferred (default, TLS when the server offers it), required (TLS, certificate not verified), verify_ca (certificate chain verified against --ssl-ca or the system roots), or verify_identity (chain and hostname verified)"
+  },
+  "cmd.analyze.flag.sslCA": {
+    "description": "Remote ssl-ca flag description",
+    "other": "PEM file of CA certificates trusted in the verify_ca and verify_identity modes; the system roots are used when it is absent"
+  },
+  "cmd.analyze.flag.sslCert": {
+    "description": "Remote ssl-cert flag description",
+    "other": "PEM client certificate for mutual TLS; requires --ssl-key"
+  },
+  "cmd.analyze.flag.sslKey": {
+    "description": "Remote ssl-key flag description",
+    "other": "PEM private key of --ssl-cert for mutual TLS; requires --ssl-cert"
   },
   "cmd.version.short": {
     "description": "Version command short description",

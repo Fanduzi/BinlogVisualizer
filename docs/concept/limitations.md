@@ -22,7 +22,7 @@ BinlogViz reads binlogs from a local file set, a stdin pipe, or a live MySQL/Mar
 - stdin via `analyze -`, which copies the pipe to a temporary file and removes it when the command finishes
 - a live server via `--host`, which reads a read-only replication dump (like `mysqlbinlog -R`) bounded by the `SHOW BINARY LOGS` list taken at connect
 
-A remote read never writes to the server. The account needs `REPLICATION SLAVE` and `REPLICATION CLIENT`, and the password comes from `--password` or `BINLOGVIZ_MYSQL_PASSWORD`. BinlogViz still does not manage replication checkpoints, advance a replica's position, or run as a daemon that tails binlogs; a dropped remote connection is an `input` failure, not a short report. See the [CLI Reference](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/reference/cli.md) for the remote flag contract.
+A remote read never writes to the server. The account needs `REPLICATION SLAVE` and `REPLICATION CLIENT`, and the password comes from `--password` or `BINLOGVIZ_MYSQL_PASSWORD`. The default `preferred` TLS mode skips server certificate verification. Use `verify_identity` to check the chain and the server name, or `verify_ca` to check the chain alone. Accounts that require a client certificate use both `--ssl-cert` and `--ssl-key`. BinlogViz still does not manage replication checkpoints, advance a replica's position, or run as a daemon that tails binlogs; a dropped remote connection is an `input` failure, not a short report. See the [CLI Reference](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/reference/cli.md) for the remote flag contract.
 
 This keeps the input contract predictable, but it still expects the operator to prepare local files when not reading from stdin or a server.
 
