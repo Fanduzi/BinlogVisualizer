@@ -17,6 +17,9 @@ type FastChunk struct {
 	server       serverProvenance
 	selection    binlog.FusedChunkSelection
 	workloadOnly bool
+	group        *fusedGroupSelection
+	maria        bool
+	mariaFile    bool
 
 	tableIDs        map[tableIdentity]uint16
 	tables          []denseTable
@@ -150,10 +153,15 @@ func NewFastChunk(opts Options, binlogPath string) *FastChunk {
 			selection.OpMask |= 1 << i
 		}
 	}
-	return &FastChunk{
+	f := &FastChunk{
 		path: binlogPath, a: a, tableIDs: make(map[tableIdentity]uint16), lastThread: -1,
 		selection: selection, workloadOnly: opts.HasObjectFilters() || opts.HasDMLFilter(),
 	}
+	if opts.HasGTIDSelectors() || opts.HasThreadIDSelector() {
+		f.group = &fusedGroupSelection{selector: opts.GTIDSelector, thread: opts.HasThreadIDSelector(), matched: !opts.HasGTIDSelectors()}
+		f.selection.Group = true
+	}
+	return f
 }
 
 // Selection returns the precomputed time and DML selectors for the scanner.
@@ -183,7 +191,7 @@ func (f *FastChunk) RegisterTable(schema, table string) (uint16, bool) {
 // SetServer records the provenance of the next in-window event.
 func (f *FastChunk) SetServer(id uint32, version, flavor string) {
 	f.server = serverProvenance{id, version, flavor}
-	if !f.workloadOnly {
+	if !f.workloadOnly && f.group == nil {
 		f.a.reportAgg.consumeProvenance(id, version, flavor)
 	}
 }
@@ -193,25 +201,45 @@ func (f *FastChunk) SkipTransactions(count uint64) { f.seq += count }
 
 // OnGTID opens a group named by an untagged MySQL GTID.
 func (f *FastChunk) OnGTID(ts uint32, start, end, size int64, sid string, gno int64, original, immediate uint64) {
-	f.OnAnonymousGTID(ts, start, end, size, original, immediate)
+	f.startGTID(ts, start, end, size, original, immediate)
+	if f.group != nil {
+		f.group.matched = f.group.selector.matchMySQL(sid, uint64(gno))
+		f.retainOpeningGTID(ts)
+		if !f.group.matched {
+			return
+		}
+	}
+	f.cur.sid, f.cur.gno = f.internSID(sid), gno
+}
+
+func (f *FastChunk) internSID(sid string) uint16 {
 	if f.sidIdx == 0 || f.sids[f.sidIdx-1] != sid {
 		idx := slices.Index(f.sids, sid)
 		if idx == -1 {
 			if len(f.sids) == math.MaxUint16 {
 				f.replay = true
-				return
+				return 0
 			}
 			idx = len(f.sids)
 			f.sids = append(f.sids, sid)
 		}
 		f.sidIdx = uint16(idx + 1)
 	}
-	f.cur.sid, f.cur.gno = f.sidIdx, gno
+	return f.sidIdx
 }
 
 // OnAnonymousGTID opens a group without a printable GTID.
 func (f *FastChunk) OnAnonymousGTID(ts uint32, start, end, size int64, original, immediate uint64) {
-	f.countEvent(ts)
+	f.startGTID(ts, start, end, size, original, immediate)
+	if f.group != nil {
+		f.retainOpeningGTID(ts)
+	}
+}
+
+func (f *FastChunk) startGTID(ts uint32, start, end, size int64, original, immediate uint64) {
+	if f.group == nil {
+		f.countEvent(ts)
+	}
 	f.start(ts, start, end, size)
 	f.cur.startBoundary = true
 	f.cur.original, f.cur.immediate = original, immediate
@@ -219,18 +247,22 @@ func (f *FastChunk) OnAnonymousGTID(ts uint32, start, end, size int64, original,
 
 // OnBegin opens an explicit group or extends the preceding GTID group.
 func (f *FastChunk) OnBegin(ts uint32, start, end, size int64, threadID uint32) {
-	f.countEvent(ts)
 	f.start(ts, start, end, size)
 	f.cur.startBoundary, f.cur.threadID = true, threadID
+	if f.group == nil || f.retainGroupEvent(ts) {
+		f.countEvent(ts)
+	}
 }
 
 // OnCommit closes the open group.
 func (f *FastChunk) OnCommit(ts uint32, start, end, size int64, threadID uint32) {
-	f.countEvent(ts)
+	if f.cur.open && f.cur.threadID == 0 {
+		f.cur.threadID = threadID
+	}
+	if f.group == nil || f.retainGroupEvent(ts) {
+		f.countEvent(ts)
+	}
 	if f.cur.open {
-		if f.cur.threadID == 0 {
-			f.cur.threadID = threadID
-		}
 		f.observe(ts, start, end, size)
 		f.commit()
 	}
@@ -238,7 +270,9 @@ func (f *FastChunk) OnCommit(ts uint32, start, end, size int64, threadID uint32)
 
 // OnXID closes the open group with its storage-engine transaction ID.
 func (f *FastChunk) OnXID(ts uint32, start, end, size int64, xid uint64) {
-	f.countEvent(ts)
+	if f.group == nil || f.retainGroupEvent(ts) {
+		f.countEvent(ts)
+	}
 	if f.cur.open {
 		f.cur.xid = xid
 		f.observe(ts, start, end, size)
@@ -248,17 +282,22 @@ func (f *FastChunk) OnXID(ts uint32, start, end, size int64, xid uint64) {
 
 // OnRowsQuery supplies the SQL for the next statement occurrence.
 func (f *FastChunk) OnRowsQuery(ts uint32, start, end, size int64, sql []byte) {
-	f.countEvent(ts)
 	f.start(ts, start, end, size)
 	if couldBeDDLBytes(sql) {
 		f.replay = true
 	}
+	if f.group != nil && !f.retainGroupEvent(ts) {
+		return
+	}
+	f.countEvent(ts)
 	f.query, f.cur.pendingStatement = sql, true
 }
 
 // OnTableMap counts the mapping event in the summary and in any open group.
 func (f *FastChunk) OnTableMap(ts uint32, start, end, size int64, _ uint16) {
-	f.countEvent(ts)
+	if f.group == nil || f.retainGroupEvent(ts) {
+		f.countEvent(ts)
+	}
 	if f.cur.open {
 		f.observe(ts, start, end, size)
 	}
@@ -271,6 +310,14 @@ func (f *FastChunk) OnSkippedRows() {
 
 // OnRows counts a row event and attributes its keys and statement context.
 func (f *FastChunk) OnRows(ts uint32, start, end, size int64, id uint16, op uint8, rows int, status, prefix string, signed bool, ints []uint64, strs []string, fromSchema bool) {
+	if f.group != nil && !f.retainGroupEvent(ts) {
+		if f.cur.open {
+			f.observe(ts, start, end, size)
+		} else {
+			f.replay = true
+		}
+		return
+	}
 	f.countEvent(ts)
 	if f.workloadOnly {
 		f.workloadEvents.add(ts)
@@ -528,9 +575,13 @@ func (f *FastChunk) sid(sid uint16) string {
 }
 
 func (f *FastChunk) commit() {
+	if f.group != nil {
+		f.finishGroup()
+	}
 	if f.cur.rows > 0 {
 		f.finishTxn()
 	}
+	f.maria = false
 	f.cur = fusedTxn{}
 	f.query, f.retainedQuery = nil, nil
 	clear(f.stmts)

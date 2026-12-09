@@ -128,6 +128,10 @@ func (f *FastChunk) transaction() model.Transaction {
 		Completeness: model.TransactionUnknown, Tables: f.txnTables(),
 	}
 	details := txnDetails{seq: f.seq, gtidSID: f.sid(t.sid), gtidGNO: t.gno, xidUint: t.xid, rawSQL: f.retainedQuery}
+	if f.maria {
+		txn.GTID = f.mariaGTID(t.sid, t.gno)
+		details.gtidSID, details.gtidGNO = "", 0
+	}
 	if t.startBoundary {
 		txn.Completeness = model.TransactionComplete
 		if t.startPos > 0 && t.endPos > t.startPos {

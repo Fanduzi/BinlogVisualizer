@@ -173,10 +173,19 @@ func (m *matchedGTIDSet) repeatWithoutForm() bool {
 // before the repeating transaction was added). MySQL identities only go to
 // add.
 func (m *matchedGTIDSet) read(identity string, keep bool) error {
-	domain, server, seq, ok := mariaIdentity(identity)
-	if !ok || m.sharedOff {
+	if domain, server, seq, ok := mariaIdentity(identity); ok {
+		return m.readMariaDB(domain, server, seq, keep)
+	}
+	if keep {
+		return m.add(identity)
+	}
+	return nil
+}
+
+func (m *matchedGTIDSet) readMariaDB(domain, server, seq uint64, keep bool) error {
+	if m.sharedOff {
 		if keep {
-			return m.add(identity)
+			return m.addMariaDB(domain, server, seq)
 		}
 		return nil
 	}
@@ -197,7 +206,7 @@ func (m *matchedGTIDSet) read(identity string, keep bool) error {
 	// (#384 QA F2). add applies a seen or shared overflow before a
 	// per-server one, so the looser shared cost is not what is reported.
 	if keep {
-		return m.add(identity)
+		return m.addMariaDB(domain, server, seq)
 	}
 	if m.seenTotal > MatchedGTIDIntervalLimit {
 		return m.dropShared()
@@ -213,52 +222,16 @@ func (m *matchedGTIDSet) read(identity string, keep bool) error {
 // need more than MatchedGTIDIntervalLimit intervals.
 func (m *matchedGTIDSet) add(identity string) error {
 	if domain, server, seq, ok := mariaIdentity(identity); ok {
-		m.flavor = "mariadb"
-		m.count++
-		d := m.domain(domain)
-		if !m.exactOff {
-			ranges := d.exact[server]
-			if ranges == nil {
-				ranges = &rangeList{}
-				d.exact[server] = ranges
-			}
-			delta, _ := ranges.add(seq)
-			d.exactN += delta
-			m.exactTotal += delta
-		}
-		if !m.sharedOff {
-			delta, _ := d.shared.addLabeled(seq, server)
-			d.servers[server] = struct{}{}
-			m.sharedTotal += delta
-		}
-		m.peak = max(m.peak, m.exactTotal, m.sharedTotal)
-		// The identity is already in the forms. A seen overflow drops the
-		// shared form first: that form is no longer trusted, and its
-		// rendered cost (ranges times servers) is looser than the
-		// per-server count when writers leave gaps. A per-server overflow
-		// with the shared form still trusted is priced by needed, which
-		// keeps the smaller of the two.
-		if !m.sharedOff && m.seenTotal > MatchedGTIDIntervalLimit {
-			if err := m.dropShared(); err != nil {
-				return err
-			}
-		}
-		if m.exactTotal > MatchedGTIDIntervalLimit {
-			if err := m.dropExact(); err != nil {
-				return err
-			}
-		}
-		if !m.sharedOff && m.sharedTotal > MatchedGTIDIntervalLimit {
-			if err := m.dropShared(); err != nil {
-				return err
-			}
-		}
-		return m.recost(d)
+		return m.addMariaDB(domain, server, seq)
 	}
 	source, seq, err := splitMySQLIdentity(identity)
 	if err != nil {
 		return err
 	}
+	return m.addMySQL(source, seq)
+}
+
+func (m *matchedGTIDSet) addMySQL(source string, seq uint64) error {
 	m.flavor = "mysql"
 	m.count++
 	ranges := m.mysql[source]
@@ -274,6 +247,50 @@ func (m *matchedGTIDSet) add(identity string) error {
 		return m.stopError()
 	}
 	return nil
+}
+
+func (m *matchedGTIDSet) addMariaDB(domain, server, seq uint64) error {
+	m.flavor = "mariadb"
+	m.count++
+	d := m.domain(domain)
+	if !m.exactOff {
+		ranges := d.exact[server]
+		if ranges == nil {
+			ranges = &rangeList{}
+			d.exact[server] = ranges
+		}
+		delta, _ := ranges.add(seq)
+		d.exactN += delta
+		m.exactTotal += delta
+	}
+	if !m.sharedOff {
+		delta, _ := d.shared.addLabeled(seq, server)
+		d.servers[server] = struct{}{}
+		m.sharedTotal += delta
+	}
+	m.peak = max(m.peak, m.exactTotal, m.sharedTotal)
+	// The identity is already in the forms. A seen overflow drops the
+	// shared form first: that form is no longer trusted, and its
+	// rendered cost (ranges times servers) is looser than the
+	// per-server count when writers leave gaps. A per-server overflow
+	// with the shared form still trusted is priced by needed, which
+	// keeps the smaller of the two.
+	if !m.sharedOff && m.seenTotal > MatchedGTIDIntervalLimit {
+		if err := m.dropShared(); err != nil {
+			return err
+		}
+	}
+	if m.exactTotal > MatchedGTIDIntervalLimit {
+		if err := m.dropExact(); err != nil {
+			return err
+		}
+	}
+	if !m.sharedOff && m.sharedTotal > MatchedGTIDIntervalLimit {
+		if err := m.dropShared(); err != nil {
+			return err
+		}
+	}
+	return m.recost(d)
 }
 
 func (m *matchedGTIDSet) domain(domain uint64) *mariaDomain {

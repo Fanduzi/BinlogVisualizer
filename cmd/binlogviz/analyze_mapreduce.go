@@ -99,7 +99,7 @@ func runAnalysisMapReduce(input analysisInput, schema binlog.FlashSchemaResolver
 		return analyzedFiles{}, false, nil
 	}
 	mapped := mapAnalysisChunks(files, maxChunks, input, schema, min(workers, maxChunks))
-	return reduceMappedChunks(input.progress, mapped, input.opts.HasGTIDSelectors())
+	return reduceMappedChunks(input.progress, mapped, input.opts.HasGTIDSelectors() || input.opts.HasThreadIDSelector())
 }
 
 func mapAnalysisFiles(paths []string, workers int) ([]mappedAnalysisFile, int) {
@@ -195,8 +195,8 @@ func analyzeMappedChunk(chunk mappedChunk, opts analyzer.Options, schema binlog.
 
 // isFusedStandardAnalyze reports whether the fused worker supports the options.
 func isFusedStandardAnalyze(opts analyzer.Options) bool {
-	return !opts.HasGTIDSelectors() && !opts.HasPositionSelectors() && !opts.HasThreadIDSelector() &&
-		opts.EventSink == nil && !opts.CaptureRowImages && opts.DetailStoreMode != analyzer.DetailStoreDuckDB
+	return !opts.HasPositionSelectors() && opts.EventSink == nil && !opts.CaptureRowImages &&
+		opts.DetailStoreMode != analyzer.DetailStoreDuckDB
 }
 
 // analyzeMappedChunkFused scans one chunk straight from the mapping. The exact
@@ -212,7 +212,7 @@ func analyzeMappedChunkFused(chunk mappedChunk, opts analyzer.Options, schema bi
 	return mappedChunkResult{analyzer: a, rawEvents: rawEvents, observer: observer, fused: true, err: err, consumeErr: err != nil}, true
 }
 
-func reduceMappedChunks(progress *aggregateProgress, mapped []mappedChunkResult, gtidSelectors bool) (analyzedFiles, bool, error) {
+func reduceMappedChunks(progress *aggregateProgress, mapped []mappedChunkResult, groupSelectors bool) (analyzedFiles, bool, error) {
 	var files analyzedFiles
 	chunks := make([]*analyzer.Analyzer, len(mapped))
 	for i, part := range mapped {
@@ -223,7 +223,7 @@ func reduceMappedChunks(progress *aggregateProgress, mapped []mappedChunkResult,
 			for _, chunk := range chunks {
 				chunk.Close()
 			}
-			if part.err == nil || part.consumeErr || gtidSelectors {
+			if part.err == nil || part.consumeErr || groupSelectors {
 				// Replay when an open group, transaction numbers or the global
 				// selector limit can change which error the serial stream reports.
 				return analyzedFiles{}, false, nil

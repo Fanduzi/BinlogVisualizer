@@ -199,7 +199,11 @@ func (f *FastChunk) hotKey(key denseHotKey) hotKey {
 }
 
 func (f *FastChunk) hotTouch(stamp denseHotStamp, fromSchema bool) hotTouch {
-	return hotTouch{at: time.Unix(int64(stamp.ts), 0), sid: f.sid(stamp.sid), gno: stamp.gno, file: f.path, pos: stamp.pos, txn: txnIdentity{seq: stamp.seq}, fromSchema: fromSchema}
+	touch := hotTouch{at: time.Unix(int64(stamp.ts), 0), sid: f.sid(stamp.sid), gno: stamp.gno, file: f.path, pos: stamp.pos, txn: txnIdentity{seq: stamp.seq}, fromSchema: fromSchema}
+	if stamp.sid != 0 && f.mariaFile {
+		touch.gtid, touch.sid, touch.gno = f.mariaGTID(stamp.sid, stamp.gno), "", 0
+	}
+	return touch
 }
 
 func (f *FastChunk) exportHotSlots() {
@@ -213,7 +217,7 @@ func (f *FastChunk) exportHotSlots() {
 		entries = append(entries, hotAcc{
 			key: f.hotKey(slot.key), touches: slot.touches, schemaTouches: slot.schemaTouches,
 			txns: slot.txns, lastTxn: last.txn, firstAt: first.at, lastAt: last.at,
-			firstGTIDSID: first.sid, lastGTIDSID: last.sid, firstGTIDGNO: first.gno, lastGTIDGNO: last.gno,
+			firstGTID: first.gtid, lastGTID: last.gtid, firstGTIDSID: first.sid, lastGTIDSID: last.sid, firstGTIDGNO: first.gno, lastGTIDGNO: last.gno,
 			firstFile: f.path, lastFile: f.path, firstPos: first.pos, lastPos: last.pos,
 			heapIdx: len(entries),
 		})

@@ -97,8 +97,7 @@ func (s *GTIDSelector) Match(gtid string) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		included := len(s.mysqlInclude) == 0 || sequenceInRanges(sequence, s.mysqlInclude[sid])
-		return included && !sequenceInRanges(sequence, s.mysqlExclude[sid]), nil
+		return s.matchMySQL(sid, sequence), nil
 	case "mariadb":
 		identity, err := parseMariaDBGTID(gtid)
 		if err != nil {
@@ -107,11 +106,20 @@ func (s *GTIDSelector) Match(gtid string) (bool, error) {
 		cut := strings.LastIndexByte(identity, '-')
 		sequence, _ := strconv.ParseUint(identity[cut+1:], 10, 64)
 		source := identity[:cut]
-		included := len(s.mariaInclude) == 0 || sequenceInRanges(sequence, s.mariaInclude[source])
-		return included && !sequenceInRanges(sequence, s.mariaExclude[source]), nil
+		return s.matchMariaDB(source, sequence), nil
 	default:
 		return false, fmt.Errorf("unresolved GTID selector flavor")
 	}
+}
+
+func (s *GTIDSelector) matchMySQL(sid string, sequence uint64) bool {
+	return s == nil || ((len(s.mysqlInclude) == 0 || sequenceInRanges(sequence, s.mysqlInclude[sid])) &&
+		!sequenceInRanges(sequence, s.mysqlExclude[sid]))
+}
+
+func (s *GTIDSelector) matchMariaDB(source string, sequence uint64) bool {
+	return s == nil || ((len(s.mariaInclude) == 0 || sequenceInRanges(sequence, s.mariaInclude[source])) &&
+		!sequenceInRanges(sequence, s.mariaExclude[source]))
 }
 
 func (s *GTIDSelector) canonicalIdentity(gtid string) (string, error) {

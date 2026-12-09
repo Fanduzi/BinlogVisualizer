@@ -2,12 +2,16 @@ package binlogviz
 
 import (
 	"bufio"
+	"bytes"
+	"encoding/binary"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/go-mysql-org/go-mysql/replication"
 
 	"binlogviz/internal/analyzer"
 )
@@ -261,5 +265,79 @@ func analyzeMatchedGTIDMemChild(t *testing.T) {
 			t.Fatalf("%s: analyze live heap grew %d bytes from %d to %d matched transactions (%.1f bytes/match); limit %d bytes",
 				c.name, extra, smallN-c.excluded, largeN-c.excluded, per, maxAnalyzeExtraHeap)
 		}
+	}
+}
+
+func TestMapReduceMatchedGTIDIntervalCeiling(t *testing.T) {
+	forceEnglishRuntimeOutput(t)
+	tp := loadSyntheticTemplate(t)
+	for _, flavor := range []string{"mysql", "mariadb"} {
+		t.Run(flavor, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "binlog.000001")
+			var exclude string
+			if flavor == "mysql" {
+				exclude = tp.sid() + ":2"
+				writeSyntheticFile(t, path, func(emit func([]byte)) {
+					for i := range analyzer.MatchedGTIDIntervalLimit + 1 {
+						emit(tp.event(0, i*2, 0))
+						emit(tp.event(4, i, 0))
+					}
+				})
+			} else {
+				exclude = "0-7-2"
+				writeSparseMariaDBGTIDs(t, path)
+			}
+			opts := analyzer.DefaultOptions()
+			opts.GTIDSelector = mustGTIDSelector(t, nil, []string{exclude})
+			paths := []string{path}
+			_, err := mapReduceOracleJSON(t, paths, "", 0, opts)
+			_, details := ErrorKind(err)
+			if ExitCode(err) != 10 || details["reason"] != "matched_gtid_intervals" ||
+				details["limit"] != 100_000 || details["intervals"] != 100_001 {
+				t.Fatalf("serial ceiling: %v (%v)", err, details)
+			}
+			assertMapReduceParity(t, paths, "", opts)
+		})
+	}
+}
+
+func writeSparseMariaDBGTIDs(t *testing.T, path string) {
+	t.Helper()
+	data := readMapReduceFixture(t, mustFixturePath(t, "mariadb-11.8.9-wide-full.binlog"))
+	tp := syntheticTemplate{magic: data[:4]}
+	var gtid, xid []byte
+	for at := 4; at < len(data); {
+		end := at + int(binary.LittleEndian.Uint32(data[at+9:]))
+		frame := data[at:end]
+		switch replication.EventType(frame[4]) {
+		case replication.FORMAT_DESCRIPTION_EVENT:
+			tp.header = append(tp.header, frame)
+		case replication.MARIADB_GTID_EVENT:
+			gtid = bytes.Clone(frame)
+		case replication.XID_EVENT:
+			xid = bytes.Clone(frame)
+		}
+		at = end
+	}
+	if gtid == nil || xid == nil {
+		t.Fatal("expected a MariaDB GTID and XID")
+	}
+	file, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = file.Close() })
+	out := bufio.NewWriterSize(file, 1<<20)
+	emit := tp.writer(t, out)
+	for i := range analyzer.MatchedGTIDIntervalLimit + 1 {
+		binary.LittleEndian.PutUint64(gtid[replication.EventHeaderSize:], uint64(i*2+1))
+		emit(gtid)
+		emit(xid)
+	}
+	if err := out.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
 	}
 }

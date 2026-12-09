@@ -86,10 +86,16 @@ func BenchmarkRealBytesFiltered(b *testing.B) {
 	selection := mapReduceFixtureSelection(b, paths[0])
 	duration := selection.end.Sub(selection.start)
 	start, end := selection.start.Add(45*duration/100), selection.end.Add(-45*duration/100)
+	selector, err := analyzer.ParseGTIDSelector([]string{selection.gtid + "-999999999"}, []string{selection.gtid})
+	if err != nil {
+		b.Fatal(err)
+	}
 	cases := []struct {
 		name string
 		set  func(*analyzer.Options)
 	}{
+		{"GTID", func(o *analyzer.Options) { o.GTIDSelector = selector }},
+		{"ThreadID", func(o *analyzer.Options) { o.ThreadIDs = []uint32{selection.thread} }},
 		{"Table", func(o *analyzer.Options) { o.IncludeTables = []string{"shop.heap"} }},
 		{"DML", func(o *analyzer.Options) { o.IncludeDML = []string{"DELETE"} }},
 		{"TimeWindow", func(o *analyzer.Options) { o.Start, o.End = &start, &end }},
