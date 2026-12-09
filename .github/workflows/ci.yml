@@ -755,7 +755,7 @@ jobs:
         run: |
           set -euo pipefail
           log=$(mktemp)
-          go test -count=1 -timeout 15m -v ./internal/mysqlexpr ./cmd/binlogviz \
+          go test -count=1 -p 1 -timeout 15m -v ./internal/mysqlexpr ./cmd/binlogviz \
             -run 'TestDiffMySQLExpressions|TestFlashbackDiffMySQL' 2>&1 | tee "$log"
           if grep -E '^[[:space:]]*--- SKIP:' "$log"; then
             echo "differential tests skipped" >&2
@@ -775,7 +775,7 @@ jobs:
         run: |
           set -euo pipefail
           log=$(mktemp)
-          go test -count=1 -timeout 15m -v ./internal/mysqlexpr ./cmd/binlogviz \
+          go test -count=1 -p 1 -timeout 15m -v ./internal/mysqlexpr ./cmd/binlogviz \
             -run 'TestDiffMySQLExpressions|TestFlashbackDiffMySQL' 2>&1 | tee "$log"
           if grep -E '^[[:space:]]*--- SKIP:' "$log"; then
             echo "differential tests skipped" >&2
@@ -795,7 +795,7 @@ jobs:
         run: |
           set -euo pipefail
           log=$(mktemp)
-          go test -count=1 -timeout 15m -v ./internal/mysqlexpr ./cmd/binlogviz \
+          go test -count=1 -p 1 -timeout 15m -v ./internal/mysqlexpr ./cmd/binlogviz \
             -run '^(TestDiffMariaDBExpressions|TestFlashbackDiffMariaDB)$' 2>&1 | tee "$log"
           if grep -E '^[[:space:]]*--- SKIP:' "$log"; then
             echo "differential tests skipped" >&2
