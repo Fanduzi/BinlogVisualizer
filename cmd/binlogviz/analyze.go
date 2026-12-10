@@ -107,6 +107,7 @@ type analyzeOptions struct {
 	remote                 bool
 	remoteHost             string
 	remotePort             uint16
+	remoteSocket           string
 	remoteUser             string
 	remotePassword         string
 	remoteServerID         uint32

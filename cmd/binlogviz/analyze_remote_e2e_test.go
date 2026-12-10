@@ -5,6 +5,7 @@ package binlogviz
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"strings"
@@ -33,13 +34,14 @@ func TestAnalyzeRemoteMySQL80(t *testing.T) {
 	e2eMySQL(t, `
 DROP DATABASE IF EXISTS remsrc;
 CREATE DATABASE remsrc;
-CREATE TABLE remsrc.t (id INT PRIMARY KEY, v INT NOT NULL);
-INSERT INTO remsrc.t VALUES (1, 10), (2, 20), (3, 30);`)
+CREATE TABLE remsrc.t (id INT PRIMARY KEY, v INT NOT NULL);`)
 	e2eMySQL(t, `
 DROP USER IF EXISTS 'binlogviz_remote'@'%';
 CREATE USER 'binlogviz_remote'@'%' IDENTIFIED BY 'remsrc-pw-123';
 GRANT REPLICATION SLAVE, REPLICATION CLIENT ON *.* TO 'binlogviz_remote'@'%';
-FLUSH PRIVILEGES;`)
+FLUSH PRIVILEGES;
+FLUSH LOGS;`)
+	e2eMySQL(t, `INSERT INTO remsrc.t VALUES (1, 10), (2, 20), (3, 30);`)
 	t.Cleanup(func() {
 		_, _ = e2eMySQLResult(t, "DROP USER IF EXISTS 'binlogviz_remote'@'%'; DROP DATABASE IF EXISTS remsrc;")
 	})
@@ -102,4 +104,83 @@ FLUSH PRIVILEGES;`)
 	if !errors.As(err, &cerr) || cerr.Kind != clierr.KindInput {
 		t.Fatalf("auth failure = %v, want input; stderr=%s", err, stderr)
 	}
+
+	// On a host MySQL 8.0 server (not a container-bridged instance), verify
+	// live Unix domain socket connectivity across analyze, flashback, and redo.
+	if os.Getenv("BINLOGVIZ_E2E_PORT") == "" && e2eDatadirPrefix() == "" {
+		verifyAnalyzeRemoteUnixSocket(t, last)
+	}
+}
+
+func verifyAnalyzeRemoteUnixSocket(t *testing.T, lastBinlog string) {
+	t.Helper()
+	sock := strings.TrimSpace(e2eMySQL(t, "SELECT @@socket"))
+	if sock == "" {
+		t.Fatal("SELECT @@socket returned empty path")
+	}
+	info, err := os.Stat(sock)
+	if err != nil {
+		t.Fatalf("unix socket %q not accessible: %v", sock, err)
+	}
+	if info.Mode()&os.ModeSocket == 0 {
+		t.Fatalf("path %q is not a Unix domain socket (mode=%v)", sock, info.Mode())
+	}
+
+	assertSocketAnalyze := func(label string, args ...string) {
+		t.Helper()
+		out, stderr, err := executeAnalyzeLikeMain(t, args...)
+		if err != nil {
+			t.Fatalf("%s failed: %v\nstderr=%s", label, err, stderr)
+		}
+		if !strings.Contains(stderr, "remote://unix:"+sock) {
+			t.Fatalf("%s stderr missing socket origin:\n%s", label, stderr)
+		}
+		var rep struct {
+			Summary struct {
+				TotalRows   int `json:"total_rows"`
+				TotalEvents int `json:"total_events"`
+			} `json:"summary"`
+		}
+		if err := json.Unmarshal([]byte(out), &rep); err != nil {
+			t.Fatalf("%s json did not parse: %v\n%.400s", label, err, out)
+		}
+		if rep.Summary.TotalRows < 3 || rep.Summary.TotalEvents == 0 {
+			t.Fatalf("%s saw no workload: rows=%d events=%d", label, rep.Summary.TotalRows, rep.Summary.TotalEvents)
+		}
+	}
+
+	assertSocketAnalyze("socket analyze preferred",
+		"--socket", sock, "--user", "binlogviz_remote",
+		"--include-table", "remsrc.t", "--format", "json")
+
+	cnf := writeRemoteDefaults(t, fmt.Sprintf("[client]\nport = 3306\nsocket = %s\nuser = binlogviz_remote\npassword = remsrc-pw-123\n", sock))
+	assertSocketAnalyze("socket analyze defaults-file",
+		"--defaults-file", cnf, "--include-table", "remsrc.t", "--format", "json")
+
+	fbOut, fbErr, err := executeFlashbackLikeMain(t,
+		"--socket", sock, "--user", "binlogviz_remote",
+		"--start-file", lastBinlog, "--include-table", "remsrc.t")
+	if err != nil {
+		t.Fatalf("socket flashback failed: %v\nstderr=%s", err, fbErr)
+	}
+	if !strings.Contains(fbOut, "DELETE FROM `remsrc`.`t`") {
+		t.Fatalf("socket flashback missing DELETE SQL:\n%.400s", fbOut)
+	}
+
+	redoOut, redoErr, err := executeRedoLikeMain(t,
+		"--socket", sock, "--user", "binlogviz_remote",
+		"--start-file", lastBinlog, "--include-table", "remsrc.t")
+	if err != nil {
+		t.Fatalf("socket redo failed: %v\nstderr=%s", err, redoErr)
+	}
+	if !strings.Contains(redoOut, "INSERT INTO `remsrc`.`t`") {
+		t.Fatalf("socket redo missing INSERT SQL:\n%.400s", redoOut)
+	}
+
+	// Flush privileges to clear the caching_sha2_password cache so disabled-TLS
+	// authentication exercises the full Unix socket auth path.
+	e2eMySQL(t, "FLUSH PRIVILEGES")
+	assertSocketAnalyze("socket analyze ssl-mode disabled",
+		"--socket", sock, "--user", "binlogviz_remote", "--ssl-mode", "disabled",
+		"--include-table", "remsrc.t", "--format", "json")
 }

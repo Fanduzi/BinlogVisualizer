@@ -7,7 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"runtime"
 	"testing"
+	"time"
 
 	"github.com/go-mysql-org/go-mysql/mysql"
 	"github.com/go-mysql-org/go-mysql/replication"
@@ -253,5 +258,102 @@ func TestSourceNextShortFrame(t *testing.T) {
 	var rerr *Error
 	if !errors.As(err, &rerr) || rerr.Reason != ReasonStream {
 		t.Fatalf("a frame shorter than the header = %v, want reason stream", err)
+	}
+}
+
+func TestUnixSocketAddr(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"/var/run/mysqld/mysqld.sock", "/var/run/mysqld/mysqld.sock"},
+		{"./mysql.sock", "./mysql.sock"},
+		{"run/mysql.sock", "run/mysql.sock"},
+		{"mysql.sock", "./mysql.sock"},
+	}
+	for _, tc := range cases {
+		if got := unixSocketAddr(tc.in); got != tc.want {
+			t.Fatalf("unixSocketAddr(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestBuildSyncerConfigUnixSocket(t *testing.T) {
+	tcpCfg := buildSyncerConfig(7, Config{Host: "db.internal", Port: 3307}, nil, &Source{})
+	if tcpCfg.Host != "db.internal" || tcpCfg.Port != 3307 || tcpCfg.Dialer != nil {
+		t.Fatalf("tcp syncer config = %+v", tcpCfg)
+	}
+
+	if runtime.GOOS == "windows" {
+		return
+	}
+	dir, err := os.MkdirTemp("", "bvsock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+
+	for _, tc := range []struct {
+		name     string
+		relative bool
+		sockName string
+		wantHost string
+	}{
+		{"absolute", false, "abs.sock", filepath.Join(dir, "abs.sock")},
+		{"bare_relative", true, "rel.sock", "./rel.sock"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fullPath := filepath.Join(dir, tc.sockName)
+			ln, err := net.Listen("unix", fullPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan struct{})
+			t.Cleanup(func() {
+				_ = ln.Close()
+				<-done
+			})
+			go func() {
+				defer close(done)
+				if conn, err := ln.Accept(); err == nil {
+					_, _ = conn.Write([]byte{'K'})
+					_ = conn.Close()
+				}
+			}()
+
+			cfgPath := fullPath
+			if tc.relative {
+				t.Chdir(dir)
+				cfgPath = tc.sockName
+			}
+			syncerCfg := buildSyncerConfig(9, Config{Host: "ignored", Port: 3306, Socket: cfgPath}, nil, &Source{})
+			if syncerCfg.Host != tc.wantHost || syncerCfg.Port != 0 || syncerCfg.Dialer == nil {
+				t.Fatalf("socket syncer config: host=%q port=%d dialer=%v", syncerCfg.Host, syncerCfg.Port, syncerCfg.Dialer != nil)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			conn, err := syncerCfg.Dialer(ctx, "ignored", "ignored")
+			if err != nil {
+				t.Fatalf("Dialer failed: %v", err)
+			}
+			defer func() { _ = conn.Close() }()
+			var buf [1]byte
+			if _, err := io.ReadFull(conn, buf[:]); err != nil || buf[0] != 'K' {
+				t.Fatalf("unix socket read = %q, %v; want 'K'", buf, err)
+			}
+		})
+	}
+}
+
+func TestOpenUnixSocketErrors(t *testing.T) {
+	_, err := Open(t.Context(), Config{Socket: "/tmp/mysql.sock", SSLMode: SSLVerifyIdentity})
+	var rerr *Error
+	if !errors.As(err, &rerr) || rerr.Reason != ReasonTLS {
+		t.Fatalf("verify_identity on socket = %v, want ReasonTLS", err)
+	}
+	missing := filepath.Join(t.TempDir(), "does-not-exist.sock")
+	_, err = Open(t.Context(), Config{Socket: missing, User: "replica", SSLMode: SSLDisabled})
+	if !errors.As(err, &rerr) || rerr.Reason != ReasonConnect {
+		t.Fatalf("missing socket = %v, want ReasonConnect", err)
 	}
 }

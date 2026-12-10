@@ -136,7 +136,7 @@ func TestRemoteDefaultsErrors(t *testing.T) {
 					reason = "defaults_file"
 				}
 				assertKind(t, execRoot(t, append([]string{command}, tc.args...)...), tc.kind, reason)
-				if got.Host != "" {
+				if got.Host != "" || got.Socket != "" {
 					t.Fatal("invalid options reached the connection")
 				}
 			})

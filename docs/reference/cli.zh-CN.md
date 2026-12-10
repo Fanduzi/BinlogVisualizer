@@ -17,9 +17,11 @@ binlogviz flashback <binlog files...>
 binlogviz flashback --from-dir DIR --prefix PREFIX
 binlogviz flashback --from-dir DIR --index-file FILE
 binlogviz flashback --host HOST --user USER
+binlogviz flashback --socket /var/run/mysqld/mysqld.sock --user USER
 binlogviz redo <binlog files...>
 binlogviz redo --from-dir DIR --prefix PREFIX
 binlogviz redo --host HOST --user USER
+binlogviz redo --socket /var/run/mysqld/mysqld.sock --user USER
 binlogviz compare <current.json> <baseline.json>
 binlogviz compare --current-snapshot CURRENT --baseline-snapshot BASELINE
 binlogviz trend <snapshot...>
@@ -64,7 +66,7 @@ binlogviz workflow describe <plan.yaml> --format json
 
 - **位置参数文件模式**：通过位置参数传入一个或多个本地 binlog 文件路径。`-` 从 stdin 读取一份二进制 binlog。
 - **discovery 模式**：同时提供 `--from-dir` 和 `--prefix`，由 BinlogViz 从目录中解析匹配文件；或用 `--from-dir` 加 `--index-file` 按服务器的 `binlog.index` 清单读取（顺序即索引顺序，所列文件必须都存在）。
-- **远程模式**以伪副本身份从在线 MySQL 或 MariaDB 服务器流式读取 binlog 事件。通过 `--host` 或 `--defaults-file` 提供主机地址。远程参数与位置参数文件、`-`、`--from-dir`、`--prefix`、`--index-file`、`--start-position` 和 `--stop-position` 互斥。
+- **远程模式**以伪副本身份从在线 MySQL 或 MariaDB 服务器流式读取 binlog 事件。通过 `--host`、`--socket` 或 `--defaults-file` 提供连接端点。远程参数与位置参数文件、`-`、`--from-dir`、`--prefix`、`--index-file`、`--start-position` 和 `--stop-position` 互斥。
 
 默认文本和 JSON 报告会在每条事务上写出事件里实际有的 `server_id`、`thread_id`、GTID，以及 `xid` 或 XA xid。只有 binlog 存了调用者时才出现 `user@host`。事件里没有的字段保持缺席，报告不会补 `0` 或空字符串。Markdown 和 HTML 使用同一规则。
 
@@ -108,6 +110,7 @@ binlogviz analyze --host db.internal --user replica
 binlogviz analyze --host db.internal:3307 --user replica --start-file binlog.000041 --start-pos 12345
 binlogviz analyze --host db.internal --user replica --start-gtid '3e11fa47-71ca-11e1-9e33-c80aa9429562:1-5'
 binlogviz analyze --host mariadb.internal --user replica --start-gtid '0-1-300'
+binlogviz analyze --socket /var/run/mysqld/mysqld.sock --user replica
 binlogviz analyze --defaults-file ~/.binlogviz.my.cnf
 binlogviz flashback --defaults-file ~/.binlogviz.my.cnf --start-file binlog.000041
 binlogviz redo --defaults-file ~/.binlogviz.my.cnf --defaults-group-suffix _mtls
@@ -124,7 +127,7 @@ binlogviz redo --defaults-file ~/.binlogviz.my.cnf --defaults-group-suffix _mtls
 - `preferred` 默认尝试 TLS，跳过服务器证书校验。只有服务器未声明支持 TLS 时，才在身份认证前回退到明文连接。
 - `required` 强制使用 TLS，跳过服务器证书校验。
 - `verify_ca` 使用 `--ssl-ca` 提供的 CA 证书或系统根证书校验服务器证书链，不校验主机名。
-- `verify_identity` 还要求 `--host` 中的主机名或 IP 与服务器证书的主题备用名称匹配。
+- `verify_identity` 还要求 `--host` 中的主机名或 IP 与服务器证书的主题备用名称匹配。不能与 `--socket` 一起使用（退出码 3）；通过 Unix 域套接字连接时请使用 `verify_ca`、`required`、`preferred` 或 `disabled`。
 - `disabled` 使用明文连接，且拒绝证书参数。
 
 使用配置了 `REQUIRE X509` 的复制账号时，请同时提供 `--ssl-cert` 和 `--ssl-key`。证书文件无法使用或 TLS 证书校验失败时，返回 `input`（退出码 4），`reason` 为 `tls`。读取事件时连接中断会返回 `input`，`reason` 为 `stream`。
@@ -137,7 +140,7 @@ binlogviz analyze --host mysql.example.com --user replica \
 
 #### 从选项文件读取连接设置
 
-`--defaults-file FILE` 从指定的 MySQL 客户端选项文件加载远程连接设置。BinlogViz 仅在显式指定 `~/.my.cnf` 或 `/etc/my.cnf` 时读取对应文件。传入该标志即选择远程模式，文件中的 `host` 可以提供服务器地址。
+`--defaults-file FILE` 从指定的 MySQL 客户端选项文件加载远程连接设置。BinlogViz 仅在显式指定 `~/.my.cnf` 或 `/etc/my.cnf` 时读取对应文件。传入该标志即选择远程模式，文件中的 `host` 或 `socket` 可以提供服务器连接端点。
 
 ```ini
 [client]
@@ -161,15 +164,15 @@ binlogviz analyze --defaults-file ~/.binlogviz.my.cnf
 ```
 
 - 组按以下顺序读取，后者覆盖前者：`[client]`、`[binlogviz]`，再在传入 `--defaults-group-suffix SUFFIX` 时读取 `[clientSUFFIX]` 和 `[binlogvizSUFFIX]`。组名大小写不敏感，同一组内后面的键覆盖前面的键。
-- 选项名大小写不敏感，`_` 与 `-` 等价（`ssl_ca` 就是 `ssl-ca`）。支持的键为 `host`、`port`、`user`、`password`、`ssl-mode`、`ssl-ca`、`ssl-cert` 和 `ssl-key`。
-- `[client]`/`[clientSUFFIX]` 里其他键一律忽略，所以 DBA 真实的选项文件（`socket`、`pager`、`default-character-set` 等）可以直接使用。`[binlogviz]`/`[binlogvizSUFFIX]` 里出现未知键则是用法错误（退出码 3），错误会指出键名和行号；任何值都不会被打印。
+- 选项名大小写不敏感，`_` 与 `-` 等价（`ssl_ca` 就是 `ssl-ca`）。支持的键为 `host`、`port`、`socket`、`user`、`password`、`ssl-mode`、`ssl-ca`、`ssl-cert` 和 `ssl-key`。
+- `[client]`/`[clientSUFFIX]` 里其他键一律忽略，所以 DBA 真实的选项文件（`pager`、`default-character-set` 等）可以直接使用。`[binlogviz]`/`[binlogvizSUFFIX]` 里出现未知键则是用法错误（退出码 3），错误会指出键名和行号；任何值都不会被打印。
 - `!include` 和 `!includedir` 会被拒绝（退出码 3）：只读取指定的这一个文件。
 - 值包含 `#`、`;` 或首尾空格时，请用单引号或双引号括起来。引号外的 `#` 和 `;` 表示注释开始。闭合引号后只能有空白或注释。支持的 MySQL 转义包括 `\\`、`\'`、`\"`、`\n`、`\t`、`\r`、`\b` 和 `\s`。
-- 显式参数优先于文件。两者都没有提供密码时才读取 `BINLOGVIZ_MYSQL_PASSWORD`。显式的 `password=` 表示使用空密码。默认用户为操作系统登录名，默认 TLS 模式为 `preferred`。端口依次取 `--port`、文件里的 `port`、`host` 附带的端口，最后使用 3306。
-- TLS 标志在合并后才校验，因此文件里的 `ssl-ca` 配命令行 `--ssl-mode verify_identity` 可以正常工作；文件里设置了 `ssl-ca` 时用 `--ssl-mode disabled` 覆盖会被拒绝（退出码 3）。
+- 显式参数优先于文件。显式传入 `--socket` 会走 Unix 套接字并忽略文件里的 `host`/`port`；显式传入 `--host` 会走 TCP 并忽略文件里的 `socket`。未传 `--host` 和 `--socket` 时，若文件里未设 `host`、`host` 为空或为 `localhost`，或 `socket` 来自更高优先级分组，则使用文件里的 `socket`；使用 Unix 套接字时会忽略文件里的 `port`，但在命令行显式传入 `--port` 会以退出码 3 失败。两者都没有提供密码时才读取 `BINLOGVIZ_MYSQL_PASSWORD`。显式的 `password=` 表示使用空密码。默认用户为操作系统登录名，默认 TLS 模式为 `preferred`。TCP 端口依次取 `--port`、文件里的 `port`、`host` 附带的端口，最后使用 3306。
+- TLS 标志在合并后才校验，因此 TCP 连接下文件里的 `ssl-ca` 配命令行 `--ssl-mode verify_identity` 可以正常工作；Unix 套接字上使用 `ssl-mode = verify_identity` 会被拒绝（退出码 3）；文件里设置了 `ssl-ca` 时用 `--ssl-mode disabled` 覆盖也会被拒绝（退出码 3）。
 - 文件不存在或无法读取是 `input`（退出码 4），`details.reason` 为 `"defaults_file"`。文件里的语法错误或选项错误是 `usage`（退出码 3）。
 - `--defaults-group-suffix` 需要 `--defaults-file`。这两个标志都不能与位置参数文件、`-`、`--from-dir`、`--prefix`、`--index-file`、`--start-position` 或 `--stop-position` 同时使用。
-- 不传 `--host` 时，文件必须提供非空的 `host`；否则运行以通常的 `远程输入标志必须与 --host 一起使用` 用法错误失败。
+- 不传 `--host` 或 `--socket` 时，文件必须提供非空的 `host` 或 `socket`；否则运行以用法错误（退出码 3）失败。
 
 ## Flags
 
@@ -185,8 +188,9 @@ binlogviz analyze --defaults-file ~/.binlogviz.my.cnf
 | `--from-dir` | none | 从该目录自动发现 binlog 文件。必须与 `--prefix` 一起使用。 |
 | `--prefix` | none | 配合 `--from-dir` 使用的文件名前缀。必须与 `--from-dir` 一起使用。数字后缀前可省略 `.`；完整文件名只匹配该文件；单文件请直接传路径。 |
 | `--index-file` | none | `--from-dir` 目录中的 binlog 索引清单（例如 `binlog.index`）。相对条目按目录解析，按列出顺序读取；每个条目都必须是 `--from-dir` 内已存在的文件——`..`、指向别处的绝对路径、目标逃逸的符号链接、清单自列、同一文件的第二种写法，全部拒绝而不是钳制或重复读取。与 `--prefix` 互斥。 |
-| `--host` | none | 从存活服务器读取 binlog 事件：`host` 或 `host:port`。传入该参数即选择远程输入模式。 |
-| `--port` | `3306` | 远程输入的服务器端口；`--host` 内携带的端口优先，除非同时显式传入 `--port`。 |
+| `--host` | none | 从存活服务器读取 binlog 事件：`host` 或 `host:port`。传入该参数即选择远程输入模式。与 `--socket` 互斥。 |
+| `--port` | `3306` | 远程输入的服务器端口；依次采用 `--port`、`--defaults-file` 中的 `port`、`--host` 内携带的端口，最后使用 3306。与 `--socket`（以及从 `--defaults-file` 选中的 Unix 套接字）互斥。 |
+| `--socket` | none | 本地 MySQL 或 MariaDB 服务器的 Unix 域套接字路径。传入该参数即选择远程输入模式。与 `--host`、`--port` 及 `--ssl-mode verify_identity` 互斥。 |
 | `--user` | 操作系统登录名 | 远程输入的复制账号。 |
 | `--password` | none | 远程输入的账号密码；未传该 flag 时由 `BINLOGVIZ_MYSQL_PASSWORD` 补齐（推荐用法——使密码不出现在命令行）。绝不写入日志或输出。 |
 | `--server-id` | `0` = 随机 | 伪副本注册时使用的 `server_id`；必须非零，缺省时为密码学随机值。 |
@@ -285,7 +289,7 @@ binlogviz flashback mysql-bin.000123 --output-dir undo/ --file-per-table
 binlogviz flashback mysql-bin.000123 --output-dir undo/ --max-statements-per-file 500
 ```
 
-`flashback` 打印撤销选定行变更的 SQL。stdout 是脚本。除了读取远程 binlog 之外，flashback 不连接数据库。输入规则与 `analyze` 一致，包括远程模式：位置参数、stdin `-`、`--from-dir` 加 `--prefix` 或 `--index-file`，或复制协议输入 `--host`/`--port`/`--user`/`--password`/`--server-id`/`--start-file`/`--start-pos`/`--start-gtid`/`--ssl-mode`/`--ssl-ca`/`--ssl-cert`/`--ssl-key`/`--defaults-file`/`--defaults-group-suffix`（凭据、TLS、起点选择和选项文件的约定见「远程模式」一节）。远程读取以连接时拿到的 binlog 清单为界——不会跟随。远程模式拒绝位置/发现输入和本地位置选择；`--start-pos` 需要 `--start-file`，`--start-gtid` 与 `--start-file`/`--start-pos` 互斥。远程读取从事务中间开始或结束时，撤销已送达的部分；`partial_transaction` 警告标记的是选择切分，不是窗口截断。flashback 是实验功能：执行生成的 SQL 之前必须先审阅。
+`flashback` 打印撤销选定行变更的 SQL。stdout 是脚本。除了读取远程 binlog 之外，flashback 不连接数据库。输入规则与 `analyze` 一致，包括远程模式：位置参数、stdin `-`、`--from-dir` 加 `--prefix` 或 `--index-file`，或复制协议输入 `--host`/`--port`/`--socket`/`--user`/`--password`/`--server-id`/`--start-file`/`--start-pos`/`--start-gtid`/`--ssl-mode`/`--ssl-ca`/`--ssl-cert`/`--ssl-key`/`--defaults-file`/`--defaults-group-suffix`（凭据、TLS、起点选择和选项文件的约定见「远程模式」一节）。远程读取以连接时拿到的 binlog 清单为界——不会跟随。远程模式拒绝位置/发现输入和本地位置选择；`--start-pos` 需要 `--start-file`，`--start-gtid` 与 `--start-file`/`--start-pos` 互斥。远程读取从事务中间开始或结束时，撤销已送达的部分；`partial_transaction` 警告标记的是选择切分，不是窗口截断。flashback 是实验功能：执行生成的 SQL 之前必须先审阅。
 
 选择条件与 `analyze` 相同：`--include-schema`、`--exclude-schema`、`--include-table`、`--exclude-table`、`--dml`、`--start`、`--end`、`--start-position`、`--stop-position`（仅对单个显式文件）、`--include-gtids`、`--exclude-gtids`、`--thread-id` 和 `--where`。`--schema-file` 是可选的表定义 SQL（`mysqldump --no-data`，或一份或多份 `SHOW CREATE TABLE`，含 `mysql --batch` 把语句内部换行写成 `\n` 的输出），不是过滤器。binlog 没有行元数据时（MySQL 8.x 的 `MINIMAL`、以及 5.7），它还是列名、类型事实和主键的来源；脚本注释、stderr 和 `--plan` 都会标明主键来自这份文件。后续 `ALTER` 改动过主键时，这份定义的主键会被丢弃并给出警告（`schema_file_key_unmodelled`），撤销改为匹配全部列。文件必须是事故当时的表结构。普通转储不必带 `USE`：库名来自 `-- Host: ... Database:` 头、`--schema-file-db`，或 binlog 里该表唯一的库。多份 `SHOW CREATE TABLE` 可以放在同一个文件里，中间没有 `;`。库名有歧义时只警告，不用这份定义。`Database:` 头里的库名可以带空格。binlog 里的名字全是小写、而文件里只有大小写不同的同名表时（例如转储来自 `lower_case_table_names=0` 的库，binlog 来自 `lower_case_table_names=1` 或 `2` 的库），flashback 采用这张表，警告里写出文件中的表名，行数据仍按它校验。binlog 名字含大写，或文件里有两张只差大小写的表时，不做这种匹配。DELETE 变成前镜像的 `INSERT`。INSERT 变成后镜像的 `DELETE`。UPDATE 把每一列设回前镜像，并用后镜像的主键匹配。顺序是 binlog 逆序。整个撤销是一个 XA 事务，文件本身不会提交。`mysql --force` 不会提交前缀，同一个会话里后面的 `BEGIN`、`START TRANSACTION` 或 DDL 也不会（ADR 0014）。执行需要在 `binlogviz.*` 上具备 `CREATE`、`CREATE ROUTINE` 和 `ALTER ROUTINE`，以及官方 `mysql` 客户端。`verify` 每次执行都会新建一个结束过程，并在结束时删掉它。残留过程用 `DROP DATABASE binlogviz` 清掉。应用方式是 `binlogviz flashback verify <file> | mysql --default-character-set=utf8mb4`。注释写原 GTID，没有则写 `GTID unavailable`，以及 `file:start-position`。
 
@@ -317,7 +321,7 @@ cat mysql-bin.000123 | binlogviz redo -
 
 `redo` 按 binlog 顺序打印重演所选变更的 SQL——即 `2sql` 方向。stdout 是脚本，在解析和规划全部完成之前一直是暂存的，拒绝或文件损坏时什么都不留下。除了读取远端 binlog 之外不连接数据库。请自行审阅脚本并执行——用于时间点恢复的副本回放、选择性重演或审计。redo 是实验功能。
 
-输入规则与 `analyze` 一致，包括远端模式：位置参数、stdin `-`、`--from-dir` 加 `--prefix` 或 `--index-file`，或复制协议输入 `--host`/`--port`/`--user`/`--password`/`--server-id`/`--start-file`/`--start-pos`/`--start-gtid`/`--ssl-mode`/`--ssl-ca`/`--ssl-cert`/`--ssl-key`/`--defaults-file`/`--defaults-group-suffix`。远端读取以连接时拿到的 binlog 清单为界——不会跟随。远端模式拒绝位置/发现输入和本地位置选择；`--start-pos` 需要 `--start-file`，`--start-gtid` 与 `--start-file`/`--start-pos` 互斥。选择条件与 `analyze` 相同：`--include-schema`、`--exclude-schema`、`--include-table`、`--exclude-table`、`--dml`、`--start`、`--end`、`--start-position`、`--stop-position`（仅对单个显式文件）、`--include-gtids`、`--exclude-gtids`、`--thread-id` 和 `--where`。`--schema-file` 和 `--schema-file-db` 遵循 flashback 的契约——必须是事故当时的表结构，且不是过滤器。
+输入规则与 `analyze` 一致，包括远端模式：位置参数、stdin `-`、`--from-dir` 加 `--prefix` 或 `--index-file`，或复制协议输入 `--host`/`--port`/`--socket`/`--user`/`--password`/`--server-id`/`--start-file`/`--start-pos`/`--start-gtid`/`--ssl-mode`/`--ssl-ca`/`--ssl-cert`/`--ssl-key`/`--defaults-file`/`--defaults-group-suffix`。远端读取以连接时拿到的 binlog 清单为界——不会跟随。远端模式拒绝位置/发现输入和本地位置选择；`--start-pos` 需要 `--start-file`，`--start-gtid` 与 `--start-file`/`--start-pos` 互斥。选择条件与 `analyze` 相同：`--include-schema`、`--exclude-schema`、`--include-table`、`--exclude-table`、`--dml`、`--start`、`--end`、`--start-position`、`--stop-position`（仅对单个显式文件）、`--include-gtids`、`--exclude-gtids`、`--thread-id` 和 `--where`。`--schema-file` 和 `--schema-file-db` 遵循 flashback 的契约——必须是事故当时的表结构，且不是过滤器。
 
 `--where EXPR` 只保留谓词可证为真的行，与其余选择条件是逻辑与。谓词读 INSERT 的后镜像、DELETE 和 UPDATE 的前镜像——与上文 `flashback --where` 使用相同的匹配镜像、表达式子集、三值结果、`where_column` 拒绝和部分事务警告（ADR 0024）。`binlog_row_metadata=MINIMAL` 时，谓词里的列名与输出的列名一样通过 `--schema-file` 或解析到的 DDL 解析；没有可解析的定义时仍是 `names` 拒绝。
 

@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/go-mysql-org/go-mysql/client"
@@ -34,6 +35,7 @@ type StartPos struct {
 type Config struct {
 	Host     string
 	Port     uint16
+	Socket   string
 	User     string
 	Password string
 	ServerID uint32
@@ -128,7 +130,39 @@ func open(ctx context.Context, cfg Config, tlsConfig *tls.Config) (*Source, erro
 	}
 
 	src := &Source{}
-	syncer := replication.NewBinlogSyncer(replication.BinlogSyncerConfig{
+	syncer := replication.NewBinlogSyncer(buildSyncerConfig(serverID, cfg, tlsConfig, src))
+	src.syncer = syncer
+
+	var stream *replication.BinlogStreamer
+	var err error
+	if cfg.GTIDSet != nil {
+		stream, err = syncer.StartSyncGTID(cfg.GTIDSet)
+	} else {
+		stream, err = syncer.StartSync(mysql.Position{Name: cfg.Start.File, Pos: cfg.Start.Pos})
+	}
+	if err != nil {
+		syncer.Close()
+		if src.probeErr != nil {
+			return nil, src.probeErr
+		}
+		return nil, &Error{Reason: classifyOpenError(err), Err: err}
+	}
+	src.stream = stream
+	return src, nil
+}
+
+// unixSocketAddr guarantees the address passed to go-mysql contains "/", so
+// go-mysql's getNetProto sets c.proto = "unix" (needed by caching_sha2_password
+// over a non-TLS Unix socket).
+func unixSocketAddr(path string) string {
+	if !strings.Contains(path, "/") {
+		return "./" + path
+	}
+	return path
+}
+
+func buildSyncerConfig(serverID uint32, cfg Config, tlsConfig *tls.Config, src *Source) replication.BinlogSyncerConfig {
+	syncerCfg := replication.BinlogSyncerConfig{
 		ServerID:  serverID,
 		Flavor:    cfg.Flavor,
 		Host:      cfg.Host,
@@ -151,25 +185,17 @@ func open(ctx context.Context, cfg Config, tlsConfig *tls.Config) (*Source, erro
 			src.serverVersion = c.GetServerVersion()
 			return src.probeErr
 		},
-	})
-	src.syncer = syncer
-
-	var stream *replication.BinlogStreamer
-	var err error
-	if cfg.GTIDSet != nil {
-		stream, err = syncer.StartSyncGTID(cfg.GTIDSet)
-	} else {
-		stream, err = syncer.StartSync(mysql.Position{Name: cfg.Start.File, Pos: cfg.Start.Pos})
 	}
-	if err != nil {
-		syncer.Close()
-		if src.probeErr != nil {
-			return nil, src.probeErr
+	if cfg.Socket != "" {
+		socketPath := cfg.Socket
+		syncerCfg.Host = unixSocketAddr(socketPath)
+		syncerCfg.Port = 0
+		syncerCfg.Dialer = func(dctx context.Context, _, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(dctx, "unix", socketPath)
 		}
-		return nil, &Error{Reason: classifyOpenError(err), Err: err}
 	}
-	src.stream = stream
-	return src, nil
+	return syncerCfg
 }
 
 // probe runs inside go-mysql's Option hook: post-auth, pre-dump, on the dump
