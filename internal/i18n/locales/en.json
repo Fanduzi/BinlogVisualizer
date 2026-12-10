@@ -17,7 +17,7 @@
   },
   "cmd.analyze.use": {
     "description": "Analyze command usage",
-    "other": "analyze [binlog files... | -] | --from-dir DIR --prefix PREFIX | --host HOST | --defaults-file FILE"
+    "other": "analyze [binlog files... | -] | --from-dir DIR --prefix PREFIX | --host HOST | --socket PATH | --defaults-file FILE"
   },
   "cmd.analyze.short": {
     "description": "Analyze command short description",
@@ -159,6 +159,10 @@
     "description": "Remote port flag description",
     "other": "Server port for remote input. Precedence is --port, port in --defaults-file, port embedded in the host, then 3306"
   },
+  "cmd.analyze.flag.socket": {
+    "description": "Remote Unix domain socket flag description",
+    "other": "Unix domain socket path for a local MySQL or MariaDB server; selects remote input mode. Mutually exclusive with --host and --port"
+  },
   "cmd.analyze.flag.user": {
     "description": "Remote user flag description",
     "other": "Replication account for remote input; defaults to the OS login name"
@@ -185,7 +189,7 @@
   },
   "cmd.analyze.flag.sslMode": {
     "description": "Remote ssl-mode flag description",
-    "other": "TLS mode for remote input: disabled, preferred (default, TLS when the server offers it), required (TLS, certificate not verified), verify_ca (certificate chain verified against --ssl-ca or the system roots), or verify_identity (chain and hostname verified)"
+    "other": "TLS mode for remote input: disabled, preferred (default, TLS when the server offers it), required (TLS, certificate not verified), verify_ca (certificate chain verified against --ssl-ca or the system roots), or verify_identity (chain and hostname verified; TCP only)"
   },
   "cmd.analyze.flag.sslCA": {
     "description": "Remote ssl-ca flag description",
@@ -217,15 +221,27 @@
   },
   "error.remoteCombineArgs": {
     "description": "Error when remote input is combined with local input modes",
-    "other": "remote input (--host) cannot be combined with binlog file arguments, -, --from-dir/--prefix/--index-file, or --start-position/--stop-position"
+    "other": "remote input (--host/--socket) cannot be combined with binlog file arguments, -, --from-dir/--prefix/--index-file, or --start-position/--stop-position"
   },
   "error.remoteDefaultsCombineArgs": {
     "description": "Error when a remote option-file flag is combined with local input",
     "other": "--defaults-file and --defaults-group-suffix cannot be combined with binlog file arguments, -, --from-dir/--prefix/--index-file, or --start-position/--stop-position"
   },
   "error.remoteRequiresHost": {
-    "description": "Error when remote flags are passed without --host",
-    "other": "remote input flags require --host"
+    "description": "Error when remote flags are passed without --host or --socket",
+    "other": "remote input flags require --host, --socket, or a --defaults-file setting host or socket"
+  },
+  "error.remoteSocketEmpty": {
+    "description": "Error for an empty --socket path",
+    "other": "--socket requires a socket path"
+  },
+  "error.remoteSocketConflict": {
+    "description": "Error when --socket is combined with --host or --port",
+    "other": "--socket cannot be combined with --host or --port"
+  },
+  "error.remotePortWithDefaultsSocket": {
+    "description": "Error when --port is combined with a Unix socket from --defaults-file",
+    "other": "--port cannot be used with a Unix socket from --defaults-file"
   },
   "error.remoteDefaultsFileEmpty": {
     "description": "Error for an empty --defaults-file path",
@@ -637,7 +653,7 @@
   },
   "cmd.flashback.use": {
     "description": "Flashback command usage",
-    "other": "flashback [binlog files... | -] | --from-dir DIR (--prefix PREFIX | --index-file FILE) | --host HOST | --defaults-file FILE"
+    "other": "flashback [binlog files... | -] | --from-dir DIR (--prefix PREFIX | --index-file FILE) | --host HOST | --socket PATH | --defaults-file FILE"
   },
   "cmd.flashback.short": {
     "description": "Flashback command short description",
@@ -685,7 +701,7 @@
   },
   "cmd.flashback.long": {
     "description": "Flashback command long description",
-    "other": "Print SQL that reverses selected ROW changes: DELETE becomes INSERT of the before-image, INSERT becomes DELETE, and UPDATE returns the row to its before-image. Statements are in reverse binlog order, in one XA transaction. The file does not commit. A failed statement, including under mysql --force, does not commit a prefix. BEGIN, START TRANSACTION, and DDL while the undo is open fail and do not commit it. Apply needs CREATE, CREATE ROUTINE, and ALTER ROUTINE on binlogviz.*, SELECT, INSERT, UPDATE, DELETE on the tables the undo changes, and the stock mysql client. Success, when nothing was skipped, is a line matching ^binlogviz: undo committed, [0-9]+ statements$. When some rows were skipped it is ^binlogviz: undo committed with skips, [0-9]+ applied, [0-9]+ skipped$. The marker is CONCAT pieces, so that literal is not in the SQL. mysql --force -v echoes the statement, and a plain grep of that echo is not a commit. Automation uses set -o pipefail and grep -E. Exit 0 without the matching line is not success. N counts undo statements that changed exactly one row. A keyed UPDATE or DELETE, including a no-PK LIMIT 1 match, must affect exactly one row or the undo rolls back. --conflict guard counts 1 row as applied, 0 rows as skipped, and any other count as a rollback. The clean marker prints only when at least one row changed and nothing was skipped. A rolled-back apply prints binlogviz: undo rolled back, no rows changed on stdout, and stderr shows the real errno and message. Without --force the mysql client exits 1. A stream cut after COMMIT leaves the undo committed with no marker. BINARY(n) values are written padded to n bytes with 0x00. VARBINARY, BLOB, and CHAR are not. Apply it with: binlogviz flashback verify FILE | mysql --default-character-set=utf8mb4. Select rows with the same table, schema, --dml, time, position, and GTID filters as analyze. The script goes to stdout. Review it before applying. This command does not connect to a database except to read a remote binlog with --host. A remote read is bounded: it stops at the last binlog the server listed at connect time. --schema-file names generated columns when the binlog has no CREATE TABLE, and must describe the table as it was at incident time. ENUM is the member index and SET is the bitmask. ENUM index 0, a zero date, and an omitted generated column logged as NULL are restored by dropping only the sql_mode flags that reject them, for that statement only. A logged value that contradicts a generated expression is refused. An expression that cannot be checked is omitted, and the script guard checks that each omitted generated column is generated on the target. Exit 10 (kind resource) is a spill or memory ceiling: details.reason spill_limit when BINLOGVIZ_SPILL_BYTES is a positive byte count and the row plus review spills grow past it, or memory_limit when HeapAlloc stays above 90% of the heap ceiling (BINLOGVIZ_MEMORY_BYTES, or GOMEMLIMIT when that variable is unset) after one GC. With --include-gtids or --exclude-gtids, exit 10 is also details.reason matched_gtid_intervals when the matched GTIDs need more than 100000 separate intervals in selection.matched_gtid_set. BINLOGVIZ_SPILL_BYTES, when set, must be a positive base-10 integer; any other value is exit 3 before a binlog is read. Unset means no byte ceiling. BINLOGVIZ_MEMORY_BYTES uses the same rule and, when set, replaces GOMEMLIMIT as the heap ceiling. Exit 10 is never exit 2, and writes no plan and no script."
+    "other": "Print SQL that reverses selected ROW changes: DELETE becomes INSERT of the before-image, INSERT becomes DELETE, and UPDATE returns the row to its before-image. Statements are in reverse binlog order, in one XA transaction. The file does not commit. A failed statement, including under mysql --force, does not commit a prefix. BEGIN, START TRANSACTION, and DDL while the undo is open fail and do not commit it. Apply needs CREATE, CREATE ROUTINE, and ALTER ROUTINE on binlogviz.*, SELECT, INSERT, UPDATE, DELETE on the tables the undo changes, and the stock mysql client. Success, when nothing was skipped, is a line matching ^binlogviz: undo committed, [0-9]+ statements$. When some rows were skipped it is ^binlogviz: undo committed with skips, [0-9]+ applied, [0-9]+ skipped$. The marker is CONCAT pieces, so that literal is not in the SQL. mysql --force -v echoes the statement, and a plain grep of that echo is not a commit. Automation uses set -o pipefail and grep -E. Exit 0 without the matching line is not success. N counts undo statements that changed exactly one row. A keyed UPDATE or DELETE, including a no-PK LIMIT 1 match, must affect exactly one row or the undo rolls back. --conflict guard counts 1 row as applied, 0 rows as skipped, and any other count as a rollback. The clean marker prints only when at least one row changed and nothing was skipped. A rolled-back apply prints binlogviz: undo rolled back, no rows changed on stdout, and stderr shows the real errno and message. Without --force the mysql client exits 1. A stream cut after COMMIT leaves the undo committed with no marker. BINARY(n) values are written padded to n bytes with 0x00. VARBINARY, BLOB, and CHAR are not. Apply it with: binlogviz flashback verify FILE | mysql --default-character-set=utf8mb4. Select rows with the same table, schema, --dml, time, position, and GTID filters as analyze. The script goes to stdout. Review it before applying. This command does not connect to a database except to read a remote binlog with --host, --socket, or --defaults-file. A remote read is bounded: it stops at the last binlog the server listed at connect time. --schema-file names generated columns when the binlog has no CREATE TABLE, and must describe the table as it was at incident time. ENUM is the member index and SET is the bitmask. ENUM index 0, a zero date, and an omitted generated column logged as NULL are restored by dropping only the sql_mode flags that reject them, for that statement only. A logged value that contradicts a generated expression is refused. An expression that cannot be checked is omitted, and the script guard checks that each omitted generated column is generated on the target. Exit 10 (kind resource) is a spill or memory ceiling: details.reason spill_limit when BINLOGVIZ_SPILL_BYTES is a positive byte count and the row plus review spills grow past it, or memory_limit when HeapAlloc stays above 90% of the heap ceiling (BINLOGVIZ_MEMORY_BYTES, or GOMEMLIMIT when that variable is unset) after one GC. With --include-gtids or --exclude-gtids, exit 10 is also details.reason matched_gtid_intervals when the matched GTIDs need more than 100000 separate intervals in selection.matched_gtid_set. BINLOGVIZ_SPILL_BYTES, when set, must be a positive base-10 integer; any other value is exit 3 before a binlog is read. Unset means no byte ceiling. BINLOGVIZ_MEMORY_BYTES uses the same rule and, when set, replaces GOMEMLIMIT as the heap ceiling. Exit 10 is never exit 2, and writes no plan and no script."
   },
   "error.prefixDotHint": {
     "description": "Hint when prefix matching finds no files and prefix has no trailing dot",
@@ -2021,7 +2037,7 @@
   },
   "cmd.redo.use": {
     "description": "Redo command usage",
-    "other": "redo [binlog files... | -] | --from-dir DIR (--prefix PREFIX | --index-file FILE) | --host HOST | --defaults-file FILE"
+    "other": "redo [binlog files... | -] | --from-dir DIR (--prefix PREFIX | --index-file FILE) | --host HOST | --socket PATH | --defaults-file FILE"
   },
   "cmd.redo.short": {
     "description": "Redo command short description",
@@ -2029,7 +2045,7 @@
   },
   "cmd.redo.long": {
     "description": "Redo command long description",
-    "other": "Print SQL that replays selected ROW changes in binlog order: INSERT becomes INSERT of the after-image, DELETE becomes DELETE of the before-image, and UPDATE sets the after-image where the before-image matched. Transaction boundaries mirror the stream: BEGIN and COMMIT appear where the source logged them, and a transaction still open at the end of the input is committed with a stderr warning. Kept QUERY events (DDL, ADMIN, unclassified) pass through verbatim with USE context; ROWS_QUERY annotations become -- comments. UPDATE and DELETE match on the primary key when the binlog names one, otherwise on every column with LIMIT 1. The script goes to stdout only after the whole input parses and plans cleanly; a refused or truncated run writes nothing. Apply it by piping to mysql like binlog2sql output: binlogviz redo mysql-bin.000001 | mysql --default-character-set=utf8mb4. binlog_row_metadata=MINIMAL input needs --schema-file to supply column names and type facts, or the run refuses. Statement-format (STATEMENT/MIXED) binlogs are refused. This command does not connect to a database except to read a remote binlog with --host. A remote read is bounded: it stops at the last binlog the server listed at connect time."
+    "other": "Print SQL that replays selected ROW changes in binlog order: INSERT becomes INSERT of the after-image, DELETE becomes DELETE of the before-image, and UPDATE sets the after-image where the before-image matched. Transaction boundaries mirror the stream: BEGIN and COMMIT appear where the source logged them, and a transaction still open at the end of the input is committed with a stderr warning. Kept QUERY events (DDL, ADMIN, unclassified) pass through verbatim with USE context; ROWS_QUERY annotations become -- comments. UPDATE and DELETE match on the primary key when the binlog names one, otherwise on every column with LIMIT 1. The script goes to stdout only after the whole input parses and plans cleanly; a refused or truncated run writes nothing. Apply it by piping to mysql like binlog2sql output: binlogviz redo mysql-bin.000001 | mysql --default-character-set=utf8mb4. binlog_row_metadata=MINIMAL input needs --schema-file to supply column names and type facts, or the run refuses. Statement-format (STATEMENT/MIXED) binlogs are refused. This command does not connect to a database except to read a remote binlog with --host, --socket, or --defaults-file. A remote read is bounded: it stops at the last binlog the server listed at connect time."
   },
   "cmd.redo.example": {
     "description": "Redo command examples",

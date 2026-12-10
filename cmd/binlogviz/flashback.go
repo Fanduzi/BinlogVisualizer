@@ -333,6 +333,7 @@ func refreshFlashbackHelp(cmd *cobra.Command) {
 		"max-statements-per-file": "cmd.flashback.flag.maxStatementsPerFile",
 		"host":                    "cmd.analyze.flag.host",
 		"port":                    "cmd.analyze.flag.port",
+		"socket":                  "cmd.analyze.flag.socket",
 		"user":                    "cmd.analyze.flag.user",
 		"password":                "cmd.analyze.flag.password",
 		"server-id":               "cmd.analyze.flag.serverID",

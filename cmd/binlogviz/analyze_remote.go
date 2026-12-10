@@ -20,9 +20,9 @@ import (
 )
 
 // remoteFlagNames is the flag surface that selects remote input mode (ADR
-// 0021). The host comes from --host or an explicit --defaults-file.
+// 0021). The endpoint comes from --host, --socket, or an explicit --defaults-file.
 var remoteFlagNames = []string{
-	"host", "port", "user", "password", "server-id",
+	"host", "port", "socket", "user", "password", "server-id",
 	"start-file", "start-pos", "start-gtid", "ssl-mode",
 	"ssl-ca", "ssl-cert", "ssl-key", "defaults-file",
 	"defaults-group-suffix",
@@ -32,6 +32,7 @@ func registerRemoteFlags(cmd *cobra.Command, opts *analyzeOptions) {
 	flags := cmd.Flags()
 	flags.StringVar(&opts.remoteHost, "host", "", i18n.T("cmd.analyze.flag.host"))
 	flags.Uint16Var(&opts.remotePort, "port", 3306, i18n.T("cmd.analyze.flag.port"))
+	flags.StringVar(&opts.remoteSocket, "socket", "", i18n.T("cmd.analyze.flag.socket"))
 	flags.StringVar(&opts.remoteUser, "user", "", i18n.T("cmd.analyze.flag.user"))
 	flags.StringVar(&opts.remotePassword, "password", "", i18n.T("cmd.analyze.flag.password"))
 	flags.Uint32Var(&opts.remoteServerID, "server-id", 0, i18n.T("cmd.analyze.flag.serverID"))
@@ -78,8 +79,9 @@ func validateRemoteArgs(cmd *cobra.Command, args []string, opts *analyzeOptions)
 	}
 	flags := cmd.Flags()
 	defaultsFile, defaultsSuffix := flags.Changed("defaults-file"), flags.Changed("defaults-group-suffix")
+	socketChanged := flags.Changed("socket")
 	localDiscovery := opts.fromDir != "" || opts.prefix != "" || opts.indexFile != ""
-	if defaultsFile || defaultsSuffix {
+	if defaultsFile || defaultsSuffix || socketChanged {
 		localDiscovery = localDiscovery || flags.Changed("from-dir") || flags.Changed("prefix") || flags.Changed("index-file")
 	}
 	if len(args) > 0 || localDiscovery || flags.Changed("start-position") || flags.Changed("stop-position") {
@@ -94,7 +96,13 @@ func validateRemoteArgs(cmd *cobra.Command, args []string, opts *analyzeOptions)
 	if defaultsSuffix && !defaultsFile {
 		return clierr.Errorf(clierr.KindUsage, "%s", i18n.T("error.remoteDefaultsSuffixRequiresFile"))
 	}
-	if !defaultsFile && strings.TrimSpace(opts.remoteHost) == "" {
+	if socketChanged && strings.TrimSpace(opts.remoteSocket) == "" {
+		return clierr.Errorf(clierr.KindUsage, "%s", i18n.T("error.remoteSocketEmpty"))
+	}
+	if socketChanged && (flags.Changed("host") || flags.Changed("port")) {
+		return clierr.Errorf(clierr.KindUsage, "%s", i18n.T("error.remoteSocketConflict"))
+	}
+	if !defaultsFile && strings.TrimSpace(opts.remoteHost) == "" && strings.TrimSpace(opts.remoteSocket) == "" {
 		return clierr.Errorf(clierr.KindUsage, "%s", i18n.T("error.remoteRequiresHost"))
 	}
 	for _, name := range []string{"ssl-ca", "ssl-cert", "ssl-key"} {
@@ -108,7 +116,51 @@ func validateRemoteArgs(cmd *cobra.Command, args []string, opts *analyzeOptions)
 // remoteRunConfig is the validated connection request plus its display label.
 type remoteRunConfig struct {
 	cfg    remote.Config
-	origin string // remote://host:port, the synthetic path prefix for events
+	origin string // remote://host:port or remote://unix:<path>, the synthetic path prefix for events
+}
+
+type remoteEndpoint struct {
+	host   string
+	port   uint16
+	socket string
+	origin string
+}
+
+func resolveRemoteEndpoint(cmd *cobra.Command, opts *analyzeOptions, defaults remote.DefaultsOptions) (remoteEndpoint, error) {
+	changed := cmd.Flags().Changed
+	if changed("socket") {
+		sock := strings.TrimSpace(opts.remoteSocket)
+		if sock == "" {
+			return remoteEndpoint{}, clierr.Errorf(clierr.KindUsage, "%s", i18n.T("error.remoteSocketEmpty"))
+		}
+		return remoteEndpoint{socket: sock, origin: fmt.Sprintf("remote://unix:%s", sock)}, nil
+	}
+	if !changed("host") && defaults.UseSocket() {
+		if changed("port") {
+			return remoteEndpoint{}, clierr.Errorf(clierr.KindUsage, "%s", i18n.T("error.remotePortWithDefaultsSocket"))
+		}
+		sock := strings.TrimSpace(defaults.Socket)
+		return remoteEndpoint{socket: sock, origin: fmt.Sprintf("remote://unix:%s", sock)}, nil
+	}
+	host := opts.remoteHost
+	if defaults.HasHost && !changed("host") {
+		host = defaults.Host
+	}
+	port, portSet := opts.remotePort, changed("port")
+	if defaults.HasPort && !portSet {
+		port, portSet = defaults.Port, true
+	}
+	host, port, err := remote.NormalizeHost(strings.TrimSpace(host), port, portSet)
+	if err != nil {
+		return remoteEndpoint{}, clierr.Errorf(clierr.KindUsage, "%s", err.Error())
+	}
+	if host == "" {
+		return remoteEndpoint{}, clierr.Errorf(clierr.KindUsage, "%s", i18n.T("error.remoteRequiresHost"))
+	}
+	if port == 0 {
+		return remoteEndpoint{}, clierr.Errorf(clierr.KindUsage, "invalid --port 0")
+	}
+	return remoteEndpoint{host: host, port: port, origin: fmt.Sprintf("remote://%s:%d", host, port)}, nil
 }
 
 // buildRemoteRunConfig validates the remote flag combination into a Config.
@@ -120,27 +172,16 @@ func buildRemoteRunConfig(cmd *cobra.Command, opts *analyzeOptions) (remoteRunCo
 	if err != nil {
 		return out, err
 	}
+	endpoint, err := resolveRemoteEndpoint(cmd, opts, defaults)
+	if err != nil {
+		return out, err
+	}
 	changed := cmd.Flags().Changed
 	choose := func(name, flagValue, fileValue string, hasFileValue bool) string {
 		if hasFileValue && !changed(name) {
 			return fileValue
 		}
 		return flagValue
-	}
-	host := choose("host", opts.remoteHost, defaults.Host, defaults.HasHost)
-	port, portSet := opts.remotePort, changed("port")
-	if defaults.HasPort && !portSet {
-		port, portSet = defaults.Port, true
-	}
-	host, port, err = remote.NormalizeHost(strings.TrimSpace(host), port, portSet)
-	if err != nil {
-		return out, clierr.Errorf(clierr.KindUsage, "%s", err.Error())
-	}
-	if host == "" {
-		return out, clierr.Errorf(clierr.KindUsage, "%s", i18n.T("error.remoteRequiresHost"))
-	}
-	if port == 0 {
-		return out, clierr.Errorf(clierr.KindUsage, "invalid --port 0")
 	}
 	if changed("start-pos") && !changed("start-file") {
 		return out, clierr.Errorf(clierr.KindUsage, "%s", i18n.T("error.remotePosRequiresFile"))
@@ -165,6 +206,11 @@ func buildRemoteRunConfig(cmd *cobra.Command, opts *analyzeOptions) (remoteRunCo
 	if err := remote.ValidateTLSFlags(sslMode, sslCA, sslCert, sslKey); err != nil {
 		return out, clierr.Wrap(clierr.KindUsage, err)
 	}
+	if endpoint.socket != "" {
+		if err := remote.ValidateSocketTLS(sslMode); err != nil {
+			return out, clierr.Wrap(clierr.KindUsage, err)
+		}
+	}
 	user := choose("user", opts.remoteUser, defaults.User, defaults.HasUser)
 	if user == "" && (!changed("defaults-file") || (!changed("user") && !defaults.HasUser)) {
 		user = defaultRemoteUser()
@@ -182,8 +228,9 @@ func buildRemoteRunConfig(cmd *cobra.Command, opts *analyzeOptions) (remoteRunCo
 	}
 
 	out.cfg = remote.Config{
-		Host:     host,
-		Port:     port,
+		Host:     endpoint.host,
+		Port:     endpoint.port,
+		Socket:   endpoint.socket,
 		User:     user,
 		Password: password,
 		ServerID: opts.remoteServerID,
@@ -202,7 +249,7 @@ func buildRemoteRunConfig(cmd *cobra.Command, opts *analyzeOptions) (remoteRunCo
 	} else {
 		out.cfg.Start = remote.StartPos{File: opts.remoteStartFile, Pos: opts.remoteStartPos}
 	}
-	out.origin = fmt.Sprintf("remote://%s:%d", host, port)
+	out.origin = endpoint.origin
 	return out, nil
 }
 

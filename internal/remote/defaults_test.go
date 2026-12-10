@@ -35,7 +35,7 @@ user = alice
 password = from-client
 ssl_mode = required
 ssl_ca = /ca.pem
-socket = /tmp/mysql.sock
+protocol = tcp
 default-character-set = utf8mb4
 
 [BinlogViz] # header comment
@@ -64,6 +64,7 @@ ssl_ca = /new-ca.pem
 		SSLMode: SSLVerifyCA, SSLCA: "/new-ca.pem", SSLCert: "/cert.pem", SSLKey: "/key.pem",
 		HasHost: true, HasPort: true, HasUser: true, HasPassword: true,
 		HasSSLMode: true, HasSSLCA: true, HasSSLCert: true, HasSSLKey: true,
+		hostGroup: 3, socketGroup: -1,
 	}
 	if got != want {
 		t.Fatal("unexpected settings or presence flags")
@@ -76,7 +77,7 @@ func TestDefaultsFileWithoutSuffixIgnoresSuffixGroups(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != (DefaultsOptions{Host: "plain", HasHost: true, HasPassword: true}) {
+	if got != (DefaultsOptions{Host: "plain", HasHost: true, HasPassword: true, hostGroup: 0, socketGroup: -1}) {
 		t.Fatal("unexpected settings or presence flags")
 	}
 }
@@ -163,6 +164,7 @@ func TestDefaultsFileSyntaxErrors(t *testing.T) {
 		{"empty header", "[]\n", "malformed option group header"},
 		{"option before header", "host = db\n[client]\n", "before any group header"},
 		{"known key without value", "[client]\nhost\n", "requires a value"},
+		{"socket without value", "[client]\nsocket\n", "requires a value"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -187,5 +189,104 @@ func TestDefaultsFileReadErrorsArePathErrors(t *testing.T) {
 	_, err = LoadDefaultsFile(t.TempDir(), "")
 	if !errors.As(err, &pathErr) {
 		t.Fatalf("directory err = %v, want *os.PathError", err)
+	}
+}
+
+func TestDefaultsFileSocketParsingAndPrecedence(t *testing.T) {
+	cases := []struct {
+		name       string
+		body       string
+		suffix     string
+		wantSocket string
+		wantHas    bool
+		wantUse    bool
+	}{
+		{
+			name:       "client socket with port",
+			body:       "[client]\nport = 3306\nsocket = /var/run/mysqld/mysqld.sock\nuser = replica\n",
+			wantSocket: "/var/run/mysqld/mysqld.sock",
+			wantHas:    true,
+			wantUse:    true,
+		},
+		{
+			name:       "binlogviz socket overrides client socket",
+			body:       "[client]\nsocket = /tmp/a.sock\n[binlogviz]\nsocket = /tmp/b.sock\n",
+			wantSocket: "/tmp/b.sock",
+			wantHas:    true,
+			wantUse:    true,
+		},
+		{
+			name:       "quoted socket in suffixed group",
+			body:       "[client]\nsocket = /tmp/a.sock\n[binlogviz_local]\nsocket = \"/tmp/my #1.sock\" # trailing\n",
+			suffix:     "_local",
+			wantSocket: "/tmp/my #1.sock",
+			wantHas:    true,
+			wantUse:    true,
+		},
+		{
+			name:       "localhost with socket uses socket",
+			body:       "[client]\nhost = LOCALHOST\nsocket = /tmp/mysql.sock\n",
+			wantSocket: "/tmp/mysql.sock",
+			wantHas:    true,
+			wantUse:    true,
+		},
+		{
+			name:       "localhost without socket uses tcp",
+			body:       "[client]\nhost = localhost\n",
+			wantSocket: "",
+			wantHas:    false,
+			wantUse:    false,
+		},
+		{
+			name:       "same-group tcp host wins over socket",
+			body:       "[client]\nhost = 127.0.0.1\nsocket = /tmp/mysql.sock\n",
+			wantSocket: "/tmp/mysql.sock",
+			wantHas:    true,
+			wantUse:    false,
+		},
+		{
+			name:       "higher-precedence host overrides client socket",
+			body:       "[client]\nsocket = /var/run/mysqld/mysqld.sock\n[binlogviz_prod]\nhost = db.prod\n",
+			suffix:     "_prod",
+			wantSocket: "/var/run/mysqld/mysqld.sock",
+			wantHas:    true,
+			wantUse:    false,
+		},
+		{
+			name:       "higher-precedence socket overrides client host",
+			body:       "[client]\nhost = 127.0.0.1\n[binlogviz]\nsocket = /var/run/mysqld/mysqld.sock\n",
+			wantSocket: "/var/run/mysqld/mysqld.sock",
+			wantHas:    true,
+			wantUse:    true,
+		},
+		{
+			name:       "higher-precedence empty socket clears client socket",
+			body:       "[client]\nsocket = /var/run/mysqld/mysqld.sock\n[binlogviz]\nsocket =\n",
+			wantSocket: "",
+			wantHas:    true,
+			wantUse:    false,
+		},
+		{
+			name:       "higher-precedence empty host falls back to client socket",
+			body:       "[client]\nhost = 127.0.0.1\nsocket = /var/run/mysqld/mysqld.sock\n[binlogviz]\nhost =\n",
+			wantSocket: "/var/run/mysqld/mysqld.sock",
+			wantHas:    true,
+			wantUse:    true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeDefaultsFile(t, tc.body)
+			got, err := LoadDefaultsFile(path, tc.suffix)
+			if err != nil {
+				t.Fatalf("LoadDefaultsFile failed: %v", err)
+			}
+			if got.Socket != tc.wantSocket || got.HasSocket != tc.wantHas {
+				t.Fatalf("socket = %q (has=%v), want %q (has=%v)", got.Socket, got.HasSocket, tc.wantSocket, tc.wantHas)
+			}
+			if got.UseSocket() != tc.wantUse {
+				t.Fatalf("UseSocket() = %v, want %v (opts=%+v)", got.UseSocket(), tc.wantUse, got)
+			}
+		})
 	}
 }

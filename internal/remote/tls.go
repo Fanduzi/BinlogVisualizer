@@ -39,7 +39,21 @@ func ValidateTLSFlags(mode SSLMode, ca, cert, key string) error {
 	return nil
 }
 
+// ValidateSocketTLS rejects TLS modes that require TCP hostname verification
+// when connecting over a Unix domain socket.
+func ValidateSocketTLS(mode SSLMode) error {
+	if mode == SSLVerifyIdentity {
+		return fmt.Errorf("--ssl-mode verify_identity cannot be used with --socket; use verify_ca, required, preferred, or disabled")
+	}
+	return nil
+}
+
 func buildTLSConfig(cfg Config) (*tls.Config, error) {
+	if cfg.Socket != "" {
+		if err := ValidateSocketTLS(cfg.SSLMode); err != nil {
+			return nil, err
+		}
+	}
 	if err := ValidateTLSFlags(cfg.SSLMode, cfg.SSLCA, cfg.SSLCert, cfg.SSLKey); err != nil {
 		return nil, err
 	}
@@ -66,7 +80,9 @@ func buildTLSConfig(cfg Config) (*tls.Config, error) {
 		return nil, err
 	}
 	if verifiesServer {
-		tlsConfig.ServerName = cfg.Host
+		if cfg.Socket == "" {
+			tlsConfig.ServerName = cfg.Host
+		}
 		tlsConfig.RootCAs = roots
 	}
 	if cfg.SSLMode == SSLVerifyCA {

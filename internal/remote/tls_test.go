@@ -16,6 +16,8 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -95,6 +97,113 @@ func TestRemoteTLSErrorClassification(t *testing.T) {
 	if isTLSCapabilityError(fmt.Errorf("ERROR 1045: Access denied for user %q", capability.Error())) {
 		t.Fatal("an authentication error containing the capability message triggered fallback")
 	}
+}
+
+func TestValidateSocketTLS(t *testing.T) {
+	for _, mode := range []SSLMode{"", SSLDisabled, SSLPreferred, SSLRequired, SSLVerifyCA} {
+		if err := ValidateSocketTLS(mode); err != nil {
+			t.Fatalf("ValidateSocketTLS(%q) unexpected error: %v", mode, err)
+		}
+	}
+	err := ValidateSocketTLS(SSLVerifyIdentity)
+	if err == nil || !strings.Contains(err.Error(), "verify_identity") || !strings.Contains(err.Error(), "--socket") {
+		t.Fatalf("ValidateSocketTLS(verify_identity) = %v, want refusal naming verify_identity and --socket", err)
+	}
+}
+
+func TestRemoteTLSOverUnixSocket(t *testing.T) {
+	ca := issueTLSCert(t, tlsTestCert{}, x509.Certificate{IsCA: true})
+	otherCA := issueTLSCert(t, tlsTestCert{}, x509.Certificate{IsCA: true})
+	server := issueTLSCert(t, ca, x509.Certificate{
+		DNSNames:    []string{"mysql.internal"},
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	})
+	clientTemplate := x509.Certificate{ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}
+	client := issueTLSCert(t, ca, clientTemplate)
+	wrongClient := issueTLSCert(t, otherCA, clientTemplate)
+
+	if _, err := buildTLSConfig(Config{Socket: "/tmp/mysql.sock", SSLMode: SSLVerifyIdentity, SSLCA: ca.path}); err == nil {
+		t.Fatal("buildTLSConfig must reject verify_identity on a Unix socket")
+	}
+	if cfg, err := buildTLSConfig(Config{Socket: "/tmp/mysql.sock", SSLMode: SSLDisabled}); err != nil || cfg != nil {
+		t.Fatalf("disabled on socket = %v, %v; want nil, nil", cfg, err)
+	}
+	if runtime.GOOS == "windows" {
+		return
+	}
+
+	roots := x509.NewCertPool()
+	roots.AddCert(ca.cert)
+	serverTLS := &tls.Config{Certificates: []tls.Certificate{server.pair}}
+	mtlsServer := &tls.Config{
+		Certificates: []tls.Certificate{server.pair},
+		ClientAuth:   tls.RequireAndVerifyClientCert,
+		ClientCAs:    roots,
+	}
+
+	cases := []struct {
+		name           string
+		cfg            Config
+		server         *tls.Config
+		wantTLSFailure bool
+	}{
+		{"preferred", Config{SSLMode: SSLPreferred}, serverTLS, false},
+		{"required", Config{SSLMode: SSLRequired}, serverTLS, false},
+		{"verify_ca_trusted", Config{SSLMode: SSLVerifyCA, SSLCA: ca.path}, serverTLS, false},
+		{"verify_ca_untrusted", Config{SSLMode: SSLVerifyCA, SSLCA: otherCA.path}, serverTLS, true},
+		{"mtls_valid", Config{SSLMode: SSLVerifyCA, SSLCA: ca.path, SSLCert: client.path, SSLKey: client.keyPath}, mtlsServer, false},
+		{"mtls_missing_client_cert", Config{SSLMode: SSLVerifyCA, SSLCA: ca.path}, mtlsServer, true},
+		{"mtls_wrong_client_ca", Config{SSLMode: SSLVerifyCA, SSLCA: ca.path, SSLCert: wrongClient.path, SSLKey: wrongClient.keyPath}, mtlsServer, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assertTLSResult(t, tlsUnixTestHandshake(t, tc.cfg, tc.server), tc.wantTLSFailure)
+		})
+	}
+}
+
+func tlsUnixTestHandshake(t *testing.T, cfg Config, serverTLS *tls.Config) error {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "bvtls")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "m.sock")
+	cfg.Socket = sock
+	clientTLS, err := buildTLSConfig(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener, err := tls.Listen("unix", sock, serverTLS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	t.Cleanup(func() {
+		_ = listener.Close()
+		<-done
+	})
+	go func() {
+		defer close(done)
+		if conn, err := listener.Accept(); err == nil {
+			defer func() { _ = conn.Close() }()
+			_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+			_, _ = conn.Write([]byte{1})
+		}
+	}()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	conn, err := (&tls.Dialer{Config: clientTLS}).DialContext(ctx, "unix", sock)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+	deadline, _ := ctx.Deadline()
+	_ = conn.SetReadDeadline(deadline)
+	var reply [1]byte
+	_, err = io.ReadFull(conn, reply[:])
+	return err
 }
 
 func assertTLSResult(t *testing.T, err error, wantTLSFailure bool) {

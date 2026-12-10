@@ -17,7 +17,7 @@
   },
   "cmd.analyze.use": {
     "description": "analyze 命令用法",
-    "other": "analyze [binlog 文件... | -] | --from-dir 目录 --prefix 前缀 | --host HOST | --defaults-file FILE"
+    "other": "analyze [binlog 文件... | -] | --from-dir 目录 --prefix 前缀 | --host HOST | --socket PATH | --defaults-file FILE"
   },
   "cmd.analyze.short": {
     "description": "analyze 命令简短描述",
@@ -159,6 +159,10 @@
     "description": "远程 port 标志描述",
     "other": "远程输入的端口。依次采用 --port、--defaults-file 中的 port、主机中附带的端口，最后使用 3306"
   },
+  "cmd.analyze.flag.socket": {
+    "description": "远程 Unix 域套接字标志描述",
+    "other": "本地 MySQL 或 MariaDB 服务器的 Unix 域套接字路径；设置后进入远程输入模式。与 --host 和 --port 互斥"
+  },
   "cmd.analyze.flag.user": {
     "description": "远程 user 标志描述",
     "other": "远程输入使用的复制账号；默认为操作系统登录名"
@@ -185,7 +189,7 @@
   },
   "cmd.analyze.flag.sslMode": {
     "description": "远程 ssl-mode 标志描述",
-    "other": "远程输入的 TLS 模式：disabled、preferred（默认，服务器支持则启用 TLS）、required（必须 TLS，不校验证书）、verify_ca（证书链对 --ssl-ca 或系统根证书校验）或 verify_identity（证书链与主机名都校验）"
+    "other": "远程输入的 TLS 模式：disabled、preferred（默认，服务器支持则启用 TLS）、required（必须 TLS，不校验证书）、verify_ca（证书链对 --ssl-ca 或系统根证书校验）或 verify_identity（证书链与主机名都校验；仅支持 TCP）"
   },
   "cmd.analyze.flag.sslCA": {
     "description": "远程 ssl-ca 标志描述",
@@ -217,15 +221,27 @@
   },
   "error.remoteCombineArgs": {
     "description": "远程输入与本地输入模式混用错误",
-    "other": "远程输入（--host）不能与 binlog 文件参数、-、--from-dir/--prefix/--index-file 或 --start-position/--stop-position 同时使用"
+    "other": "远程输入（--host/--socket）不能与 binlog 文件参数、-、--from-dir/--prefix/--index-file 或 --start-position/--stop-position 同时使用"
   },
   "error.remoteDefaultsCombineArgs": {
     "description": "远程选项文件标志与本地输入混用错误",
     "other": "--defaults-file 和 --defaults-group-suffix 不能与 binlog 文件参数、-、--from-dir/--prefix/--index-file 或 --start-position/--stop-position 同时使用"
   },
   "error.remoteRequiresHost": {
-    "description": "远程标志缺少 --host 错误",
-    "other": "远程输入标志必须与 --host 一起使用"
+    "description": "远程标志缺少 --host 或 --socket 错误",
+    "other": "远程输入标志需要 --host、--socket，或在 --defaults-file 中设置 host 或 socket"
+  },
+  "error.remoteSocketEmpty": {
+    "description": "--socket 路径为空时的错误",
+    "other": "--socket 需要套接字路径"
+  },
+  "error.remoteSocketConflict": {
+    "description": "--socket 与 --host 或 --port 混用错误",
+    "other": "--socket 不能与 --host 或 --port 同时使用"
+  },
+  "error.remotePortWithDefaultsSocket": {
+    "description": "--port 与来自 --defaults-file 的 Unix 套接字混用错误",
+    "other": "--port 不能与来自 --defaults-file 的 Unix 套接字一起使用"
   },
   "error.remoteDefaultsFileEmpty": {
     "description": "--defaults-file 路径为空时的错误",
@@ -637,7 +653,7 @@
   },
   "cmd.flashback.use": {
     "description": "flashback 命令用法",
-    "other": "flashback [binlog 文件... | -] | --from-dir DIR（--prefix PREFIX | --index-file FILE）| --host HOST | --defaults-file FILE"
+    "other": "flashback [binlog 文件... | -] | --from-dir DIR（--prefix PREFIX | --index-file FILE）| --host HOST | --socket PATH | --defaults-file FILE"
   },
   "cmd.flashback.short": {
     "description": "flashback 命令短说明",
@@ -685,7 +701,7 @@
   },
   "cmd.flashback.long": {
     "description": "flashback 命令长说明",
-    "other": "打印 SQL，把选中的 ROW 变更撤回去：DELETE 变成插入前镜像，INSERT 变成 DELETE，UPDATE 把行改回前镜像。语句按 binlog 逆序输出，整个撤销是一个 XA 事务。文件本身不会提交。某条语句失败时不会提交前缀，mysql --force 也一样。撤销还开着时，BEGIN、START TRANSACTION 和 DDL 会失败，不会把它提交。执行需要在 binlogviz.* 上具备 CREATE、CREATE ROUTINE 和 ALTER ROUTINE，在撤销改动的表上具备 SELECT, INSERT, UPDATE, DELETE，以及官方 mysql 客户端。回滚的执行会打印 binlogviz: undo rolled back, no rows changed。不加 --force 时 mysql 退出码为 1。什么都没跳过时，成功是匹配 ^binlogviz: undo committed, [0-9]+ statements$ 的一行。有跳过时，成功是匹配 ^binlogviz: undo committed with skips, [0-9]+ applied, [0-9]+ skipped$ 的一行。标记由 CONCAT 拼出，字面量不在 SQL 里。mysql --force -v 会回显语句，对回显做普通 grep 不能当成提交。自动化请使用 set -o pipefail 和 grep -E。退出码 0 但没有匹配的那一行不算成功。N 是恰好改了一行的撤销语句数。带键的 UPDATE 或 DELETE，包括无主键的 LIMIT 1，必须恰好影响一行，否则撤销回滚。--conflict guard 把影响 1 行算作已应用，0 行算作跳过，其它行数算作回滚。只有至少改了一行且没有跳过时，才打印不带 skips 的成功标记。COMMIT 之后流被截断时，撤销已经提交，但没有这一行。截断的输入或被杀掉的会话也会以退出码 0 结束且不打印这一行。BINARY(n) 的值会补 0x00 到 n 字节。VARBINARY、BLOB 和 CHAR 不补。应用方式：binlogviz flashback verify 文件 | mysql --default-character-set=utf8mb4。表、schema、--dml、时间、位点和 GTID 过滤与 analyze 相同。脚本写到 stdout。执行前先审阅。本命令不连接数据库，除非用 --host 读取远程 binlog。远程读取是有界的：停在连接时服务器列出的最后一个 binlog。binlog 里没有 CREATE TABLE 时，用 --schema-file 标出生成列，并且文件必须是事故当时的表结构。ENUM 和 SET 写成成员序号 / 位掩码。ENUM 序号 0、零日期、以及记下值为 NULL 而被略去的生成列，只在该语句前后暂时去掉会拒绝它们的 sql_mode 标志。记下的值与生成列表达式矛盾时拒绝。无法计算生成列表达式时省略该列，脚本里的守卫会检查目标上被省略的每一列是不是生成列。 退出码 10（kind resource）表示溢出或内存上限：当 BINLOGVIZ_SPILL_BYTES 是正整数且行溢出加上审阅溢出超过该值时，details.reason 为 spill_limit；当一次 GC 之后 HeapAlloc 仍高于堆上限的 90% 时，为 memory_limit；使用 --include-gtids 或 --exclude-gtids 时，匹配到的 GTID 在 selection.matched_gtid_set 里需要超过 100000 个区间，details.reason 为 matched_gtid_intervals。堆上限是 BINLOGVIZ_MEMORY_BYTES；未设置该变量时才用 GOMEMLIMIT。BINLOGVIZ_SPILL_BYTES 一旦设置就必须是正的十进制整数，其它值在读取 binlog 之前以退出码 3 拒绝。未设置表示没有字节上限。BINLOGVIZ_MEMORY_BYTES 使用同一规则，设置后代替 GOMEMLIMIT 作为堆上限。退出码 10 绝不是 2，也不会写出 plan 或脚本。"
+    "other": "打印 SQL，把选中的 ROW 变更撤回去：DELETE 变成插入前镜像，INSERT 变成 DELETE，UPDATE 把行改回前镜像。语句按 binlog 逆序输出，整个撤销是一个 XA 事务。文件本身不会提交。某条语句失败时不会提交前缀，mysql --force 也一样。撤销还开着时，BEGIN、START TRANSACTION 和 DDL 会失败，不会把它提交。执行需要在 binlogviz.* 上具备 CREATE、CREATE ROUTINE 和 ALTER ROUTINE，在撤销改动的表上具备 SELECT, INSERT, UPDATE, DELETE，以及官方 mysql 客户端。回滚的执行会打印 binlogviz: undo rolled back, no rows changed。不加 --force 时 mysql 退出码为 1。什么都没跳过时，成功是匹配 ^binlogviz: undo committed, [0-9]+ statements$ 的一行。有跳过时，成功是匹配 ^binlogviz: undo committed with skips, [0-9]+ applied, [0-9]+ skipped$ 的一行。标记由 CONCAT 拼出，字面量不在 SQL 里。mysql --force -v 会回显语句，对回显做普通 grep 不能当成提交。自动化请使用 set -o pipefail 和 grep -E。退出码 0 但没有匹配的那一行不算成功。N 是恰好改了一行的撤销语句数。带键的 UPDATE 或 DELETE，包括无主键的 LIMIT 1，必须恰好影响一行，否则撤销回滚。--conflict guard 把影响 1 行算作已应用，0 行算作跳过，其它行数算作回滚。只有至少改了一行且没有跳过时，才打印不带 skips 的成功标记。COMMIT 之后流被截断时，撤销已经提交，但没有这一行。截断的输入或被杀掉的会话也会以退出码 0 结束且不打印这一行。BINARY(n) 的值会补 0x00 到 n 字节。VARBINARY、BLOB 和 CHAR 不补。应用方式：binlogviz flashback verify 文件 | mysql --default-character-set=utf8mb4。表、schema、--dml、时间、位点和 GTID 过滤与 analyze 相同。脚本写到 stdout。执行前先审阅。本命令不连接数据库，除非用 --host、--socket 或 --defaults-file 读取远程 binlog。远程读取是有界的：停在连接时服务器列出的最后一个 binlog。binlog 里没有 CREATE TABLE 时，用 --schema-file 标出生成列，并且文件必须是事故当时的表结构。ENUM 和 SET 写成成员序号 / 位掩码。ENUM 序号 0、零日期、以及记下值为 NULL 而被略去的生成列，只在该语句前后暂时去掉会拒绝它们的 sql_mode 标志。记下的值与生成列表达式矛盾时拒绝。无法计算生成列表达式时省略该列，脚本里的守卫会检查目标上被省略的每一列是不是生成列。 退出码 10（kind resource）表示溢出或内存上限：当 BINLOGVIZ_SPILL_BYTES 是正整数且行溢出加上审阅溢出超过该值时，details.reason 为 spill_limit；当一次 GC 之后 HeapAlloc 仍高于堆上限的 90% 时，为 memory_limit；使用 --include-gtids 或 --exclude-gtids 时，匹配到的 GTID 在 selection.matched_gtid_set 里需要超过 100000 个区间，details.reason 为 matched_gtid_intervals。堆上限是 BINLOGVIZ_MEMORY_BYTES；未设置该变量时才用 GOMEMLIMIT。BINLOGVIZ_SPILL_BYTES 一旦设置就必须是正的十进制整数，其它值在读取 binlog 之前以退出码 3 拒绝。未设置表示没有字节上限。BINLOGVIZ_MEMORY_BYTES 使用同一规则，设置后代替 GOMEMLIMIT 作为堆上限。退出码 10 绝不是 2，也不会写出 plan 或脚本。"
   },
   "error.prefixDotHint": {
     "description": "前缀匹配到 0 个文件且前缀没有尾随点时的提示",
@@ -2021,7 +2037,7 @@
   },
   "cmd.redo.use": {
     "description": "redo 命令用法",
-    "other": "redo [binlog 文件... | -] | --from-dir DIR（--prefix PREFIX | --index-file FILE）| --host HOST | --defaults-file FILE"
+    "other": "redo [binlog 文件... | -] | --from-dir DIR（--prefix PREFIX | --index-file FILE）| --host HOST | --socket PATH | --defaults-file FILE"
   },
   "cmd.redo.short": {
     "description": "redo 命令简述",
@@ -2029,7 +2045,7 @@
   },
   "cmd.redo.long": {
     "description": "redo 命令详细说明",
-    "other": "按 binlog 顺序打印重放所选 ROW 变更的 SQL：INSERT 重放为 after-image 的 INSERT，DELETE 重放为 before-image 的 DELETE，UPDATE 在匹配 before-image 的位置 SET after-image。事务边界镜像源流：BEGIN 与 COMMIT 出现在源日志记录它们的位置；输入结束时仍未提交的事务由收尾的 COMMIT 提交并在 stderr 给出警告。保留的 QUERY 事件（DDL、ADMIN、未分类）按原文透传并带 USE 上下文；ROWS_QUERY 注释转为 -- 注释。binlog 给出主键名时 UPDATE/DELETE 用主键匹配，否则用全部列加 LIMIT 1 匹配。脚本只有在整个输入解析并规划成功后才输出到 stdout；被拒绝或中断的运行不输出任何内容。像 binlog2sql 的输出一样用管道接 mysql 应用：binlogviz redo mysql-bin.000001 | mysql --default-character-set=utf8mb4。binlog_row_metadata=MINIMAL 的输入需要 --schema-file 提供列名和类型信息，否则运行会被拒绝。statement 格式（STATEMENT/MIXED）的 binlog 会被拒绝。本命令不连接数据库，除非用 --host 读取远程 binlog。远程读取是有界的：停在连接时服务器列出的最后一个 binlog。"
+    "other": "按 binlog 顺序打印重放所选 ROW 变更的 SQL：INSERT 重放为 after-image 的 INSERT，DELETE 重放为 before-image 的 DELETE，UPDATE 在匹配 before-image 的位置 SET after-image。事务边界镜像源流：BEGIN 与 COMMIT 出现在源日志记录它们的位置；输入结束时仍未提交的事务由收尾的 COMMIT 提交并在 stderr 给出警告。保留的 QUERY 事件（DDL、ADMIN、未分类）按原文透传并带 USE 上下文；ROWS_QUERY 注释转为 -- 注释。binlog 给出主键名时 UPDATE/DELETE 用主键匹配，否则用全部列加 LIMIT 1 匹配。脚本只有在整个输入解析并规划成功后才输出到 stdout；被拒绝或中断的运行不输出任何内容。像 binlog2sql 的输出一样用管道接 mysql 应用：binlogviz redo mysql-bin.000001 | mysql --default-character-set=utf8mb4。binlog_row_metadata=MINIMAL 的输入需要 --schema-file 提供列名和类型信息，否则运行会被拒绝。statement 格式（STATEMENT/MIXED）的 binlog 会被拒绝。本命令不连接数据库，除非用 --host、--socket 或 --defaults-file 读取远程 binlog。远程读取是有界的：停在连接时服务器列出的最后一个 binlog。"
   },
   "cmd.redo.example": {
     "description": "redo 命令示例",

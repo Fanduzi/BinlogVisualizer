@@ -15,6 +15,7 @@ import (
 type DefaultsOptions struct {
 	Host        string
 	Port        uint16
+	Socket      string
 	User        string
 	Password    string
 	SSLMode     SSLMode
@@ -23,12 +24,31 @@ type DefaultsOptions struct {
 	SSLKey      string
 	HasHost     bool
 	HasPort     bool
+	HasSocket   bool
 	HasUser     bool
 	HasPassword bool
 	HasSSLMode  bool
 	HasSSLCA    bool
 	HasSSLCert  bool
 	HasSSLKey   bool
+	hostGroup   int
+	socketGroup int
+}
+
+// UseSocket reports whether the option file selects a Unix domain socket
+// instead of TCP. A non-empty socket wins when host is absent, empty, or
+// "localhost", or when socket was set in a higher-precedence group than host.
+func (opts DefaultsOptions) UseSocket() bool {
+	if !opts.HasSocket || strings.TrimSpace(opts.Socket) == "" {
+		return false
+	}
+	if !opts.HasHost || strings.TrimSpace(opts.Host) == "" {
+		return true
+	}
+	if strings.EqualFold(strings.TrimSpace(opts.Host), "localhost") {
+		return true
+	}
+	return opts.socketGroup > opts.hostGroup
 }
 
 type defaultsLine struct {
@@ -73,10 +93,10 @@ func LoadDefaultsFile(path, groupSuffix string) (DefaultsOptions, error) {
 		}
 	}
 
-	var opts DefaultsOptions
+	opts := DefaultsOptions{hostGroup: -1, socketGroup: -1}
 	for group, entries := range lines {
 		for _, entry := range entries {
-			if err := opts.setOption(entry.text, group%2 == 1); err != nil {
+			if err := opts.setOption(entry.text, group); err != nil {
 				return DefaultsOptions{}, fmt.Errorf("%s:%d: %w", path, entry.number, err)
 			}
 		}
@@ -84,7 +104,8 @@ func LoadDefaultsFile(path, groupSuffix string) (DefaultsOptions, error) {
 	return opts, nil
 }
 
-func (opts *DefaultsOptions) setOption(line string, strict bool) error {
+func (opts *DefaultsOptions) setOption(line string, group int) error {
+	strict := group%2 == 1
 	key, raw, assigned := strings.Cut(line, "=")
 	if comment := strings.IndexAny(key, "#;"); comment >= 0 {
 		key, assigned = key[:comment], false
@@ -98,6 +119,8 @@ func (opts *DefaultsOptions) setOption(line string, strict bool) error {
 	switch key {
 	case "host":
 		target, present = &opts.Host, &opts.HasHost
+	case "socket":
+		target, present = &opts.Socket, &opts.HasSocket
 	case "user":
 		target, present = &opts.User, &opts.HasUser
 	case "password":
@@ -127,6 +150,12 @@ func (opts *DefaultsOptions) setOption(line string, strict bool) error {
 	}
 	if target != nil {
 		*target, *present = value, true
+		switch key {
+		case "host":
+			opts.hostGroup = group
+		case "socket":
+			opts.socketGroup = group
+		}
 		return nil
 	}
 	if key == "port" {
