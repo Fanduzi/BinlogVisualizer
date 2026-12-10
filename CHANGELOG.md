@@ -4,6 +4,25 @@ This file records user-visible changes for tagged releases.
 
 ## [Unreleased]
 
+## v0.48.0
+
+Release date: 2026-12-10
+
+Highlights:
+
+- Added Unix domain socket support (`--socket <path>` and MySQL option-file `socket=`) across `analyze`, `flashback`, and `redo`, with MySQL-compatible `.my.cnf` transport precedence, `caching_sha2_password` authentication over non-TLS Unix sockets, loud refusal of `--ssl-mode verify_identity` on sockets (exit 3), bilingual help/docs, and live MySQL 8.0/8.4 and MariaDB 11.8 Unix socket verification.
+- Added minimal non-root distroless OCI container packaging (`Dockerfile`, `.dockerignore`, `scripts/container_smoke.sh`), PR `container smoke` CI verification, and multi-arch (`linux/amd64`, `linux/arm64`) tag publishing to `ghcr.io/fanduzi/binlogviz` in `release.yml`.
+- Split all 14 remaining oversized `*_test.go` files into 23 cohesive sibling test files (max 705 lines), clearing `"test_files"` in `internal/codehealth/baseline.json` to `{}`.
+
+Fixes:
+
+- Synced `README.md`, `README_ZH.md`, bundled `docs/agents/USING-BINLOGVIZ{,.zh-CN}.md`, and `docs/landing/index.html` to reflect MariaDB 10.11/11.8 atomic flashback apply, localized `--help`, `--defaults-file`, strict TLS/mTLS, `SHOW BINARY LOG STATUS`, MySQL 8.4/9.x compatibility, and fused position filtering.
+
+Related notes:
+
+- [v0.48.0 release notes](docs/releases/release-notes-v0.48.0.md)
+- [v0.48.0 中文发行说明](docs/releases/release-notes-v0.48.0.zh-CN.md)
+
 ## v0.47.0
 
 Release date: 2026-12-10
