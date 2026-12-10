@@ -807,3 +807,24 @@ jobs:
               exit 1
             fi
           done
+
+  container-smoke:
+    name: container smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build default container image
+        shell: bash
+        run: |
+          set -euo pipefail
+          COMMIT_TIME="$(TZ=UTC0 git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ "${GITHUB_SHA}")"
+          docker build \
+            --build-arg "VERSION=ci" \
+            --build-arg "COMMIT=${GITHUB_SHA}" \
+            --build-arg "COMMIT_TIME=${COMMIT_TIME}" \
+            -t binlogviz:ci-smoke .
+      - name: Smoke test container image
+        env:
+          BINLOGVIZ_SMOKE_EXPECT_COMMIT: ${{ github.sha }}
+        run: bash scripts/container_smoke.sh binlogviz:ci-smoke

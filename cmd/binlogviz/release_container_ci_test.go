@@ -1,0 +1,366 @@
+package binlogviz
+
+import (
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	"gopkg.in/yaml.v3"
+)
+
+type containerWorkflow struct {
+	Permissions map[string]string          `yaml:"permissions"`
+	Jobs        map[string]containerJobDef `yaml:"jobs"`
+}
+
+type containerJobDef struct {
+	Name            string              `yaml:"name"`
+	Needs           yaml.Node           `yaml:"needs"`
+	RunsOn          string              `yaml:"runs-on"`
+	TimeoutMinutes  int                 `yaml:"timeout-minutes"`
+	If              string              `yaml:"if"`
+	ContinueOnError bool                `yaml:"continue-on-error"`
+	Permissions     map[string]string   `yaml:"permissions"`
+	Steps           []containerStepSpec `yaml:"steps"`
+}
+
+type containerStepSpec struct {
+	ID              string            `yaml:"id"`
+	Name            string            `yaml:"name"`
+	If              string            `yaml:"if"`
+	Uses            string            `yaml:"uses"`
+	Run             string            `yaml:"run"`
+	ContinueOnError bool              `yaml:"continue-on-error"`
+	Env             map[string]string `yaml:"env"`
+	With            map[string]string `yaml:"with"`
+}
+
+// The container image must stay minimal, non-root, and read-only friendly,
+// with a release stage for pre-verified Linux binaries and source as the
+// default final stage for local builds.
+func TestContainerDockerfileRuntimeAndTargets(t *testing.T) {
+	root := repoRoot(t)
+	dockerfile := readContainerFile(t, filepath.Join(root, "Dockerfile"))
+	dockerignore := readContainerFile(t, filepath.Join(root, ".dockerignore"))
+
+	for _, want := range []string{
+		"FROM gcr.io/distroless/cc-debian12:nonroot AS runtime",
+		"WORKDIR /work",
+		"USER nonroot:nonroot",
+		`ENTRYPOINT ["/usr/local/bin/binlogviz"]`,
+		"org.opencontainers.image.title=",
+		"org.opencontainers.image.description=",
+		"org.opencontainers.image.source=",
+		"org.opencontainers.image.licenses=",
+		"org.opencontainers.image.version=",
+		"org.opencontainers.image.revision=",
+		"FROM runtime AS release",
+		"ARG TARGETARCH",
+		"${TARGETARCH}/binlogviz /usr/local/bin/binlogviz",
+		"FROM golang:1.26.10-bookworm AS builder",
+		"CGO_ENABLED=1",
+		"go build -buildvcs=false -trimpath",
+		"-static-libstdc++ -static-libgcc",
+		"FROM runtime AS source",
+		"/out/binlogviz /usr/local/bin/binlogviz",
+	} {
+		if !strings.Contains(dockerfile, want) {
+			t.Errorf("Dockerfile is missing %q", want)
+		}
+	}
+
+	stageMatches := regexp.MustCompile(`(?m)^FROM\s+\S+\s+AS\s+(\S+)\s*$`).FindAllStringSubmatch(dockerfile, -1)
+	if len(stageMatches) < 4 {
+		t.Fatalf("Dockerfile has %d named stages, want at least 4 (runtime, release, builder, source)", len(stageMatches))
+	}
+	if last := stageMatches[len(stageMatches)-1][1]; last != "source" {
+		t.Errorf("Dockerfile final stage is %q, want %q so local docker build . builds from source", last, "source")
+	}
+
+	for _, want := range []string{"*", "!go.mod", "!go.sum", "!main.go", "!cmd/", "!internal/"} {
+		if !strings.Contains(dockerignore, want) {
+			t.Errorf(".dockerignore is missing %q", want)
+		}
+	}
+}
+
+// Every container smoke invocation must run read-only, reject root images,
+// and prove CGO DuckDB works with a bounded /tmp tmpfs.
+func TestContainerSmokeScriptEnforcesReadOnlyAndDuckDB(t *testing.T) {
+	path := filepath.Join(repoRoot(t), "scripts", "container_smoke.sh")
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm()&0o111 == 0 {
+		t.Errorf("scripts/container_smoke.sh must be executable, mode is %04o", info.Mode().Perm())
+	}
+
+	script := readContainerFile(t, path)
+	for _, want := range []string{
+		"set -euo pipefail",
+		"docker image inspect",
+		"{{.Config.User}}",
+		"version --format json",
+		"BINLOGVIZ_SMOKE_EXPECT_COMMIT",
+		"analyze /work/minimal.binlog",
+		"analyze -",
+		"--tz Asia/Shanghai --format json",
+		"+08:00",
+		"--detail-store duckdb",
+		"--tmpfs /tmp",
+		"TMPDIR=/tmp",
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("scripts/container_smoke.sh is missing %q", want)
+		}
+	}
+
+	runLines := regexp.MustCompile(`(?m)^docker run\b.*$`).FindAllString(script, -1)
+	if len(runLines) < 5 {
+		t.Fatalf("scripts/container_smoke.sh has %d docker run checks, want at least 5", len(runLines))
+	}
+	for _, line := range runLines {
+		if !strings.Contains(line, "--rm") || !strings.Contains(line, "--read-only") {
+			t.Errorf("every docker run in container_smoke.sh must pass --rm --read-only, got %q", line)
+		}
+	}
+}
+
+// CI must build and smoke-test the default container image on every run
+// without continue-on-error or conditional skipping.
+func TestContainerSmokeCIJobCannotBeSilenced(t *testing.T) {
+	wf := parseContainerWorkflow(t, ".github/workflows/ci.yml")
+	job, ok := wf.Jobs["container-smoke"]
+	if !ok {
+		t.Fatal("ci.yml is missing the container-smoke job")
+	}
+	if job.If != "" || job.ContinueOnError {
+		t.Fatal("ci.yml container-smoke job must run unconditionally and propagate failures")
+	}
+	if job.RunsOn != "ubuntu-latest" || job.TimeoutMinutes <= 0 {
+		t.Errorf("container-smoke must run on ubuntu-latest with an explicit timeout, got runs-on=%q timeout=%d", job.RunsOn, job.TimeoutMinutes)
+	}
+
+	var hasCheckout, hasBuild, hasSmoke bool
+	for _, step := range job.Steps {
+		if step.If != "" || step.ContinueOnError {
+			t.Errorf("container-smoke step %q must not skip or continue-on-error", step.Name)
+		}
+		if step.Uses == "actions/checkout@v7" {
+			hasCheckout = true
+		}
+		if strings.Contains(step.Run, "docker build") &&
+			strings.Contains(step.Run, "COMMIT=${GITHUB_SHA}") &&
+			strings.Contains(step.Run, "git log") &&
+			strings.Contains(step.Run, "binlogviz:ci-smoke") {
+			hasBuild = true
+		}
+		if strings.Contains(step.Run, "bash scripts/container_smoke.sh binlogviz:ci-smoke") &&
+			step.Env["BINLOGVIZ_SMOKE_EXPECT_COMMIT"] == "${{ github.sha }}" {
+			hasSmoke = true
+		}
+	}
+	if !hasCheckout || !hasBuild || !hasSmoke {
+		t.Fatalf("container-smoke job incomplete: checkout=%v build=%v smoke=%v", hasCheckout, hasBuild, hasSmoke)
+	}
+}
+
+// Release container publishing must wait for build, scope packages: write to
+// the container job only, smoke-test before pushing, use Node 24 Docker
+// actions, and push to ghcr.io exclusively on version tags.
+func TestReleaseContainerPublishJobContract(t *testing.T) {
+	raw := readContainerFile(t, filepath.Join(repoRoot(t), ".github", "workflows", "release.yml"))
+	wf := parseContainerWorkflow(t, ".github/workflows/release.yml")
+
+	if wf.Permissions["contents"] != "read" || wf.Permissions["packages"] != "" {
+		t.Errorf("release.yml top-level permissions must stay minimal (contents: read only), got %v", wf.Permissions)
+	}
+
+	job, ok := wf.Jobs["container"]
+	if !ok {
+		t.Fatal("release.yml is missing the container job")
+	}
+	if !slices.Contains(decodeJobNeeds(t, job.Needs), "build") {
+		t.Fatal("release.yml container job must need build")
+	}
+	if job.If != "" || job.ContinueOnError {
+		t.Fatal("release.yml container job must not set a job-level if or continue-on-error")
+	}
+	if strings.Contains(ciJob(t, raw, "container"), "if: always()") {
+		t.Fatal("release.yml container job must not use if: always()")
+	}
+	if job.Permissions["contents"] != "read" || job.Permissions["packages"] != "write" {
+		t.Errorf("release.yml container job permissions must be contents: read and packages: write, got %v", job.Permissions)
+	}
+
+	assertReleaseContainerSteps(t, job.Steps)
+}
+
+type releaseContainerSeen struct {
+	actions       map[string]bool
+	amd64Download bool
+	arm64Download bool
+	staged        bool
+	localBuild    bool
+	smokeRun      bool
+	ghcrLogin     bool
+	metadata      bool
+	multiArchPush bool
+	smokeIdx      int
+	firstPushIdx  int
+}
+
+func assertReleaseContainerSteps(t *testing.T, steps []containerStepSpec) {
+	t.Helper()
+
+	const tagGate = "startsWith(github.ref, 'refs/tags/v')"
+	allowedDockerActions := map[string]bool{
+		"docker/setup-buildx-action@v4": true,
+		"docker/login-action@v4":        true,
+		"docker/metadata-action@v6":     true,
+		"docker/build-push-action@v7":   true,
+	}
+
+	seen := &releaseContainerSeen{
+		actions:      map[string]bool{},
+		smokeIdx:     -1,
+		firstPushIdx: -1,
+	}
+
+	for i, step := range steps {
+		if step.ContinueOnError {
+			t.Errorf("release.yml container step %q must not continue-on-error", step.Name)
+		}
+		inspectReleaseContainerStep(t, i, step, tagGate, allowedDockerActions, seen)
+	}
+
+	for action := range allowedDockerActions {
+		if !seen.actions[action] {
+			t.Errorf("release.yml container job must use %s", action)
+		}
+	}
+	if !seen.amd64Download || !seen.arm64Download || !seen.staged {
+		t.Errorf("release.yml container job must download and stage both Linux artifacts: amd64=%v arm64=%v staged=%v", seen.amd64Download, seen.arm64Download, seen.staged)
+	}
+	if !seen.localBuild || !seen.smokeRun {
+		t.Errorf("release.yml container job must build and smoke-test linux/amd64 locally: build=%v smoke=%v", seen.localBuild, seen.smokeRun)
+	}
+	if !seen.ghcrLogin || !seen.metadata || !seen.multiArchPush {
+		t.Errorf("release.yml container job must publish multi-arch image to ghcr.io: login=%v meta=%v push=%v", seen.ghcrLogin, seen.metadata, seen.multiArchPush)
+	}
+	if seen.smokeIdx < 0 || seen.firstPushIdx < 0 || seen.smokeIdx > seen.firstPushIdx {
+		t.Errorf("release.yml container job must run container_smoke.sh before pushing: smokeIdx=%d pushIdx=%d", seen.smokeIdx, seen.firstPushIdx)
+	}
+}
+
+func inspectReleaseContainerStep(t *testing.T, idx int, step containerStepSpec, tagGate string, allowedDockerActions map[string]bool, seen *releaseContainerSeen) {
+	t.Helper()
+
+	if strings.HasPrefix(step.Uses, "docker/") {
+		if !allowedDockerActions[step.Uses] {
+			t.Errorf("release.yml container step %q uses unapproved Docker action %q", step.Name, step.Uses)
+		}
+		seen.actions[step.Uses] = true
+	}
+
+	switch step.Uses {
+	case "actions/download-artifact@v8":
+		if step.With["name"] == "dist-linux-amd64" {
+			seen.amd64Download = true
+		}
+		if step.With["name"] == "dist-linux-arm64" {
+			seen.arm64Download = true
+		}
+	case "docker/login-action@v4":
+		assertTagGatedStep(t, step, tagGate)
+		if step.With["registry"] == "ghcr.io" && strings.Contains(step.With["password"], "GITHUB_TOKEN") {
+			seen.ghcrLogin = true
+		}
+	case "docker/metadata-action@v6":
+		assertTagGatedStep(t, step, tagGate)
+		if strings.Contains(step.With["images"], "ghcr.io/fanduzi/binlogviz") &&
+			strings.Contains(step.With["tags"], "v{{version}}") &&
+			strings.Contains(step.With["tags"], "v{{major}}.{{minor}}") {
+			seen.metadata = true
+		}
+	case "docker/build-push-action@v7":
+		inspectBuildPushStep(t, idx, step, tagGate, seen)
+	}
+
+	if strings.Contains(step.Run, "amd64") && strings.Contains(step.Run, "arm64") && strings.Contains(step.Run, "tar -xzf") {
+		seen.staged = true
+	}
+	if strings.Contains(step.Run, "bash scripts/container_smoke.sh binlogviz:release-smoke") &&
+		step.Env["BINLOGVIZ_SMOKE_EXPECT_COMMIT"] == "${{ github.sha }}" {
+		seen.smokeRun = true
+		seen.smokeIdx = idx
+	}
+}
+
+func inspectBuildPushStep(t *testing.T, idx int, step containerStepSpec, tagGate string, seen *releaseContainerSeen) {
+	t.Helper()
+	if step.With["push"] == "true" {
+		assertTagGatedStep(t, step, tagGate)
+		if seen.firstPushIdx < 0 {
+			seen.firstPushIdx = idx
+		}
+		if step.With["target"] == "release" &&
+			step.With["platforms"] == "linux/amd64,linux/arm64" &&
+			strings.Contains(step.With["tags"], "steps.meta.outputs.tags") {
+			seen.multiArchPush = true
+		}
+		return
+	}
+	if step.With["target"] == "release" &&
+		step.With["platforms"] == "linux/amd64" &&
+		step.With["load"] == "true" &&
+		step.With["tags"] == "binlogviz:release-smoke" {
+		seen.localBuild = true
+	}
+}
+
+func assertTagGatedStep(t *testing.T, step containerStepSpec, wantIf string) {
+	t.Helper()
+	if strings.TrimSpace(step.If) != wantIf {
+		t.Errorf("release.yml container step %q must be gated by %q, got %q", step.Name, wantIf, step.If)
+	}
+}
+
+func parseContainerWorkflow(t *testing.T, relPath string) containerWorkflow {
+	t.Helper()
+	body := readContainerFile(t, filepath.Join(repoRoot(t), filepath.FromSlash(relPath)))
+	var wf containerWorkflow
+	if err := yaml.Unmarshal([]byte(body), &wf); err != nil {
+		t.Fatalf("%s: %v", relPath, err)
+	}
+	return wf
+}
+
+func decodeJobNeeds(t *testing.T, node yaml.Node) []string {
+	t.Helper()
+	switch node.Kind {
+	case yaml.ScalarNode:
+		return []string{node.Value}
+	case yaml.SequenceNode:
+		var out []string
+		if err := node.Decode(&out); err != nil {
+			t.Fatalf("decode needs: %v", err)
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
+func readContainerFile(t *testing.T, path string) string {
+	t.Helper()
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(body)
+}

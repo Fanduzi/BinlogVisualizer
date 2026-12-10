@@ -1,0 +1,10 @@
+# Allowlist only files needed to build the binlogviz binary from source
+# (including //go:embed assets under internal/i18n/locales and internal/report/static).
+*
+!go.mod
+!go.sum
+!main.go
+!cmd/
+!internal/
+**/*_test.go
+**/testdata/

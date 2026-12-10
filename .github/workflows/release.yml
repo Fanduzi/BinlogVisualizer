@@ -343,3 +343,95 @@ jobs:
           git add Casks/binlogviz.rb
           git commit -m "chore: update binlogviz cask for ${TAG}"
           git push origin HEAD
+
+  container:
+    name: container
+    needs: [build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Download Linux amd64 archive
+        uses: actions/download-artifact@v8
+        with:
+          name: dist-linux-amd64
+          path: dist/linux-amd64
+      - name: Download Linux arm64 archive
+        uses: actions/download-artifact@v8
+        with:
+          name: dist-linux-arm64
+          path: dist/linux-arm64
+      - name: Stage pre-verified Linux binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          ctx="${RUNNER_TEMP}/container-ctx"
+          rm -rf "${ctx}"
+          mkdir -p "${ctx}/amd64" "${ctx}/arm64"
+          shopt -s nullglob
+          amd64_archives=(dist/linux-amd64/*_linux_amd64.tar.gz)
+          arm64_archives=(dist/linux-arm64/*_linux_arm64.tar.gz)
+          if [[ "${#amd64_archives[@]}" -ne 1 ]] || [[ "${#arm64_archives[@]}" -ne 1 ]]; then
+            echo "expected exactly one amd64 archive and one arm64 archive" >&2
+            exit 1
+          fi
+          tar -xzf "${amd64_archives[0]}" -C "${ctx}/amd64" binlogviz
+          tar -xzf "${arm64_archives[0]}" -C "${ctx}/arm64" binlogviz
+          test -x "${ctx}/amd64/binlogviz"
+          test -x "${ctx}/arm64/binlogviz"
+          printf 'CONTAINER_CTX=%s\n' "${ctx}" >> "${GITHUB_ENV}"
+          printf 'CONTAINER_VERSION=%s\n' "${VERSION}" >> "${GITHUB_ENV}"
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+      - name: Build local release image for smoke test
+        uses: docker/build-push-action@v7
+        with:
+          context: ${{ env.CONTAINER_CTX }}
+          file: ${{ github.workspace }}/Dockerfile
+          target: release
+          platforms: linux/amd64
+          load: true
+          tags: binlogviz:release-smoke
+          build-args: |
+            VERSION=${{ env.CONTAINER_VERSION }}
+            COMMIT=${{ github.sha }}
+      - name: Smoke test release container image
+        env:
+          BINLOGVIZ_SMOKE_EXPECT_COMMIT: ${{ github.sha }}
+        run: bash scripts/container_smoke.sh binlogviz:release-smoke
+      - name: Log in to GitHub Container Registry
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Compute container tags and labels
+        id: meta
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/fanduzi/binlogviz
+          flavor: |
+            latest=auto
+          tags: |
+            type=semver,pattern=v{{version}}
+            type=semver,pattern=v{{major}}.{{minor}}
+      - name: Build and push multi-arch container image to GHCR
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: docker/build-push-action@v7
+        with:
+          context: ${{ env.CONTAINER_CTX }}
+          file: ${{ github.workspace }}/Dockerfile
+          target: release
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            VERSION=${{ env.CONTAINER_VERSION }}
+            COMMIT=${{ github.sha }}
