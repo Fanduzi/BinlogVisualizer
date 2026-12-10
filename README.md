@@ -14,7 +14,7 @@
 
 BinlogViz is a local CLI for MySQL `ROW` binlog analysis. It is built for DBAs and operators who need to quickly answer practical questions from real binlog files: which tables are absorbing the most writes, which transactions are unusually large, where spikes happened, and how workload changed over a time window.
 
-BinlogViz is a **fast ROW-binlog summary**: hot tables, write shapes, and before/after compare, in one streaming pass over the files.
+BinlogViz is a **fast ROW-binlog summary**: hot tables, write shapes, and before/after compare, in one pass over the files.
 
 It is **not** a full STATEMENT/MIXED analyzer — those files come back empty or undercounted (only ROW images are counted). Printed positions are file evidence, not restore points; [Analyze Behavior](docs/reference/analyze-behavior.md) says when one is safe.
 
@@ -103,7 +103,7 @@ binlogviz analyze --from-dir /var/lib/mysql --prefix mysql-bin.
 
 ### Read a live server instead of copying files
 
-Remote mode connects as a pseudo-replica (`COM_BINLOG_DUMP`), like `mysqlbinlog -R`. The account needs `REPLICATION SLAVE` and `REPLICATION CLIENT`. The password comes from `BINLOGVIZ_MYSQL_PASSWORD` or `--password` and is never printed.
+Remote mode connects as a pseudo-replica (`COM_BINLOG_DUMP`), like `mysqlbinlog -R`. The account needs `REPLICATION SLAVE` and `REPLICATION CLIENT`. Pass credentials via `BINLOGVIZ_MYSQL_PASSWORD`, `--password`, or opt-in `--defaults-file` / `--defaults-group-suffix` (`.my.cnf`, never implicit); secrets are never printed.
 
 ```bash
 export BINLOGVIZ_MYSQL_PASSWORD='secret'
@@ -112,7 +112,7 @@ binlogviz analyze --host db.internal --user replica \
   --start-file binlog.000041 --start-pos 12345     # or --start-gtid 'uuid:1-5' / '0-1-300'
 ```
 
-The read stops at the end of the `SHOW BINARY LOGS` snapshot taken at connect, so it never races a live writer. Start selectors, `--ssl-mode`, and errors are in [Analyze Behavior Details](docs/reference/analyze-behavior.md#reading-a-binlog-from-a-live-server).
+The read stops at the end of the `SHOW BINARY LOGS` snapshot taken at connect, so it never races a live writer. Strict TLS (`--ssl-mode verify_ca|verify_identity` with `--ssl-ca`/`--ssl-cert`/`--ssl-key`), start selectors, and errors: [Analyze Behavior](docs/reference/analyze-behavior.md#reading-a-binlog-from-a-live-server).
 
 ### Narrow to an incident window
 
@@ -122,9 +122,9 @@ binlogviz analyze --from-dir /var/lib/mysql --prefix mysql-bin. \
   --end "2026-03-15T10:30:00Z"
 ```
 
-### Start from `SHOW MASTER STATUS` position or GTID
+### Start from a binlog position or GTID
 
-Positions are exact event boundaries on one explicit file and use a half-open `[start, stop)` range. Time flags may be supplied too; the predicates intersect.
+Positions from `SHOW BINARY LOG STATUS` (MySQL 8.4+) or `SHOW MASTER STATUS` are exact event boundaries on one explicit file in a half-open `[start, stop)` range; time flags intersect.
 
 ```bash
 binlogviz analyze mysql-bin.000015 --start-position 1651 --stop-position 4096
@@ -255,7 +255,7 @@ It sits next to the tools a DBA already has and does not replace them. What diff
 | `pt-query-digest` | slow query log → query digest | The question is which queries are slow. It does not read binlogs. |
 | `binlog2sql`, `my2sql` | binlog → undo or redo SQL, and for `my2sql` stats | You want a script from one stream. BinlogViz covers undo and replay as well, and adds the report, snapshot, and compare surfaces plus a verifier for the script it prints. |
 
-This is a map of inputs and outputs, not a benchmark of those tools. [Analyze Behavior](docs/reference/analyze-behavior.md) has this tool's measured cost on two real binlogs, and [Why is my replica lagging?](docs/reference/analyze-behavior.md#why-is-my-replica-lagging) covers the replica question.
+This is a map of inputs and outputs, not a benchmark of those tools. See [Analyze Behavior](docs/reference/analyze-behavior.md#measured-throughput) for measured throughput and physical bounds, and [Why is my replica lagging?](docs/reference/analyze-behavior.md#why-is-my-replica-lagging) for the replica question.
 
 ## Language Support
 
@@ -265,7 +265,7 @@ Runtime output — errors, reports, progress, and the text tables — is English
 binlogviz --lang zh-CN analyze mysql-bin.000123
 ```
 
-`--help` stays in English, because help text is built before the language is initialized.
+`--help` also follows `--lang` (`binlogviz --lang zh-CN <cmd> --help`), localizing command and flag help.
 
 ## Documentation by Task
 
@@ -277,12 +277,12 @@ binlogviz --lang zh-CN analyze mysql-bin.000123
 
 ## Architecture
 
-The Cobra command layer streams normalized binlog events into the analyzer, then hands the result to report, snapshot, compare, trend, and workflow modules. The pipeline and the module table are in [Architecture](docs/concept/architecture.md).
+Local-file `analyze` uses a two-tier parallel `mmap` + transaction-boundary Map-Reduce fast path; stdin, `--host`, `--show-rows`, and `--detail-store duckdb` take the bounded streaming fallback. Results flow to report, snapshot, compare, trend, and workflow modules. See [Architecture](docs/concept/architecture.md).
 
 ## Requirements
 
-- `ROW` binlogs from MySQL 5.7+ and MariaDB 10.11+ (the versions tested), on disk, on stdin, or from a live server
-- `flashback`/`redo`: binlogs written with `FULL` row images; column names and the key come from `FULL` row metadata when recorded, otherwise from `--schema-file` (so MySQL 8.x `MINIMAL` and 5.7 work with a dump); the generated script applies to a MySQL target only
+- `ROW` binlogs from MySQL (5.7, 8.0, 8.4, 9.x) and MariaDB (10.11, 11.8), on disk, on stdin, or from a live server
+- `flashback`/`redo`: `FULL` row images, with column names and keys from `FULL` row metadata or `--schema-file` (covers `MINIMAL` metadata and MySQL 5.7); `flashback` emits atomic apply scripts for MySQL (`| mysql`) and MariaDB 10.11/11.8 (`| mariadb`) — see [Find and Undo Bad Rows](docs/recipe/flashback.md)
 - Go 1.26.10+ if building from source
 
 ## License

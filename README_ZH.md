@@ -14,7 +14,7 @@
 
 BinlogViz 是一个面向 DBA 和运维人员的本地 MySQL `ROW` binlog 分析 CLI。它专门用于回答真实运维问题：哪些表写入最重、哪些事务异常大、尖峰发生在哪些分钟、某个故障窗口内的负载究竟发生了什么。
 
-BinlogViz 做的是 **ROW binlog 的快速摘要**：热表、写入形态、上线前后 compare，对文件做一次流式扫描。
+BinlogViz 做的是 **ROW binlog 的快速摘要**：热表、写入形态、上线前后 compare，对文件做一次扫描。
 
 它**不是** STATEMENT / MIXED 全量分析器——这类文件会空成功或只统计到 ROW 子集。报告里的位置是文件证据，不是恢复点；什么时候可以拿来用见 [Analyze 行为细节](docs/reference/analyze-behavior.zh-CN.md)。
 
@@ -103,7 +103,7 @@ binlogviz analyze --from-dir /var/lib/mysql --prefix mysql-bin.
 
 ### 直接读取存活服务器，无需复制文件
 
-远程模式以伪副本身份连接（`COM_BINLOG_DUMP`），等价于 `mysqlbinlog -R`。账号需要 `REPLICATION SLAVE` 和 `REPLICATION CLIENT`。密码来自 `BINLOGVIZ_MYSQL_PASSWORD` 或 `--password`，绝不打印。
+远程模式以伪副本身份连接（`COM_BINLOG_DUMP`），等价于 `mysqlbinlog -R`。账号需要 `REPLICATION SLAVE` 和 `REPLICATION CLIENT`。凭据来自 `BINLOGVIZ_MYSQL_PASSWORD`、`--password` 或显式 `--defaults-file` / `--defaults-group-suffix`（`.my.cnf`，绝不隐式读取），绝不打印。
 
 ```bash
 export BINLOGVIZ_MYSQL_PASSWORD='secret'
@@ -112,7 +112,7 @@ binlogviz analyze --host db.internal --user replica \
   --start-file binlog.000041 --start-pos 12345     # 或 --start-gtid 'uuid:1-5' / '0-1-300'
 ```
 
-读取在连接时快照的 `SHOW BINARY LOGS` 末尾处停止，不会追赶正在写入的服务器。起点选择器、`--ssl-mode` 和错误契约见 [Analyze 行为细节](docs/reference/analyze-behavior.zh-CN.md)。
+读取在连接时快照的 `SHOW BINARY LOGS` 末尾处停止，不会追赶正在写入的服务器。严格 TLS（`--ssl-mode verify_ca|verify_identity` 与 `--ssl-ca`/`--ssl-cert`/`--ssl-key`）、起点选择器和错误契约见 [Analyze 行为细节](docs/reference/analyze-behavior.zh-CN.md#从存活服务器读取-binlog)。
 
 ### 聚焦某个故障时间窗口
 
@@ -122,9 +122,9 @@ binlogviz analyze --from-dir /var/lib/mysql --prefix mysql-bin. \
   --end "2026-03-15T10:30:00Z"
 ```
 
-### 从 `SHOW MASTER STATUS` 位点或 GTID 起
+### 从 binlog 位点或 GTID 起
 
-位点是单个显式文件上的精确事件边界，使用半开区间 `[start, stop)`。也可以同时给时间条件；各谓词取交集。
+位点取自 `SHOW BINARY LOG STATUS`（MySQL 8.4+）或 `SHOW MASTER STATUS`，是单文件上的精确事件边界，使用半开区间 `[start, stop)`；可与时间条件取交集。
 
 ```bash
 binlogviz analyze mysql-bin.000015 --start-position 1651 --stop-position 4096
@@ -255,7 +255,7 @@ binlogviz workflow run incident.yaml
 | `pt-query-digest` | 慢查询日志 → 查询摘要 | 问题是“哪些 SQL 慢”。它不读 binlog。 |
 | `binlog2sql`、`my2sql` | binlog → 撤销或前滚 SQL；`my2sql` 还有统计 | 你想从一条流里得到脚本。BinlogViz 同样能做撤销和重放，另外多出报告、快照和对比这三层，以及给生成的脚本配一个校验器。 |
 
-这张表说的是输入输出的边界，不是这些工具的性能对比。本工具在真实 binlog 上的实测成本见 [Analyze 行为细节](docs/reference/analyze-behavior.zh-CN.md)，副本延迟问题见 [为什么副本在延迟？](docs/reference/analyze-behavior.zh-CN.md#为什么副本在延迟)。
+这张表说的是输入输出的边界，不是这些工具的性能对比。实测吞吐与物理边界见 [Analyze 行为细节](docs/reference/analyze-behavior.zh-CN.md#实测吞吐)，副本延迟问题见 [为什么副本在延迟？](docs/reference/analyze-behavior.zh-CN.md#为什么副本在延迟)。
 
 ## 多语言支持
 
@@ -265,7 +265,7 @@ binlogviz workflow run incident.yaml
 binlogviz --lang zh-CN analyze mysql-bin.000123
 ```
 
-`--help` 仍是英文，因为 help 文本在语言初始化之前就生成了。
+传入 `--lang` 时，`--help` 也会本地化（`binlogviz --lang zh-CN <cmd> --help`），按对应语言输出命令和参数帮助。
 
 ## 按任务阅读文档
 
@@ -277,12 +277,12 @@ binlogviz --lang zh-CN analyze mysql-bin.000123
 
 ## 架构
 
-Cobra 命令层把规范化后的 binlog 事件流式交给分析器，再把结果交给 report、snapshot、compare、trend 和 workflow 模块。流水线和模块表见 [产品架构](docs/concept/architecture.zh-CN.md)。
+本地文件的 `analyze` 走双层并行 `mmap` + 事务边界 Map-Reduce 快速路径；stdin、`--host`、`--show-rows` 和 `--detail-store duckdb` 走有界流式回退。结果交由 report、snapshot、compare、trend 和 workflow 模块输出，详见 [产品架构](docs/concept/architecture.zh-CN.md)。
 
 ## 环境要求
 
-- MySQL 5.7+ 和 MariaDB 10.11+（已实测的版本）的 `ROW` binlog，来自磁盘、stdin，或直接读取存活服务器
-- `flashback`/`redo`：需要写入时带 `FULL` 行镜像的 binlog；列名和主键优先取记录下来的 `FULL` 行元数据，没有时来自 `--schema-file`（所以 MySQL 8.x 的 `MINIMAL` 与 5.7 配上转储也能撤销）；生成的脚本只能在 MySQL 目标上执行
+- MySQL（5.7、8.0、8.4、9.x）和 MariaDB（10.11、11.8）的 `ROW` binlog，来自磁盘、stdin 或存活服务器
+- `flashback`/`redo`：需要 `FULL` 行镜像，列名和主键取自 `FULL` 行元数据或 `--schema-file`（覆盖 `MINIMAL` 元数据与 MySQL 5.7）；`flashback` 为 MySQL（`| mysql`）和 MariaDB 10.11/11.8（`| mariadb`）生成原子执行脚本，见 [找到并撤销误改的行](docs/recipe/flashback.zh-CN.md)
 - 如果从源码构建，需要 Go 1.26.10+
 
 ## License
