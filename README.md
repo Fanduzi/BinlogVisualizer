@@ -52,6 +52,15 @@ sh ./install.sh            # latest release; pin with --version vX.Y.Z
 
 Tarballs for amd64/arm64 on Linux and macOS are on [GitHub Releases](https://github.com/Fanduzi/BinlogVisualizer/releases); each unpacks loose files (binary, READMEs, `LICENSE`, `docs/`, `testdata/`, `incident.yaml`), so unpack into its own directory.
 
+### Container (GHCR)
+
+Multi-arch (`linux/amd64`, `linux/arm64`) non-root distroless image:
+
+```bash
+docker run --rm --read-only -v /path/to/binlogs:/work:ro \
+  ghcr.io/fanduzi/binlogviz:latest analyze /work/mysql-bin.000123
+```
+
 ### Fallback: Build From Source
 
 ```bash
@@ -103,7 +112,7 @@ binlogviz analyze --from-dir /var/lib/mysql --prefix mysql-bin.
 
 ### Read a live server instead of copying files
 
-Remote mode connects as a pseudo-replica (`COM_BINLOG_DUMP`), like `mysqlbinlog -R`. The account needs `REPLICATION SLAVE` and `REPLICATION CLIENT`. Pass credentials via `BINLOGVIZ_MYSQL_PASSWORD`, `--password`, or opt-in `--defaults-file` / `--defaults-group-suffix` (`.my.cnf`, never implicit); secrets are never printed.
+Remote mode connects as a pseudo-replica (`COM_BINLOG_DUMP`) over TCP `--host`, Unix `--socket`, or opt-in `--defaults-file` (`.my.cnf` `host=`/`socket=`, never implicit). The account needs `REPLICATION SLAVE` and `REPLICATION CLIENT`; secrets are never printed.
 
 ```bash
 export BINLOGVIZ_MYSQL_PASSWORD='secret'

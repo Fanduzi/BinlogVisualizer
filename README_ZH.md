@@ -52,6 +52,15 @@ sh ./install.sh            # latest release; pin with --version vX.Y.Z
 
 Linux 和 macOS 的 amd64/arm64 归档见 [GitHub Releases](https://github.com/Fanduzi/BinlogVisualizer/releases)；每个归档解压出来是散落的文件（二进制、两份 README、`LICENSE`、`docs/`、`testdata/`、`incident.yaml`），所以先解压到单独的目录。
 
+### 容器（GHCR）
+
+多架构（`linux/amd64`、`linux/arm64`）非 root distroless 镜像：
+
+```bash
+docker run --rm --read-only -v /path/to/binlogs:/work:ro \
+  ghcr.io/fanduzi/binlogviz:latest analyze /work/mysql-bin.000123
+```
+
 ### 备选：从源码构建
 
 ```bash
@@ -103,7 +112,7 @@ binlogviz analyze --from-dir /var/lib/mysql --prefix mysql-bin.
 
 ### 直接读取存活服务器，无需复制文件
 
-远程模式以伪副本身份连接（`COM_BINLOG_DUMP`），等价于 `mysqlbinlog -R`。账号需要 `REPLICATION SLAVE` 和 `REPLICATION CLIENT`。凭据来自 `BINLOGVIZ_MYSQL_PASSWORD`、`--password` 或显式 `--defaults-file` / `--defaults-group-suffix`（`.my.cnf`，绝不隐式读取），绝不打印。
+远程模式以伪副本身份（`COM_BINLOG_DUMP`）通过 TCP `--host`、Unix `--socket` 或显式 `--defaults-file`（`.my.cnf` `host=`/`socket=`，绝不隐式读取）连接。账号需要 `REPLICATION SLAVE` 和 `REPLICATION CLIENT`，凭据绝不打印。
 
 ```bash
 export BINLOGVIZ_MYSQL_PASSWORD='secret'
