@@ -6,7 +6,7 @@
 
 报告里的时间默认是 UTC。`--tz Asia/Shanghai` 把同一时刻印成数字偏移（`+08:00`），文本、Markdown、HTML 和 JSON 都一样。不传 `--tz`，或 `--tz UTC`，仍是 ` UTC` / `Z`。快照文件始终是 UTC，包括把一份 `--tz` 报告交给 `snapshot save`。`--start` 和 `--end` 接受 RFC3339、`YYYY-MM-DD HH:MM:SS`、带 `±HH:MM` 的空格形式，以及结尾的 ` UTC`。带偏移量或结尾 ` UTC` 的值就是那个时刻：`2026-10-19T14:05:00+08:00` 等于 `2026-10-19T06:05:00Z`。没有时区的 --start 或 --end，在设置了 --tz 时按 --tz 读取，包括 --tz UTC；没有设置 --tz 时，按运行 binlogviz 的机器的本地时区读取。没有时区、又落在夏令时空档或重叠时段的值，退出码是 3，并要求补上显式偏移。不认识的 `--tz` 或 `Local` 退出码是 3。
 
-`flashback` 不连接 MySQL。先审阅脚本，再测试，然后由你自己用 `binlogviz flashback verify <file> | mysql` 执行。`mysql < file` 不会提交。某条语句失败时不会提交前缀，`mysql --force` 也一样。撤销是一个 XA 事务（ADR 0014）。
+`flashback` 绝不向数据库写入。它唯一可选的服务器连接是通过 `--host` 或 `--defaults-file` 发起有界的只读远程 binlog 转储（`COM_BINLOG_DUMP`）；其余场景均离线读取本地文件或 stdin。执行前务必先审阅并测试脚本，再由操作者自行通过管道应用：MySQL binlog 使用 `binlogviz flashback verify <file> | mysql`，MariaDB 10.11/11.8 binlog 会生成 MariaDB 原子执行脚本并通过 `binlogviz flashback verify <file> | mariadb` 执行（ADR 0034）。不经 `verify` 直接重定向（`mysql < file` 或 `mariadb < file`）不会提交。某条语句失败时不会提交前缀，`--force` 下也一样。撤销是一个 XA 事务（ADR 0014、ADR 0034）。
 
 在 `binlogviz.*` 上需要 `CREATE`、`CREATE ROUTINE` 和 `ALTER ROUTINE`，在撤销改动的表上需要 `SELECT, INSERT, UPDATE, DELETE`：
 
