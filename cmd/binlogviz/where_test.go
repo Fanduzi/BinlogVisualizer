@@ -191,3 +191,70 @@ func TestRedoWhereMinimalStillRefusesNames(t *testing.T) {
 		t.Fatalf("refusal printed SQL:\n%s", stdout)
 	}
 }
+
+func TestFlashbackWhereFalsePositiveGuards(t *testing.T) {
+	forceEnglishRuntimeOutput(t)
+	path := mustFixturePath(t, "mysql-8.0.46-flashback-full.binlog")
+	for _, tc := range []struct {
+		name  string
+		table string
+		where string
+	}{
+		{"rounded-div", "shop.wide", "1 / 10000000000 > 0"},
+		{"approx-ubig", "shop.wide", "id = 1 AND i_big_u <> 18446744073709551614e0"},
+		{"not-prefix", "shop.heap", "id = 2 AND NOT CONCAT(id, note)"},
+		{"accent-neq", "shop.heap", "id = 2 AND note <> 'goné'"},
+		{"datetime-order", "shop.wide", "id = 1 AND created_at < '2026-2-01'"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stdout, stderr, err := executeFlashbackLikeMain(t, path,
+				"--include-table", tc.table, "--where", tc.where)
+			assertAnalyzeNoDataExit(t, stdout, stderr, err, "no")
+		})
+	}
+	// Temporal ordering in the true direction still selects the matching row.
+	stdout, stderr, err := executeFlashbackLikeMain(t, path,
+		"--include-table", "shop.wide", "--where", "id = 1 AND created_at > '2026-2-01'")
+	if err != nil {
+		t.Fatalf("flashback temporal match: %v\n%s", err, stderr)
+	}
+	if !flashbackScriptHas(stdout, "INSERT INTO `shop`.`wide`") || !flashbackScriptHas(stdout, "VALUES (1, 1,") {
+		t.Fatalf("expected id=1 undo insert:\n%s", stdout)
+	}
+}
+
+func TestRedoWhereFalsePositiveGuards(t *testing.T) {
+	forceEnglishRuntimeOutput(t)
+	path := mustFixturePath(t, "mysql-8.0.46-flashback-full.binlog")
+	for _, tc := range []struct {
+		name  string
+		table string
+		where string
+	}{
+		{"rounded-div", "shop.wide", "1 / 10000000000 > 0"},
+		{"approx-ubig", "shop.wide", "id = 1 AND i_big_u <> 18446744073709551614e0"},
+		{"not-prefix", "shop.heap", "id = 2 AND NOT CONCAT(id, note)"},
+		{"accent-neq", "shop.heap", "id = 2 AND note <> 'goné'"},
+		{"datetime-order", "shop.wide", "id = 1 AND created_at < '2026-2-01'"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stdout, stderr, err := executeRedoLikeMain(t, path,
+				"--include-table", tc.table, "--where", tc.where)
+			if err != nil {
+				t.Fatalf("redo --where: %v\n%s", err, stderr)
+			}
+			if dml := redoDML(stdout); len(dml) != 0 {
+				t.Fatalf("expected zero emitted DML for %q, got:\n%s", tc.where, strings.Join(dml, "\n"))
+			}
+		})
+	}
+	stdout, stderr, err := executeRedoLikeMain(t, path,
+		"--include-table", "shop.wide", "--where", "id = 1 AND created_at > '2026-2-01'")
+	if err != nil {
+		t.Fatalf("redo temporal match: %v\n%s", err, stderr)
+	}
+	dml := redoDML(stdout)
+	if len(dml) != 1 || !strings.Contains(dml[0], "DELETE FROM `shop`.`wide` WHERE `id` <=> 1") {
+		t.Fatalf("expected id=1 redo delete, got:\n%s", strings.Join(dml, "\n"))
+	}
+}

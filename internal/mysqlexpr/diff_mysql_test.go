@@ -91,6 +91,9 @@ func testDiffExpressions(t *testing.T, mariaDB bool) {
 			t.Errorf("category %s was not in the corpus", cat)
 		}
 	}
+	t.Run("where", func(t *testing.T) {
+		testDiffWhere(t, mariaDB)
+	})
 	t.Logf("version %s cases %d matched %v unsupported %v", ver, len(cases), matched, unsupported)
 }
 
