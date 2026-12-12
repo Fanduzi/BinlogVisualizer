@@ -28,75 +28,27 @@ import (
 func executeResume(outputDir, snapshotDir string, rerunSelectors []string, stderr io.Writer, loc *time.Location) error {
 	startedAt := time.Now().UTC()
 
-	// Load existing manifest
-	manifestPath := filepath.Join(outputDir, "manifest.json")
-	mf, err := workflowManifestFromJSON(manifestPath)
-	if err != nil {
+	// Lock before reading the authoritative manifest, preserving missing-root errors.
+	mf, unlock, err := lockAndLoadWorkflowManifest(outputDir, func(_ string, err error) error {
 		return clierr.Errorf(clierr.KindInput, "load manifest from %s: %w", outputDir, err)
-	}
-	unlock, err := workflow.LockDir(outputDir)
+	})
 	if err != nil {
 		return err
 	}
 	defer unlock()
 
-	// Early validation before trying to load the plan
-	if mf.ManifestVersion == 0 && mf.WorkflowName == "" && mf.Status == "" && mf.PlanPath == "" && len(mf.Steps) == 0 {
-		return workflow.ValidateResumableManifest(mf, "", "", "")
-	}
-	if mf.ManifestVersion == 0 {
-		return clierr.Errorf(clierr.KindUnsupported, "%s", i18n.T("error.workflowResumeNoVersion"))
-	}
-	if mf.ManifestVersion != 2 {
-		return clierr.Errorf(clierr.KindUnsupported, "%s", i18n.Tf("error.workflowResumeVersionUnsupported", map[string]any{"Version": mf.ManifestVersion}))
-	}
-	if mf.PlanPath == "" {
-		return clierr.Errorf(clierr.KindCorrupt, "%s", i18n.T("error.workflowResumeNoPlanPath"))
-	}
-	// A compare/trend artifact from a newer build would be reused or summarized
-	// without being understood (ADR 0010): unsupported (9).
-	if err := workflow.CheckArtifactVersions(outputDir, mf); err != nil {
-		return err
-	}
-
-	// Trust-boundary check: reject before opening any file; use canonical path.
-	canonicalPlanPath, err := workflow.ValidateWorkflowPlanPath(outputDir, mf.PlanPath)
+	plan, err := loadResumableWorkflowPlan(outputDir, mf)
 	if err != nil {
 		return err
 	}
 
-	// Load the plan referenced by the manifest using the canonical trusted path.
-	planPath := canonicalPlanPath
-
-	f, err := os.Open(planPath)
+	effectiveSnapshotDir, err := resolveResumeSnapshotDir(outputDir, plan, mf, snapshotDir)
 	if err != nil {
-		return clierr.Errorf(clierr.KindInput, "open plan file %s: %w", planPath, err)
-	}
-	defer func() { _ = f.Close() }()
-
-	plan, err := workflow.LoadPlan(f)
-	if err != nil {
-		return clierr.Errorf(clierr.KindInput, "load plan: %w", err)
-	}
-
-	// Compute current plan hash and validate resumability
-	planSHA256, err := computeFileSHA256(planPath)
-	if err != nil {
-		return clierr.Errorf(clierr.KindInput, "hash plan file: %w", err)
-	}
-
-	if err := workflow.ValidateResumableManifest(mf, outputDir, planPath, planSHA256); err != nil {
 		return err
 	}
 
-	// Use manifest's snapshot_dir if not overridden
-	effectiveSnapshotDir := workflow.ResolveManifestSnapshotDir(outputDir, mf.SnapshotDir)
-	if snapshotDir != "" {
-		effectiveSnapshotDir = snapshotDir
-	}
-
-	// Build the resume plan
-	resumePlan, err := workflow.BuildResumePlan(plan, mf, rerunSelectors, outputDir, effectiveSnapshotDir)
+	effectiveReruns := workflow.ExpandRerunsForSnapshotSwitch(plan, mf, outputDir, effectiveSnapshotDir, rerunSelectors)
+	resumePlan, err := workflow.BuildResumePlan(plan, mf, effectiveReruns, outputDir, effectiveSnapshotDir)
 	if errors.Is(err, workflow.ErrNothingToResume) {
 		_, _ = fmt.Fprintln(infoWriter(stderr), i18n.T("progress.workflowNothingToResume"))
 		return nil
@@ -122,6 +74,7 @@ func executeResume(outputDir, snapshotDir string, rerunSelectors []string, stder
 
 	// Reuse input files from original run
 	inputFiles := resumePlan.InputFiles
+	ledger, ledgerErr := workflow.ReadLedger(outputDir)
 
 	// Track analyze reports for compare/trend consumption
 	windowReports := make(map[string]comparepkg.InputReport)
@@ -159,11 +112,15 @@ func executeResume(outputDir, snapshotDir string, rerunSelectors []string, stder
 		// Execute the step
 		switch planned.Kind {
 		case "analyze":
+			overwriteSnapshot := workflow.AllowResumeSnapshotOverwrite(
+				outputDir, mf, findPriorStep(mf, "analyze", planned.Name),
+				effectiveSnapshotDir, planned.Name, ledger, ledgerErr == nil,
+			)
 			rec, _, reportInput, aerr := runWorkflowAnalyzeWindow(
 				inputFiles, analyzerOpts, reportOpts, plan,
 				findWindow(plan, planned.Name),
 				outputDir, effectiveSnapshotDir, stderr,
-				true, // overwrite snapshots on resume
+				overwriteSnapshot,
 			)
 			newMf.Steps = append(newMf.Steps, rec)
 			if aerr != nil {
@@ -274,10 +231,14 @@ func executeWorkflow(plan workflow.Plan, outputDir, snapshotDir, planPath string
 		Steps:               []workflow.StepRecord{},
 	}
 
-	// Resolve input paths via discovery mode
+	// Resolve input paths via discovery mode and persist absolute paths for cwd-independent resume.
 	paths, err := discoverBinlogPaths(plan.Defaults.Input.FromDir, plan.Defaults.Input.Prefix)
 	if err != nil {
 		return finalizeWorkflow(outputDir, &mf, startedAt, stderr, clierr.Errorf(clierr.KindInput, "discover binlog files: %w", err))
+	}
+	paths, err = resolveAbsolutePaths(paths)
+	if err != nil {
+		return finalizeWorkflow(outputDir, &mf, startedAt, stderr, clierr.Errorf(clierr.KindInput, "resolve binlog files: %w", err))
 	}
 	mf.ResolvedInputFiles = paths
 

@@ -42,6 +42,16 @@ type credSpan struct{ start, end int }
 func credentialSpans(sql string) []credSpan {
 	var spans []credSpan
 	for i := 0; i < len(sql); {
+		if end, ok := skipComment(sql, i); ok {
+			i = end
+			continue
+		}
+		if sql[i] == '\'' || sql[i] == '"' || sql[i] == '`' {
+			if end, ok := consumeQuoted(sql, i); ok {
+				i = end
+				continue
+			}
+		}
 		if hasWordAt(sql, i, "identified") {
 			if found := identifiedCredentialSpans(sql, i); len(found) > 0 {
 				spans = append(spans, found...)
@@ -50,9 +60,9 @@ func credentialSpans(sql string) []credSpan {
 			}
 		}
 		if hasWordAt(sql, i, "set") {
-			if end, ok := setPasswordSecret(sql, i); ok {
-				spans = append(spans, end)
-				i = end.end
+			if found := setPasswordSecrets(sql, i); len(found) > 0 {
+				spans = append(spans, found...)
+				i = found[len(found)-1].end
 				continue
 			}
 		}
@@ -65,22 +75,33 @@ type secretSpan struct{ start, end int }
 
 // identifiedCredentialSpans redacts MySQL IDENTIFIED BY / WITH … AS|BY and
 // MariaDB IDENTIFIED {VIA|WITH} plugin {USING|AS|BY} [PASSWORD('…')|'…'],
-// including a chain of OR plugin rules.
+// including a chain of OR plugin rules and optional REPLACE old-password clauses.
 func identifiedCredentialSpans(sql string, identAt int) []credSpan {
-	j := skipSpace(sql, identAt+len("identified"))
+	j := skipSpaceAndComments(sql, identAt+len("identified"))
 	if hasWordAt(sql, j, "by") {
-		j = skipSpace(sql, j+len("by"))
+		j = skipSpaceAndComments(sql, j+len("by"))
 		if hasWordAt(sql, j, "random") {
+			j = skipSpaceAndComments(sql, j+len("random"))
+			if hasWordAt(sql, j, "password") {
+				j += len("password")
+			}
+			if rep, ok := consumeReplaceSecret(sql, j); ok {
+				return []credSpan{rep}
+			}
 			return nil
 		}
 		if hasWordAt(sql, j, "password") {
-			j = skipSpace(sql, j+len("password"))
+			j = skipSpaceAndComments(sql, j+len("password"))
 		}
 		sec, ok := consumeSecret(sql, j)
 		if !ok {
 			return nil
 		}
-		return []credSpan{{start: sec.start, end: sec.end}}
+		spans := []credSpan{{start: sec.start, end: sec.end}}
+		if rep, ok := consumeReplaceSecret(sql, sec.end); ok {
+			spans = append(spans, rep)
+		}
+		return spans
 	}
 	intro := ""
 	switch {
@@ -97,21 +118,29 @@ func identifiedCredentialSpans(sql string, identAt int) []credSpan {
 func authRuleSecrets(sql string, j int) []credSpan {
 	var spans []credSpan
 	for {
-		j = skipPluginName(sql, skipSpace(sql, j))
-		j = skipSpace(sql, j)
+		j = skipPluginName(sql, skipSpaceAndComments(sql, j))
+		j = skipSpaceAndComments(sql, j)
 		if word, ok := authBinder(sql, j); ok {
-			j = skipSpace(sql, j+len(word))
+			j = skipSpaceAndComments(sql, j+len(word))
 			if hasWordAt(sql, j, "random") {
-				j = skipSpace(sql, j+len("random"))
+				j = skipSpaceAndComments(sql, j+len("random"))
 				if hasWordAt(sql, j, "password") {
 					j += len("password")
+				}
+				if rep, ok := consumeReplaceSecret(sql, j); ok {
+					spans = append(spans, rep)
+					j = rep.end
 				}
 			} else if span, next, ok := takeAuthSecret(sql, j); ok {
 				spans = append(spans, span)
 				j = next
+				if rep, ok := consumeReplaceSecret(sql, j); ok {
+					spans = append(spans, rep)
+					j = rep.end
+				}
 			}
 		}
-		j = skipSpace(sql, j)
+		j = skipSpaceAndComments(sql, j)
 		if !hasWordAt(sql, j, "or") {
 			return spans
 		}
@@ -135,9 +164,9 @@ func authBinder(sql string, i int) (string, bool) {
 // takeAuthSecret replaces PASSWORD('…') entirely, or the literal after a bare
 // PASSWORD keyword. A quoted or bare hash is the literal itself.
 func takeAuthSecret(sql string, j int) (credSpan, int, bool) {
-	j = skipSpace(sql, j)
+	j = skipSpaceAndComments(sql, j)
 	if hasWordAt(sql, j, "password") {
-		after := j + len("password")
+		after := skipSpaceAndComments(sql, j+len("password"))
 		if after < len(sql) && sql[after] == '(' {
 			end, ok := consumeCall(sql, after)
 			if !ok {
@@ -145,7 +174,7 @@ func takeAuthSecret(sql string, j int) (credSpan, int, bool) {
 			}
 			return credSpan{start: j, end: end}, end, true
 		}
-		j = skipSpace(sql, after)
+		j = after
 	}
 	sec, ok := consumeSecret(sql, j)
 	if !ok {
@@ -154,31 +183,74 @@ func takeAuthSecret(sql string, j int) (credSpan, int, bool) {
 	return credSpan(sec), sec.end, true
 }
 
-func setPasswordSecret(sql string, setAt int) (credSpan, bool) {
-	j := skipSpace(sql, setAt+len("set"))
-	if !hasWordAt(sql, j, "password") {
+func consumeReplaceSecret(sql string, i int) (credSpan, bool) {
+	j := skipSpaceAndComments(sql, i)
+	if !hasWordAt(sql, j, "replace") {
 		return credSpan{}, false
 	}
-	rest := sql[j+len("password"):]
-	eq := strings.IndexByte(rest, '=')
-	if eq < 0 {
-		return credSpan{}, false
-	}
-	k := skipSpace(sql, j+len("password")+eq+1)
-	if hasWordAt(sql, k, "password") {
-		after := k + len("password")
-		if after < len(sql) && sql[after] == '(' {
-			end, ok := consumeCall(sql, after)
-			if ok {
-				return credSpan{start: k, end: end}, true
-			}
-		}
-	}
-	sec, ok := consumeSecret(sql, k)
+	j = skipSpaceAndComments(sql, j+len("replace"))
+	sec, ok := consumeSecret(sql, j)
 	if !ok {
 		return credSpan{}, false
 	}
 	return credSpan(sec), true
+}
+
+func setPasswordSecrets(sql string, setAt int) []credSpan {
+	j := skipSpaceAndComments(sql, setAt+len("set"))
+	if !hasWordAt(sql, j, "password") {
+		return nil
+	}
+	eq, ok := findTopLevelAssign(sql, j+len("password"))
+	if !ok {
+		return nil
+	}
+	k := skipSpaceAndComments(sql, eq+1)
+	var first credSpan
+	if hasWordAt(sql, k, "password") {
+		after := skipSpaceAndComments(sql, k+len("password"))
+		if after < len(sql) && sql[after] == '(' {
+			if end, ok := consumeCall(sql, after); ok {
+				first = credSpan{start: k, end: end}
+			}
+		}
+	}
+	if first.end == 0 {
+		sec, ok := consumeSecret(sql, k)
+		if !ok {
+			return nil
+		}
+		first = credSpan(sec)
+	}
+	spans := []credSpan{first}
+	if rep, ok := consumeReplaceSecret(sql, first.end); ok {
+		spans = append(spans, rep)
+	}
+	return spans
+}
+
+func findTopLevelAssign(sql string, start int) (int, bool) {
+	for i := start; i < len(sql); {
+		if next := skipSpaceAndComments(sql, i); next != i {
+			i = next
+			continue
+		}
+		switch sql[i] {
+		case '\'', '"', '`':
+			end, ok := consumeQuoted(sql, i)
+			if !ok {
+				return 0, false
+			}
+			i = end
+		case '=':
+			return i, true
+		case ';':
+			return 0, false
+		default:
+			i++
+		}
+	}
+	return 0, false
 }
 
 func consumeSecret(sql string, i int) (secretSpan, bool) {
@@ -194,7 +266,7 @@ func consumeSecret(sql string, i int) (secretSpan, bool) {
 		return secretSpan{start: i, end: end}, true
 	default:
 		end := i
-		for end < len(sql) && !isSQLSpace(sql[end]) && sql[end] != ';' && sql[end] != ',' {
+		for end < len(sql) && !isSQLSpace(sql[end]) && sql[end] != ';' && sql[end] != ',' && !startsComment(sql, end) {
 			end++
 		}
 		if end == i {
@@ -207,6 +279,10 @@ func consumeSecret(sql string, i int) (secretSpan, bool) {
 func consumeCall(sql string, paren int) (int, bool) {
 	depth := 0
 	for j := paren; j < len(sql); j++ {
+		if end, ok := skipComment(sql, j); ok {
+			j = end - 1
+			continue
+		}
 		switch sql[j] {
 		case '(':
 			depth++
@@ -237,7 +313,7 @@ func consumeQuoted(sql string, i int) (int, bool) {
 			continue
 		}
 		if sql[j] == q {
-			if q == '\'' && j+1 < len(sql) && sql[j+1] == '\'' {
+			if j+1 < len(sql) && sql[j+1] == q {
 				j++
 				continue
 			}
@@ -248,7 +324,7 @@ func consumeQuoted(sql string, i int) (int, bool) {
 }
 
 func skipPluginName(sql string, i int) int {
-	i = skipSpace(sql, i)
+	i = skipSpaceAndComments(sql, i)
 	if i >= len(sql) {
 		return i
 	}
@@ -258,21 +334,61 @@ func skipPluginName(sql string, i int) int {
 		}
 	}
 	j := i
-	for j < len(sql) && !isSQLSpace(sql[j]) {
+	for j < len(sql) && !isSQLSpace(sql[j]) && !startsComment(sql, j) {
 		j++
 	}
 	return j
 }
 
-func skipSpace(sql string, i int) int {
-	for i < len(sql) && isSQLSpace(sql[i]) {
-		i++
+func skipSpaceAndComments(sql string, i int) int {
+	for i < len(sql) {
+		if isSQLSpace(sql[i]) {
+			i++
+			continue
+		}
+		if end, ok := skipComment(sql, i); ok {
+			i = end
+			continue
+		}
+		break
 	}
 	return i
 }
 
+func startsComment(sql string, i int) bool {
+	_, ok := skipComment(sql, i)
+	return ok
+}
+
+func skipComment(sql string, i int) (int, bool) {
+	if i+1 < len(sql) && sql[i] == '/' && sql[i+1] == '*' {
+		if i+2 < len(sql) && sql[i+2] == '!' {
+			return i, false
+		}
+		if end := strings.Index(sql[i+2:], "*/"); end >= 0 {
+			return i + 2 + end + 2, true
+		}
+		return len(sql), true
+	}
+	if i+1 < len(sql) && sql[i] == '-' && sql[i+1] == '-' {
+		if i+2 == len(sql) || isSQLSpace(sql[i+2]) {
+			if nl := strings.IndexByte(sql[i+2:], '\n'); nl >= 0 {
+				return i + 2 + nl + 1, true
+			}
+			return len(sql), true
+		}
+	}
+	if sql[i] == '#' {
+		if nl := strings.IndexByte(sql[i+1:], '\n'); nl >= 0 {
+			return i + 1 + nl + 1, true
+		}
+		return len(sql), true
+	}
+	return i, false
+}
+
 func isSQLSpace(b byte) bool {
-	return b == ' ' || b == '\t' || b == '\n' || b == '\r'
+	return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\f' || b == '\v'
 }
 
 func hasWordAt(sql string, i int, word string) bool {

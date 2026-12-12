@@ -168,3 +168,49 @@ func TestDDLTimelineChineseNamesMissingGTID(t *testing.T) {
 		t.Fatalf("zh-CN timeline:\n%s", text)
 	}
 }
+
+func TestDDLTimelineRemoteOmitsLocalMysqlbinlogStopAndKeepsCoordinates(t *testing.T) {
+	forceEnglishReportLocale(t)
+	event := model.DDLEvent{
+		Timestamp:     time.Date(2026, 10, 7, 7, 33, 6, 0, time.UTC),
+		Operation:     "DROP TABLE",
+		Schema:        "shop",
+		Table:         "orders",
+		Statement:     "DROP TABLE `shop`.`orders`",
+		BinlogPath:    "remote://127.0.0.1:3306/mysql-bin.000001",
+		PositionStart: 600,
+		PositionEnd:   734,
+		GTID:          "4d8275bc-c221-11f1-a25e-822b383dbcd0:2",
+		TxnStartPath:  "remote://127.0.0.1:3306/mysql-bin.000001",
+		TxnStartPos:   523,
+	}
+	result := model.AnalysisResult{
+		Diagnostics: model.Diagnostics{DDLEvents: []model.DDLEvent{event}, ServerVersion: "8.0.46"},
+	}
+	for _, format := range []string{"text", "markdown", "html", "json"} {
+		out, err := Render(result, Options{}, format)
+		if err != nil {
+			t.Fatalf("%s render: %v", format, err)
+		}
+		if strings.Contains(out, "mysqlbinlog --stop-position=") || strings.Contains(out, "mariadb-binlog --stop-position=") {
+			t.Fatalf("%s report leaked local DDL stop command for remote path:\n%s", format, out)
+		}
+		if !strings.Contains(out, "4d8275bc-c221-11f1-a25e-822b383dbcd0:2") {
+			t.Fatalf("%s report dropped remote DDL GTID:\n%s", format, out)
+		}
+		if !strings.Contains(out, "remote://127.0.0.1:3306/mysql-bin.000001") {
+			t.Fatalf("%s report dropped remote DDL binlog path:\n%s", format, out)
+		}
+	}
+	js, err := Render(result, Options{}, "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ddl := parseJSONMap(t, js)["diagnostics"].(map[string]any)["ddl_events"].([]any)[0].(map[string]any)
+	if _, ok := ddl["mysqlbinlog_stop"]; ok {
+		t.Fatalf("remote DDL must omit mysqlbinlog_stop: %#v", ddl)
+	}
+	if ddl["stop_gtid"] != event.GTID || ddl["txn_start_pos"].(float64) != 523 {
+		t.Fatalf("remote DDL lost coordinates: %#v", ddl)
+	}
+}

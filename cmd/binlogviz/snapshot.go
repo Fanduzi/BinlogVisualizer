@@ -85,7 +85,7 @@ func newSnapshotSaveCommand() *cobra.Command {
 				return err
 			}
 			_, err = fmt.Fprint(infoWriter(cmd.ErrOrStderr()), i18n.Tf("cmd.snapshot.saved", map[string]any{"Name": opts.name, "Path": savedPath}))
-			return err
+			return clierr.Wrap(clierr.KindOutput, err)
 		},
 	}
 
@@ -162,7 +162,7 @@ func newSnapshotShowCommand() *cobra.Command {
 			case "text":
 				for _, line := range buildSnapshotShowLines(desc) {
 					if _, err := fmt.Fprintln(cmd.OutOrStdout(), line); err != nil {
-						return err
+						return clierr.Wrap(clierr.KindOutput, err)
 					}
 				}
 				return nil
@@ -194,7 +194,7 @@ func newSnapshotRenameCommand() *cobra.Command {
 				return err
 			}
 			_, err = fmt.Fprint(infoWriter(cmd.ErrOrStderr()), i18n.Tf("cmd.snapshot.renamed", map[string]any{"Old": args[0], "New": args[1], "Path": newPath}))
-			return err
+			return clierr.Wrap(clierr.KindOutput, err)
 		},
 	}
 
@@ -218,7 +218,7 @@ func newSnapshotDeleteCommand() *cobra.Command {
 				return err
 			}
 			_, err = fmt.Fprint(infoWriter(cmd.ErrOrStderr()), i18n.Tf("cmd.snapshot.deleted", map[string]any{"Name": args[0], "Path": deletedPath}))
-			return err
+			return clierr.Wrap(clierr.KindOutput, err)
 		},
 	}
 
@@ -423,16 +423,16 @@ func displaySnapshotDescriptor(desc snapshotpkg.Descriptor, loc *time.Location) 
 func writeSnapshotJSON(out io.Writer, payload any) error {
 	data, err := jsonout.Marshal(snapshotSchemaVersion, payload)
 	if err != nil {
-		return err
+		return clierr.Wrap(clierr.KindOutput, err)
 	}
 	_, err = fmt.Fprintln(out, string(data))
-	return err
+	return clierr.Wrap(clierr.KindOutput, err)
 }
 
 func writeSnapshotListText(out io.Writer, entries []snapshotpkg.Entry) error {
-	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	tw := tabwriter.NewWriter(outputErrWriter{w: out}, 0, 0, 2, ' ', 0)
 	if _, err := fmt.Fprintln(tw, i18n.T("cmd.snapshot.listHeader")); err != nil {
-		return err
+		return clierr.Wrap(clierr.KindOutput, err)
 	}
 	for _, entry := range entries {
 		if _, err := fmt.Fprintf(
@@ -445,10 +445,10 @@ func writeSnapshotListText(out io.Writer, entries []snapshotpkg.Entry) error {
 			formatSnapshotWindow(entry.Window),
 			formatListDiagnostics(entry.DiagnosticsMode),
 		); err != nil {
-			return err
+			return clierr.Wrap(clierr.KindOutput, err)
 		}
 	}
-	return tw.Flush()
+	return clierr.Wrap(clierr.KindOutput, tw.Flush())
 }
 
 func formatSnapshotSource(input snapshotpkg.Input) string {

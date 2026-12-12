@@ -29,6 +29,19 @@ func TestCredentialsProtectAuthenticationSecrets(t *testing.T) {
 		{"multiple accounts", "CREATE USER 'a' IDENTIFIED BY 'one', 'b' IDENTIFIED BY 'two'", "CREATE USER 'a' IDENTIFIED BY <secret>, 'b' IDENTIFIED BY <secret>"},
 		{"identifier prefixes", "SELECT identified_by, password_hash, myset FROM accounts", "SELECT identified_by, password_hash, myset FROM accounts"},
 		{"user variable", "SET @password = 'ordinary value'", "SET @password = 'ordinary value'"},
+		{"block comment before secret", "ALTER USER 'u'@'%' IDENTIFIED BY /* note */ 'MARK_ONE'", "ALTER USER 'u'@'%' IDENTIFIED BY /* note */ <secret>"},
+		{"line comment before secret", "ALTER USER 'u'@'%' IDENTIFIED BY -- note\n 'MARK_ONE'", "ALTER USER 'u'@'%' IDENTIFIED BY -- note\n <secret>"},
+		{"hash comment before secret", "ALTER USER 'u'@'%' IDENTIFIED BY # note\n 'MARK_ONE'", "ALTER USER 'u'@'%' IDENTIFIED BY # note\n <secret>"},
+		{"comments between keywords", "ALTER USER 'u'@'%' IDENTIFIED /* a */ BY /* b */ PASSWORD /* c */ 'MARK_ONE'", "ALTER USER 'u'@'%' IDENTIFIED /* a */ BY /* b */ PASSWORD /* c */ <secret>"},
+		{"replace old secret", "ALTER USER 'u'@'%' IDENTIFIED BY 'normal' REPLACE 'MARK_TWO'", "ALTER USER 'u'@'%' IDENTIFIED BY <secret> REPLACE <secret>"},
+		{"replace with comments", "ALTER USER 'u'@'%' IDENTIFIED BY 'normal' /* old */ REPLACE /* c */ 'MARK_TWO' RETAIN CURRENT PASSWORD", "ALTER USER 'u'@'%' IDENTIFIED BY <secret> /* old */ REPLACE /* c */ <secret> RETAIN CURRENT PASSWORD"},
+		{"replace after random password", "ALTER USER 'u'@'%' IDENTIFIED BY RANDOM PASSWORD REPLACE 'MARK_TWO'", "ALTER USER 'u'@'%' IDENTIFIED BY RANDOM PASSWORD REPLACE <secret>"},
+		{"plugin replace old secret", "ALTER USER 'u'@'%' IDENTIFIED WITH caching_sha2_password BY 'new' REPLACE 'MARK_TWO'", "ALTER USER 'u'@'%' IDENTIFIED WITH caching_sha2_password BY <secret> REPLACE <secret>"},
+		{"set password quoted equals account", "SET PASSWORD FOR 'a=b'@'%' = 'MARK_THREE'", "SET PASSWORD FOR 'a=b'@'%' = <secret>"},
+		{"set password comment and replace", "SET /* c */ PASSWORD FOR 'a=b'@'c=d' /* = ignored */ = /* note */ 'new' REPLACE 'MARK_THREE'", "SET /* c */ PASSWORD FOR 'a=b'@'c=d' /* = ignored */ = /* note */ <secret> REPLACE <secret>"},
+		{"doubled double quotes", `GRANT ALL ON *.* TO 'u'@'%' IDENTIFIED BY "a""MARK_FOUR"`, `GRANT ALL ON *.* TO 'u'@'%' IDENTIFIED BY <secret>`},
+		{"doubled double quotes empty", `ALTER USER 'u'@'%' IDENTIFIED BY ""`, `ALTER USER 'u'@'%' IDENTIFIED BY <secret>`},
+		{"executable comment secret", `/*!80000 ALTER USER 'u'@'%' IDENTIFIED BY 'MARK_FIVE' */`, `/*!80000 ALTER USER 'u'@'%' IDENTIFIED BY <secret> */`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

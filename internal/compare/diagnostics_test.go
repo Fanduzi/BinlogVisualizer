@@ -374,3 +374,127 @@ func TestDDLChangeDeltaCountsStatements(t *testing.T) {
 		t.Fatalf("added %d removed %d, want one statement each", len(got.Added), len(got.Removed))
 	}
 }
+
+func TestDDLChangeDeltaIgnoresTimezoneAndSQLContextDisplayDifferences(t *testing.T) {
+	current := InputReport{Diagnostics: InputDiagnostics{DDLEvents: []InputDDLEvent{
+		{
+			Timestamp:     "2026-03-20T10:05:00Z",
+			Schema:        "shop",
+			Table:         "t1",
+			Operation:     "CREATE TABLE",
+			Statement:     "CREATE TABLE shop.t1 (id INT)",
+			BinlogPath:    "mysql-bin.000001",
+			PositionStart: 300,
+			PositionEnd:   450,
+		},
+		{
+			Timestamp:     "2026-03-20T10:10:00Z",
+			Schema:        "shop",
+			Table:         "t1",
+			Operation:     "DROP TABLE",
+			Statement:     "DROP TABLE shop.t1, shop.t2",
+			BinlogPath:    "mysql-bin.000001",
+			PositionStart: 662,
+			PositionEnd:   797,
+		},
+		{
+			Timestamp:     "2026-03-20T10:10:00Z",
+			Schema:        "shop",
+			Table:         "t2",
+			Operation:     "DROP TABLE",
+			Statement:     "DROP TABLE shop.t1, shop.t2",
+			BinlogPath:    "mysql-bin.000001",
+			PositionStart: 662,
+			PositionEnd:   797,
+		},
+	}}}
+
+	t.Run("different display timezone offset", func(t *testing.T) {
+		baselineTZ := InputReport{Diagnostics: InputDiagnostics{DDLEvents: []InputDDLEvent{
+			{
+				Timestamp:     "2026-03-20T18:05:00+08:00",
+				Schema:        "shop",
+				Table:         "t1",
+				Operation:     "CREATE TABLE",
+				Statement:     "CREATE TABLE shop.t1 (id INT)",
+				BinlogPath:    "mysql-bin.000001",
+				PositionStart: 300,
+				PositionEnd:   450,
+			},
+			{
+				Timestamp:     "2026-03-20T18:10:00+08:00",
+				Schema:        "shop",
+				Table:         "t1",
+				Operation:     "DROP TABLE",
+				Statement:     "DROP TABLE shop.t1, shop.t2",
+				BinlogPath:    "mysql-bin.000001",
+				PositionStart: 662,
+				PositionEnd:   797,
+			},
+			{
+				Timestamp:     "2026-03-20T18:10:00+08:00",
+				Schema:        "shop",
+				Table:         "t2",
+				Operation:     "DROP TABLE",
+				Statement:     "DROP TABLE shop.t1, shop.t2",
+				BinlogPath:    "mysql-bin.000001",
+				PositionStart: 662,
+				PositionEnd:   797,
+			},
+		}}}
+		got := BuildCompareResult(current, baselineTZ).DiagnosticsDelta.DDLChanges
+		if got.BaselineCount != 2 || got.CurrentCount != 2 || got.Delta != 0 || len(got.Added) != 0 || len(got.Removed) != 0 {
+			t.Fatalf("tz diff produced false DDL changes: %+v", got)
+		}
+	})
+
+	t.Run("baseline sql context off", func(t *testing.T) {
+		baselineOff := InputReport{Diagnostics: InputDiagnostics{DDLEvents: []InputDDLEvent{
+			{
+				Timestamp:     "2026-03-20T10:05:00Z",
+				Schema:        "shop",
+				Table:         "t1",
+				Operation:     "CREATE TABLE",
+				BinlogPath:    "mysql-bin.000001",
+				PositionStart: 300,
+				PositionEnd:   450,
+			},
+			{
+				Timestamp:     "2026-03-20T10:10:00Z",
+				Schema:        "shop",
+				Table:         "t1",
+				Operation:     "DROP TABLE",
+				BinlogPath:    "mysql-bin.000001",
+				PositionStart: 662,
+				PositionEnd:   797,
+			},
+			{
+				Timestamp:     "2026-03-20T10:10:00Z",
+				Schema:        "shop",
+				Table:         "t2",
+				Operation:     "DROP TABLE",
+				BinlogPath:    "mysql-bin.000001",
+				PositionStart: 662,
+				PositionEnd:   797,
+			},
+		}}}
+		got := BuildCompareResult(current, baselineOff).DiagnosticsDelta.DDLChanges
+		if got.BaselineCount != 2 || got.CurrentCount != 2 || got.Delta != 0 || len(got.Added) != 0 || len(got.Removed) != 0 {
+			t.Fatalf("sql-context off produced false DDL changes: %+v", got)
+		}
+	})
+
+	t.Run("legacy report without coordinates keeps fallback", func(t *testing.T) {
+		legacyA := InputReport{Diagnostics: InputDiagnostics{DDLEvents: []InputDDLEvent{
+			{Timestamp: "2026-03-20T10:05:00Z", Schema: "shop", Table: "t1", Operation: "ALTER TABLE"},
+			{Timestamp: "2026-03-20T10:05:00Z", Schema: "shop", Table: "t2", Operation: "ALTER TABLE"},
+		}}}
+		legacyB := InputReport{Diagnostics: InputDiagnostics{DDLEvents: []InputDDLEvent{
+			{Timestamp: "2026-03-20T18:05:00+08:00", Schema: "shop", Table: "t1", Operation: "ALTER TABLE"},
+		}}}
+		got := BuildCompareResult(legacyA, legacyB).DiagnosticsDelta.DDLChanges
+		if got.BaselineCount != 1 || got.CurrentCount != 2 || got.Delta != 1 || len(got.Added) != 1 || len(got.Removed) != 0 {
+			t.Fatalf("legacy fallback unexpected: %+v", got)
+		}
+	})
+}

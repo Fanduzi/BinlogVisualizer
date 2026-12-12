@@ -3,11 +3,14 @@ package snapshot
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+
+	"binlogviz/internal/clierr"
 )
 
 func TestDefaultSnapshotDir(t *testing.T) {
@@ -404,6 +407,44 @@ func TestRenameSnapshotRejectsExistingDestination(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "already exists") {
 		t.Fatalf("expected destination conflict error, got %v", err)
+	}
+}
+
+func TestRenameSnapshotRejectsNullAndNonObjectJSONWithoutMutatingSource(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{name: "null", body: "null\n"},
+		{name: "array", body: "[]\n"},
+		{name: "string", body: `"hello"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			srcPath := filepath.Join(dir, "week1.json")
+			if err := os.WriteFile(srcPath, []byte(tc.body), 0o644); err != nil {
+				t.Fatalf("write source: %v", err)
+			}
+
+			_, err := RenameSnapshot(dir, "week1", "week2")
+			if err == nil {
+				t.Fatal("expected corrupt error for non-object snapshot")
+			}
+			var cerr *clierr.Error
+			if !errors.As(err, &cerr) || cerr.Kind != clierr.KindCorrupt {
+				t.Fatalf("expected KindCorrupt, got %v", err)
+			}
+			gotBytes, readErr := os.ReadFile(srcPath)
+			if readErr != nil {
+				t.Fatalf("source snapshot must be preserved: %v", readErr)
+			}
+			if string(gotBytes) != tc.body {
+				t.Fatalf("source snapshot mutated: got %q, want %q", string(gotBytes), tc.body)
+			}
+			if _, statErr := os.Stat(filepath.Join(dir, "week2.json")); !os.IsNotExist(statErr) {
+				t.Fatalf("destination snapshot must not be created, err=%v", statErr)
+			}
+		})
 	}
 }
 

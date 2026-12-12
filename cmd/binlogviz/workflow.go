@@ -138,13 +138,9 @@ func newWorkflowCleanCommand() *cobra.Command {
 			}
 
 			outputDir := args[0]
-			manifestPath := filepath.Join(outputDir, "manifest.json")
-			manifest, err := workflowManifestFromJSON(manifestPath)
-			if err != nil {
+			manifest, unlock, err := lockAndLoadWorkflowManifest(outputDir, func(manifestPath string, err error) error {
 				return clierr.Errorf(clierr.KindInput, "read workflow manifest %s: %w", manifestPath, err)
-			}
-
-			unlock, err := workflow.LockDir(outputDir)
+			})
 			if err != nil {
 				return err
 			}
@@ -410,4 +406,99 @@ func newWorkflowResumeCommand() *cobra.Command {
 	cmd.Flags().StringArrayVar(&opts.rerun, "rerun", nil, i18n.T("cmd.workflow.flag.rerun"))
 
 	return cmd
+}
+
+// lockAndLoadWorkflowManifest checks that outputDir exists (preserving the
+// missing-root input error without creating directories), acquires the
+// workflow lock, and reads the authoritative manifest under the lock.
+func lockAndLoadWorkflowManifest(outputDir string, wrapErr func(manifestPath string, err error) error) (workflow.Manifest, func(), error) {
+	manifestPath := filepath.Join(outputDir, "manifest.json")
+	if info, statErr := os.Stat(outputDir); statErr != nil || !info.IsDir() {
+		_, err := workflowManifestFromJSON(manifestPath)
+		return workflow.Manifest{}, nil, wrapErr(manifestPath, err)
+	}
+	unlock, err := workflow.LockDir(outputDir)
+	if err != nil {
+		return workflow.Manifest{}, nil, err
+	}
+	mf, err := workflowManifestFromJSON(manifestPath)
+	if err != nil {
+		unlock()
+		return workflow.Manifest{}, nil, wrapErr(manifestPath, err)
+	}
+	return mf, unlock, nil
+}
+
+func resolveAbsolutePaths(paths []string) ([]string, error) {
+	resolved := make([]string, len(paths))
+	for i, p := range paths {
+		abs, err := filepath.Abs(p)
+		if err != nil {
+			return nil, err
+		}
+		resolved[i] = abs
+	}
+	return resolved, nil
+}
+
+func loadResumableWorkflowPlan(outputDir string, mf workflow.Manifest) (workflow.Plan, error) {
+	if mf.ManifestVersion == 0 && mf.WorkflowName == "" && mf.Status == "" && mf.PlanPath == "" && len(mf.Steps) == 0 {
+		return workflow.Plan{}, workflow.ValidateResumableManifest(mf, "", "", "")
+	}
+	if mf.ManifestVersion == 0 {
+		return workflow.Plan{}, clierr.Errorf(clierr.KindUnsupported, "%s", i18n.T("error.workflowResumeNoVersion"))
+	}
+	if mf.ManifestVersion != 2 {
+		return workflow.Plan{}, clierr.Errorf(clierr.KindUnsupported, "%s", i18n.Tf("error.workflowResumeVersionUnsupported", map[string]any{"Version": mf.ManifestVersion}))
+	}
+	if mf.PlanPath == "" {
+		return workflow.Plan{}, clierr.Errorf(clierr.KindCorrupt, "%s", i18n.T("error.workflowResumeNoPlanPath"))
+	}
+	if err := workflow.CheckArtifactVersions(outputDir, mf); err != nil {
+		return workflow.Plan{}, err
+	}
+	canonicalPlanPath, err := workflow.ValidateWorkflowPlanPath(outputDir, mf.PlanPath)
+	if err != nil {
+		return workflow.Plan{}, err
+	}
+	f, err := os.Open(canonicalPlanPath)
+	if err != nil {
+		return workflow.Plan{}, clierr.Errorf(clierr.KindInput, "open plan file %s: %w", canonicalPlanPath, err)
+	}
+	defer func() { _ = f.Close() }()
+
+	plan, err := workflow.LoadPlan(f)
+	if err != nil {
+		return workflow.Plan{}, clierr.Errorf(clierr.KindInput, "load plan: %w", err)
+	}
+	planSHA256, err := computeFileSHA256(canonicalPlanPath)
+	if err != nil {
+		return workflow.Plan{}, clierr.Errorf(clierr.KindInput, "hash plan file: %w", err)
+	}
+	if err := workflow.ValidateResumableManifest(mf, outputDir, canonicalPlanPath, planSHA256); err != nil {
+		return workflow.Plan{}, err
+	}
+	return plan, nil
+}
+
+func resolveResumeSnapshotDir(outputDir string, plan workflow.Plan, mf workflow.Manifest, override string) (string, error) {
+	effective := workflow.ResolveManifestSnapshotDir(outputDir, mf.SnapshotDir)
+	if !plan.Defaults.Snapshot.Save {
+		return effective, nil
+	}
+	if override != "" {
+		resolved, err := snapshot.ResolveSnapshotDir(override)
+		if err != nil {
+			return "", clierr.Errorf(clierr.KindOutput, "resolve snapshot dir: %w", err)
+		}
+		return resolved, nil
+	}
+	if effective == "" {
+		resolved, err := snapshot.ResolveSnapshotDir("")
+		if err != nil {
+			return "", clierr.Errorf(clierr.KindOutput, "resolve snapshot dir: %w", err)
+		}
+		return resolved, nil
+	}
+	return effective, nil
 }

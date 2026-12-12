@@ -408,6 +408,9 @@ func renameSnapshotPayload(data []byte, oldName, newName string) ([]byte, error)
 	if err := json.Unmarshal(data, &payload); err != nil {
 		return nil, clierr.Wrap(clierr.KindCorrupt, err)
 	}
+	if payload == nil {
+		return nil, clierr.Errorf(clierr.KindCorrupt, "snapshot %q must contain a JSON object", oldName)
+	}
 
 	snapshot, ok := payload["snapshot"].(map[string]any)
 	if !ok {
