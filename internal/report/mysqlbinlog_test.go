@@ -325,3 +325,59 @@ func TestRenderTextDDLTimelineListsOperations(t *testing.T) {
 		t.Fatalf("expected DDL timeline summary, got\n%s", out)
 	}
 }
+
+func TestRemoteInputMarksReplayUnavailableAndOmitsLocalCommand(t *testing.T) {
+	forceEnglishReportLocale(t)
+	txn := withFullReplaySpan(model.Transaction{
+		TxnKey:          "txn-remote",
+		GTID:            "4d8275bc-c221-11f1-a25e-822b383dbcd0:7",
+		TotalRows:       120,
+		EventCount:      5,
+		BinlogBytes:     4096,
+		BinlogPathStart: "remote://127.0.0.1:3306/mysql-bin.000001",
+		BinlogPathEnd:   "remote://127.0.0.1:3306/mysql-bin.000001",
+		PositionStart:   385,
+		PositionEnd:     4481,
+	})
+	if txnReplayAvailable(txn) {
+		t.Fatal("remote transaction must not report replay_available=true")
+	}
+	if cmd := mysqlbinlogCmd(txn, "8.0.46"); cmd != "" {
+		t.Fatalf("remote transaction must not emit mysqlbinlog command, got %q", cmd)
+	}
+	result := model.AnalysisResult{
+		Transactions: []model.Transaction{txn},
+		Diagnostics: model.Diagnostics{
+			LargestTransactions: []model.Transaction{txn},
+		},
+	}
+	js, err := Render(result, Options{}, "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(js, `"replay_available": true`) {
+		t.Fatalf("remote JSON must emit replay_available: false:\n%s", js)
+	}
+	if strings.Contains(js, `"mysqlbinlog_cmd"`) || strings.Contains(js, "remote:/127.0.0.1") {
+		t.Fatalf("remote JSON leaked local mysqlbinlog command:\n%s", js)
+	}
+	for _, want := range []string{
+		`"binlog_file_start": "remote://127.0.0.1:3306/mysql-bin.000001"`,
+		`"pos_start": 385`,
+		`"pos_end": 4481`,
+		`"gtid": "4d8275bc-c221-11f1-a25e-822b383dbcd0:7"`,
+	} {
+		if !strings.Contains(js, want) {
+			t.Fatalf("remote JSON lost coordinate %q:\n%s", want, js)
+		}
+	}
+	for _, format := range []string{"text", "markdown", "html"} {
+		out, err := Render(result, Options{}, format)
+		if err != nil {
+			t.Fatalf("%s render: %v", format, err)
+		}
+		if strings.Contains(out, "mysqlbinlog ") || strings.Contains(out, "mariadb-binlog ") {
+			t.Fatalf("%s report leaked local mysqlbinlog command:\n%s", format, out)
+		}
+	}
+}

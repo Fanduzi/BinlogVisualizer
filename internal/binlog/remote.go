@@ -6,6 +6,8 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/go-mysql-org/go-mysql/replication"
@@ -20,28 +22,44 @@ type FrameSource interface {
 
 // RemoteBoundary is where a remote analyze stops: the last entry of the
 // SHOW BINARY LOGS manifest taken at connect (ADR 0021). Events written
-// after the probe are not part of this run.
+// after the probe are not part of this run. Files preserves the probed
+// manifest order so rotations across digit-width rollovers (for example
+// mysql-bin.999999 -> mysql-bin.1000000) stay within the manifest.
 type RemoteBoundary struct {
-	File string
-	Size int64
+	File  string
+	Size  int64
+	Files []string
 }
 
 // remoteParser implements Parser over a live frame stream.
 type remoteParser struct {
-	ctx          context.Context
-	src          FrameSource
-	boundary     RemoteBoundary
-	captureRows  bool
-	captureFlash bool
-	captureRedo  bool
-	flashSchema  FlashSchemaResolver
-	schemaKeys   map[string]definitionKey
+	ctx           context.Context
+	src           FrameSource
+	boundary      RemoteBoundary
+	manifestOrder map[string]int
+	captureRows   bool
+	captureFlash  bool
+	captureRedo   bool
+	flashSchema   FlashSchemaResolver
+	schemaKeys    map[string]definitionKey
 }
 
 // NewRemoteParser builds a Parser that reads remote frames until the
 // boundary or a clean close. ctx bounds the whole stream.
 func NewRemoteParser(ctx context.Context, src FrameSource, boundary RemoteBoundary) Parser {
-	return &remoteParser{ctx: ctx, src: src, boundary: boundary}
+	var order map[string]int
+	if len(boundary.Files) > 0 {
+		order = make(map[string]int, len(boundary.Files))
+		for i, name := range boundary.Files {
+			order[name] = i
+		}
+	}
+	return &remoteParser{
+		ctx:           ctx,
+		src:           src,
+		boundary:      boundary,
+		manifestOrder: order,
+	}
 }
 
 // SetCaptureRowImages keeps bounded cell values on ROW events.
@@ -235,14 +253,47 @@ func (p *remoteParser) parseRemote(origin string, handler func(RawEvent) error) 
 }
 
 // rotatePastBoundary reports whether a rotate names a binlog beyond the
-// connect-time end: past the last manifest file, or absent from the server's
-// retained set and sorting after it (ADR 0021).
+// connect-time end: absent from the probed manifest, past the manifest's final
+// file, or (when no manifest list was supplied) sorting after it (ADR 0021).
 func (p *remoteParser) rotatePastBoundary(name string) bool {
 	boundary := p.boundary.File
+	if len(p.manifestOrder) > 0 {
+		if name == "" || name == boundary {
+			return false
+		}
+		idx, ok := p.manifestOrder[name]
+		if !ok {
+			return true
+		}
+		if boundaryIdx, hasBoundary := p.manifestOrder[boundary]; hasBoundary {
+			return idx > boundaryIdx
+		}
+		return false
+	}
 	if boundary == "" || name == boundary {
 		return false
 	}
-	return name > boundary
+	return compareBinlogNames(name, boundary) > 0
+}
+
+func compareBinlogNames(a, b string) int {
+	aDot := strings.LastIndexByte(a, '.')
+	bDot := strings.LastIndexByte(b, '.')
+	if aDot > 0 && bDot > 0 && a[:aDot] == b[:bDot] {
+		aNum, aErr := strconv.ParseUint(a[aDot+1:], 10, 64)
+		bNum, bErr := strconv.ParseUint(b[bDot+1:], 10, 64)
+		if aErr == nil && bErr == nil {
+			switch {
+			case aNum < bNum:
+				return -1
+			case aNum > bNum:
+				return 1
+			default:
+				return 0
+			}
+		}
+	}
+	return strings.Compare(a, b)
 }
 
 // dispatchRemote checks a whole network frame then hands it to dispatch.

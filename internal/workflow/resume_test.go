@@ -430,6 +430,56 @@ func TestBuildResumePlanSetsAttemptAndMode(t *testing.T) {
 	if rp.UpdatedManifest.Attempt != 2 {
 		t.Errorf("expected attempt=2, got %d", rp.UpdatedManifest.Attempt)
 	}
+	if rp.UpdatedManifest.SnapshotDir != snapDir {
+		t.Errorf("expected updated manifest snapshot_dir=%q, got %q", snapDir, rp.UpdatedManifest.SnapshotDir)
+	}
+}
+
+func TestAllowResumeSnapshotOverwriteGuardsUnrelatedSnapshots(t *testing.T) {
+	dir := t.TempDir()
+	snapA := t.TempDir()
+	snapB := t.TempDir()
+	snapPath := filepath.Join(snapA, "week1.json")
+	if err := os.WriteFile(snapPath, []byte(`{"owner":"workflow"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sum, err := FileSHA256(snapPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := AppendLedger(dir, []LedgerEntry{{
+		Path:   "week1.json",
+		Kind:   LedgerSnapshot,
+		Step:   "analyze:week1",
+		RunID:  "run-1",
+		SHA256: sum,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	ledger, err := ReadLedger(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mf := Manifest{SnapshotDir: snapA}
+	succeeded := &StepRecord{Kind: "analyze", Name: "week1", Status: "success", SnapshotName: "week1"}
+	failed := &StepRecord{Kind: "analyze", Name: "week1", Status: "failed"}
+
+	if !AllowResumeSnapshotOverwrite(dir, mf, succeeded, snapA, "week1", ledger, true) {
+		t.Fatal("expected ledger-attributed snapshot in same dir to allow overwrite")
+	}
+	if AllowResumeSnapshotOverwrite(dir, mf, succeeded, snapB, "week1", ledger, true) {
+		t.Fatal("must refuse overwrite when switching to a different snapshot dir")
+	}
+	if AllowResumeSnapshotOverwrite(dir, mf, failed, snapA, "week1", Ledger{}, true) {
+		t.Fatal("must refuse overwrite after a failed step with no ledger attribution")
+	}
+	if err := os.WriteFile(snapPath, []byte(`{"owner":"other"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if AllowResumeSnapshotOverwrite(dir, mf, succeeded, snapA, "week1", ledger, true) {
+		t.Fatal("must refuse overwrite when snapshot bytes no longer match ledger")
+	}
 }
 
 func writeResumeFixture(t *testing.T, path string) {

@@ -2,6 +2,8 @@ package workflow
 
 import (
 	"binlogviz/internal/clierr"
+	"binlogviz/internal/report"
+	"binlogviz/internal/snapshot"
 	"fmt"
 	"os"
 	"strings"
@@ -37,32 +39,79 @@ func ValidatePlan(plan Plan) error {
 		return clierr.Errorf(clierr.KindUnsupported, "defaults.analyze.format must be json in v1 (got %q)", plan.Defaults.Analyze.Format)
 	}
 
-	// Unique window names
-	seen := make(map[string]bool, len(plan.Windows))
-	for i, w := range plan.Windows {
-		if w.Name == "" {
-			return clierr.Reasonf(clierr.KindCorrupt, "invalid_plan", "window[%d]: name is required", i)
-		}
-		if seen[w.Name] {
-			return clierr.Reasonf(clierr.KindCorrupt, "invalid_plan", "duplicate window name %q", w.Name)
-		}
-		seen[w.Name] = true
-		if w.Start.IsZero() {
-			return clierr.Reasonf(clierr.KindCorrupt, "invalid_plan", "window %q: start is required", w.Name)
-		}
-		if w.End.IsZero() {
-			return clierr.Reasonf(clierr.KindCorrupt, "invalid_plan", "window %q: end is required", w.Name)
-		}
-		if !w.End.After(w.Start) {
-			return clierr.Reasonf(clierr.KindCorrupt, "invalid_plan", "window %q: end must be after start", w.Name)
+	seen, err := validateWindows(plan)
+	if err != nil {
+		return err
+	}
+	if err := validateCompareJobs(plan.Compare, seen); err != nil {
+		return err
+	}
+	if err := validateTrendJobs(plan.Trend, seen); err != nil {
+		return err
+	}
+
+	if plan.Defaults.Analyze.SQLContext != "" {
+		if _, err := report.ParseSQLContextMode(plan.Defaults.Analyze.SQLContext); err != nil {
+			return clierr.Reasonf(clierr.KindCorrupt, "invalid_plan", "defaults.analyze.sql_context: %w", err)
 		}
 	}
 
-	// Validate compare jobs
-	seenCompare := make(map[string]bool, len(plan.Compare))
-	for _, job := range plan.Compare {
+	// Validate large_trx_duration if provided
+	if plan.Defaults.Analyze.LargeTrxDuration != "" {
+		if _, err := time.ParseDuration(plan.Defaults.Analyze.LargeTrxDuration); err != nil {
+			return clierr.Reasonf(clierr.KindCorrupt, "invalid_plan", "defaults.analyze.large_trx_duration: %w", err)
+		}
+	}
+
+	return nil
+}
+
+func validateStepName(kind, name string) error {
+	if err := validateRelPath(name); err != nil || strings.Contains(name, "/") {
+		return clierr.Reasonf(clierr.KindCorrupt, "invalid_plan", "%s name %q must be a single non-hidden filename component", kind, name)
+	}
+	return nil
+}
+
+func validateWindows(plan Plan) (map[string]bool, error) {
+	seen := make(map[string]bool, len(plan.Windows))
+	for i, w := range plan.Windows {
+		if w.Name == "" {
+			return nil, clierr.Reasonf(clierr.KindCorrupt, "invalid_plan", "window[%d]: name is required", i)
+		}
+		if err := validateStepName("window", w.Name); err != nil {
+			return nil, err
+		}
+		if plan.Defaults.Snapshot.Save {
+			if err := snapshot.ValidateName(w.Name); err != nil {
+				return nil, clierr.Reasonf(clierr.KindCorrupt, "invalid_plan", "window %q: invalid snapshot name: %w", w.Name, err)
+			}
+		}
+		if seen[w.Name] {
+			return nil, clierr.Reasonf(clierr.KindCorrupt, "invalid_plan", "duplicate window name %q", w.Name)
+		}
+		seen[w.Name] = true
+		if w.Start.IsZero() {
+			return nil, clierr.Reasonf(clierr.KindCorrupt, "invalid_plan", "window %q: start is required", w.Name)
+		}
+		if w.End.IsZero() {
+			return nil, clierr.Reasonf(clierr.KindCorrupt, "invalid_plan", "window %q: end is required", w.Name)
+		}
+		if !w.End.After(w.Start) {
+			return nil, clierr.Reasonf(clierr.KindCorrupt, "invalid_plan", "window %q: end must be after start", w.Name)
+		}
+	}
+	return seen, nil
+}
+
+func validateCompareJobs(jobs []CompareJob, seen map[string]bool) error {
+	seenCompare := make(map[string]bool, len(jobs))
+	for _, job := range jobs {
 		if job.Name == "" {
 			return clierr.Reasonf(clierr.KindCorrupt, "invalid_plan", "compare job: name is required")
+		}
+		if err := validateStepName("compare job", job.Name); err != nil {
+			return err
 		}
 		if seenCompare[job.Name] {
 			return clierr.Reasonf(clierr.KindCorrupt, "invalid_plan", "duplicate compare job name %q", job.Name)
@@ -78,12 +127,17 @@ func ValidatePlan(plan Plan) error {
 			return err
 		}
 	}
+	return nil
+}
 
-	// Validate trend jobs
-	seenTrend := make(map[string]bool, len(plan.Trend))
-	for _, job := range plan.Trend {
+func validateTrendJobs(jobs []TrendJob, seen map[string]bool) error {
+	seenTrend := make(map[string]bool, len(jobs))
+	for _, job := range jobs {
 		if job.Name == "" {
 			return clierr.Reasonf(clierr.KindCorrupt, "invalid_plan", "trend job: name is required")
+		}
+		if err := validateStepName("trend job", job.Name); err != nil {
+			return err
 		}
 		if seenTrend[job.Name] {
 			return clierr.Reasonf(clierr.KindCorrupt, "invalid_plan", "duplicate trend job name %q", job.Name)
@@ -101,14 +155,6 @@ func ValidatePlan(plan Plan) error {
 			return err
 		}
 	}
-
-	// Validate large_trx_duration if provided
-	if plan.Defaults.Analyze.LargeTrxDuration != "" {
-		if _, err := time.ParseDuration(plan.Defaults.Analyze.LargeTrxDuration); err != nil {
-			return clierr.Reasonf(clierr.KindCorrupt, "invalid_plan", "defaults.analyze.large_trx_duration: %w", err)
-		}
-	}
-
 	return nil
 }
 

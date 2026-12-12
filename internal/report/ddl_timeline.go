@@ -81,7 +81,7 @@ func ddlTxnStartText(path string, pos int64) string {
 }
 
 func ddlMysqlbinlogStop(path string, pos int64, serverVersion string) string {
-	if pos <= 0 || path == "" || path == "stdin" {
+	if pos <= 0 || isNonLocalBinlogPath(path) {
 		return ""
 	}
 	return fmt.Sprintf("%s --stop-position=%d %s", replayBinlogBinary(serverVersion), pos, path)

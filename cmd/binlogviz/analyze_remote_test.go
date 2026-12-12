@@ -5,6 +5,7 @@ package binlogviz
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"io"
 	"os"
@@ -244,6 +245,55 @@ func TestAnalyzeRemoteEndToEnd(t *testing.T) {
 	})
 	if !strings.Contains(out, `"total_events"`) && !strings.Contains(out, `"totalEvents"`) {
 		t.Fatalf("json report missing totals: %.200s", out)
+	}
+}
+
+func TestAnalyzeRemoteRolloverSixToSevenDigits(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("testdata", "sample-binlog", "mysql-bin.000001"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var frames [][]byte
+	// Initial synthetic ROTATE to mysql-bin.999999 before the Format Description.
+	rotBody := make([]byte, 8+len("mysql-bin.999999"))
+	binary.LittleEndian.PutUint64(rotBody, 4)
+	copy(rotBody[8:], "mysql-bin.999999")
+	rotSize := 19 + len(rotBody)
+	rot := make([]byte, rotSize)
+	rot[4] = 4 // ROTATE_EVENT
+	binary.LittleEndian.PutUint32(rot[5:], 1)
+	binary.LittleEndian.PutUint32(rot[9:], uint32(rotSize))
+	copy(rot[19:], rotBody)
+	frames = append(frames, rot)
+
+	for pos := 4; pos < len(data); {
+		size := int(binary.LittleEndian.Uint32(data[pos+9:]))
+		if size <= 0 || pos+size > len(data) {
+			t.Fatalf("fixture frame at %d declares size %d", pos, size)
+		}
+		frames = append(frames, data[pos:pos+size])
+		pos += size
+	}
+	src := &fakeRemoteSource{
+		manifest: []remote.LogFile{
+			{Name: "mysql-bin.999999", Size: int64(len(data))},
+			{Name: "mysql-bin.1000000", Size: 1024},
+		},
+		frames: frames,
+	}
+	cmd := newAnalyzeCommand()
+	stubRemoteOpen(t, src, nil)
+	cmd.SetArgs([]string{"--host", "db", "--user", "replica", "--format", "json"})
+	out := captureStdout(t, func() {
+		if err := cmd.Execute(); err != nil {
+			t.Fatalf("remote rollover analyze failed: %v", err)
+		}
+	})
+	if strings.Contains(out, `"total_rows": 0`) {
+		t.Fatalf("rollover silently dropped events:\n%s", out)
+	}
+	if !strings.Contains(out, `"total_transactions": 4`) {
+		t.Fatalf("expected 4 transactions across rollover manifest:\n%s", out)
 	}
 }
 

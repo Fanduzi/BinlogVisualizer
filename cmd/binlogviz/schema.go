@@ -101,7 +101,7 @@ Schemas are derived from the Go types the commands marshal. The same documents a
 					return clierr.Errorf(clierr.KindError, "build schema %s: %v", name, err)
 				}
 				_, err = fmt.Fprint(cmd.OutOrStdout(), string(body))
-				return err
+				return clierr.Wrap(clierr.KindOutput, err)
 			}
 			return clierr.Errorf(clierr.KindUsage, "unknown schema %q. Run 'binlogviz schema' for the names", name)
 		},
@@ -115,5 +115,5 @@ func writeSchemaNames(out io.Writer) error {
 		names = append(names, item.Name)
 	}
 	_, err := fmt.Fprintln(out, strings.Join(names, "\n"))
-	return err
+	return clierr.Wrap(clierr.KindOutput, err)
 }

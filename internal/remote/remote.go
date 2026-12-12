@@ -21,7 +21,7 @@ import (
 // probeTimeout bounds the SHOW BINARY LOGS round trip on the dump connection.
 // The manifest answers in milliseconds on a healthy server; a wedged read is
 // a connect failure, not a wait.
-const probeTimeout = 15 * time.Second
+var probeTimeout = 15 * time.Second
 
 // StartPos is a file:pos dump start. File "" means the server's first binlog,
 // the same meaning an empty MASTER_LOG_FILE carries for a real replica.
@@ -78,7 +78,7 @@ func (s *Source) Next(ctx context.Context) ([]byte, error) {
 		if err == replication.ErrSyncClosed {
 			return nil, io.EOF
 		}
-		return nil, &Error{Reason: ReasonStream, Err: err}
+		return nil, &Error{Reason: classifyStreamError(err), Err: err}
 	}
 	if ev == nil || len(ev.RawData) < replication.EventHeaderSize {
 		return nil, &Error{Reason: ReasonStream, Err: fmt.Errorf("server sent an event frame shorter than the event header")}
@@ -130,7 +130,7 @@ func open(ctx context.Context, cfg Config, tlsConfig *tls.Config) (*Source, erro
 	}
 
 	src := &Source{}
-	syncer := replication.NewBinlogSyncer(buildSyncerConfig(serverID, cfg, tlsConfig, src))
+	syncer := replication.NewBinlogSyncer(buildSyncerConfig(ctx, serverID, cfg, tlsConfig, src))
 	src.syncer = syncer
 
 	var stream *replication.BinlogStreamer
@@ -161,7 +161,7 @@ func unixSocketAddr(path string) string {
 	return path
 }
 
-func buildSyncerConfig(serverID uint32, cfg Config, tlsConfig *tls.Config, src *Source) replication.BinlogSyncerConfig {
+func buildSyncerConfig(ctx context.Context, serverID uint32, cfg Config, tlsConfig *tls.Config, src *Source) replication.BinlogSyncerConfig {
 	syncerCfg := replication.BinlogSyncerConfig{
 		ServerID:  serverID,
 		Flavor:    cfg.Flavor,
@@ -179,11 +179,33 @@ func buildSyncerConfig(serverID uint32, cfg Config, tlsConfig *tls.Config, src *
 		// Option runs post-auth, pre-dump, on the dump connection itself:
 		// the manifest probe rides it with no second connect (ADR 0021).
 		Option: func(c *client.Conn) error {
-			c.ReadTimeout = probeTimeout
+			if c.Conn != nil && c.Conn.Conn != nil {
+				deadline := time.Now().Add(probeTimeout)
+				if ctx != nil {
+					if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+						deadline = d
+					}
+				}
+				if err := c.SetDeadline(deadline); err != nil {
+					src.probeErr = &Error{Reason: ReasonConnect, Err: err}
+					return src.probeErr
+				}
+				defer func() {
+					_ = c.SetDeadline(time.Time{})
+				}()
+			}
 			src.probeErr = src.probe(c, cfg.Start)
-			c.ReadTimeout = 0
+			if src.probeErr != nil {
+				return src.probeErr
+			}
+			if c.Conn != nil && c.Conn.Conn != nil {
+				if err := c.SetDeadline(time.Time{}); err != nil {
+					src.probeErr = &Error{Reason: ReasonConnect, Err: err}
+					return src.probeErr
+				}
+			}
 			src.serverVersion = c.GetServerVersion()
-			return src.probeErr
+			return nil
 		},
 	}
 	if cfg.Socket != "" {

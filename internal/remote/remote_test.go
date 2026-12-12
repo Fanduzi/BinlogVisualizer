@@ -249,6 +249,19 @@ func TestSourceNextStreamError(t *testing.T) {
 	}
 }
 
+func TestSourceNextPurgedGTIDError1236(t *testing.T) {
+	src := &Source{stream: replication.NewBinlogStreamer()}
+	purged := mysql.NewError(1236, "Cannot replicate because the source purged required binary logs")
+	if !src.stream.AddErrorToStreamer(purged) {
+		t.Fatal("AddErrorToStreamer rejected")
+	}
+	_, err := src.Next(context.Background())
+	var rerr *Error
+	if !errors.As(err, &rerr) || rerr.Reason != ReasonStartFile {
+		t.Fatalf("error 1236 on stream = %v, want reason start_file", err)
+	}
+}
+
 func TestSourceNextShortFrame(t *testing.T) {
 	src := &Source{stream: replication.NewBinlogStreamer()}
 	if err := src.stream.AddEventToStreamer(&replication.BinlogEvent{RawData: []byte{1, 2, 3}}); err != nil {
@@ -279,7 +292,7 @@ func TestUnixSocketAddr(t *testing.T) {
 }
 
 func TestBuildSyncerConfigUnixSocket(t *testing.T) {
-	tcpCfg := buildSyncerConfig(7, Config{Host: "db.internal", Port: 3307}, nil, &Source{})
+	tcpCfg := buildSyncerConfig(t.Context(), 7, Config{Host: "db.internal", Port: 3307}, nil, &Source{})
 	if tcpCfg.Host != "db.internal" || tcpCfg.Port != 3307 || tcpCfg.Dialer != nil {
 		t.Fatalf("tcp syncer config = %+v", tcpCfg)
 	}
@@ -326,7 +339,7 @@ func TestBuildSyncerConfigUnixSocket(t *testing.T) {
 				t.Chdir(dir)
 				cfgPath = tc.sockName
 			}
-			syncerCfg := buildSyncerConfig(9, Config{Host: "ignored", Port: 3306, Socket: cfgPath}, nil, &Source{})
+			syncerCfg := buildSyncerConfig(t.Context(), 9, Config{Host: "ignored", Port: 3306, Socket: cfgPath}, nil, &Source{})
 			if syncerCfg.Host != tc.wantHost || syncerCfg.Port != 0 || syncerCfg.Dialer == nil {
 				t.Fatalf("socket syncer config: host=%q port=%d dialer=%v", syncerCfg.Host, syncerCfg.Port, syncerCfg.Dialer != nil)
 			}

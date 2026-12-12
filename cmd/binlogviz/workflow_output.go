@@ -14,6 +14,17 @@ import (
 	"binlogviz/internal/workflow"
 )
 
+// outputErrWriter classifies any write failure to stdout/stderr as clierr.KindOutput (exit 8).
+type outputErrWriter struct{ w io.Writer }
+
+func (o outputErrWriter) Write(p []byte) (int, error) {
+	n, err := o.w.Write(p)
+	if err != nil {
+		return n, clierr.Wrap(clierr.KindOutput, err)
+	}
+	return n, nil
+}
+
 func workflowYesNo(v bool) string {
 	if v {
 		return i18n.T("cmd.workflow.yes")
@@ -22,6 +33,7 @@ func workflowYesNo(v bool) string {
 }
 
 func writeWorkflowValidateSuccess(out io.Writer, format string, plan workflow.Plan, warnings []string) error {
+	out = outputErrWriter{w: out}
 	if warnings == nil {
 		warnings = []string{}
 	}
@@ -82,6 +94,7 @@ func writeWorkflowValidateFailure(out io.Writer, format string, err error) {
 }
 
 func writeWorkflowDescribeOutput(out io.Writer, format string, desc workflow.Description) error {
+	out = outputErrWriter{w: out}
 	if format == "json" {
 		data, err := jsonout.Marshal(workflowDescribeSchemaVersion, desc)
 		if err != nil {
@@ -146,6 +159,7 @@ func writeWorkflowDescribeOutput(out io.Writer, format string, desc workflow.Des
 }
 
 func writeWorkflowStatusOutput(out io.Writer, format string, status workflow.Status) error {
+	out = outputErrWriter{w: out}
 	if format == "json" {
 		data, err := jsonout.Marshal(workflowStatusSchemaVersion, status)
 		if err != nil {
@@ -268,6 +282,7 @@ func writeWorkflowStatusOutput(out io.Writer, format string, status workflow.Sta
 }
 
 func writeWorkflowCleanOutput(out io.Writer, format string, result workflow.CleanResult) error {
+	out = outputErrWriter{w: out}
 	if format == "json" {
 		data, err := jsonout.Marshal(workflowCleanSchemaVersion, result)
 		if err != nil {
@@ -444,6 +459,7 @@ func buildWorkflowExportOutput(workflowName, outputDir, archivePath, format stri
 }
 
 func writeWorkflowExportOutput(out io.Writer, format string, payload workflowExportOutput) error {
+	out = outputErrWriter{w: out}
 	if format == "json" {
 		data, err := jsonout.Marshal(workflowExportSchemaVersion, payload)
 		if err != nil {

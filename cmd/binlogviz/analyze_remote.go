@@ -312,8 +312,12 @@ func remoteBoundary(manifest []remote.LogFile) binlog.RemoteBoundary {
 	if len(manifest) == 0 {
 		return binlog.RemoteBoundary{}
 	}
+	files := make([]string, len(manifest))
+	for i, entry := range manifest {
+		files[i] = entry.Name
+	}
 	last := manifest[len(manifest)-1]
-	return binlog.RemoteBoundary{File: last.Name, Size: last.Size}
+	return binlog.RemoteBoundary{File: last.Name, Size: last.Size, Files: files}
 }
 
 // remoteFileCoverage reports the manifest as coverage: files before the

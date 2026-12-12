@@ -268,6 +268,49 @@ func TestRemoteParserRotatePastBoundary(t *testing.T) {
 	}
 }
 
+// TestRemoteParserRolloverSixToSevenDigits verifies that rotating from a
+// 6-digit binlog suffix to a 7-digit suffix stays within the probed manifest
+// instead of stopping early on lexicographic order.
+func TestRemoteParserRolloverSixToSevenDigits(t *testing.T) {
+	frames := splitFrames(t, "testdata/mysql-8.0.46-dml-full.binlog")
+	stream := make([][]byte, 0, len(frames)+3)
+	stream = append(stream, makeRotateFrame("mysql-bin.999999", 4, 0, false))
+	stream = append(stream, frames[:len(frames)-1]...)
+	stream = append(stream, makeRotateFrame("mysql-bin.1000000", 4, 0, true))
+	stream = append(stream, frames[0]) // format description in the rolled-over file
+	stream = append(stream, makeRotateFrame("mysql-bin.1000001", 4, 0, true))
+
+	boundary := RemoteBoundary{
+		File:  "mysql-bin.1000000",
+		Size:  1 << 30,
+		Files: []string{"mysql-bin.999999", "mysql-bin.1000000"},
+	}
+	events, err := collectRemote(t, &fakeSource{frames: stream}, boundary)
+	if err != nil {
+		t.Fatalf("rollover parse failed: %v", err)
+	}
+	// Expect initial rotate + frames[:-1] (in 999999) + rotate to 1000000 + first event in 1000000.
+	// The trailing rotate to mysql-bin.1000001 is outside the manifest and must stop cleanly.
+	wantEvents := len(frames) + 2
+	if len(events) != wantEvents {
+		t.Fatalf("events = %d, want %d", len(events), wantEvents)
+	}
+	var saw999999, saw1000000 bool
+	for _, ev := range events {
+		switch ev.BinlogPath {
+		case "remote://db:3306/mysql-bin.999999":
+			saw999999 = true
+		case "remote://db:3306/mysql-bin.1000000":
+			saw1000000 = true
+		case "remote://db:3306/mysql-bin.1000001":
+			t.Fatalf("emitted event from file past manifest: %+v", ev)
+		}
+	}
+	if !saw999999 || !saw1000000 {
+		t.Fatalf("expected events from both rollover files, saw999999=%v saw1000000=%v", saw999999, saw1000000)
+	}
+}
+
 func TestRemoteParserCorruptCRC(t *testing.T) {
 	frames := splitFrames(t, "testdata/mysql-8.0.46-dml-full.binlog")
 	bad := append([]byte(nil), frames[2]...)

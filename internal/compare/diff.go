@@ -6,6 +6,7 @@ import (
 	"math"
 	"sort"
 	"strings"
+	"time"
 )
 
 func BuildCompareResult(current, baseline InputReport) CompareResult {
@@ -322,33 +323,54 @@ func buildDDLChangeDelta(current, baseline []InputDDLEvent) DDLChangeDelta {
 	delta.Removed = ddlStatementsExcept(baseline, currentSet)
 
 	sort.Slice(delta.Added, func(i, j int) bool {
-		return delta.Added[i].Timestamp < delta.Added[j].Timestamp
+		return normalizeDDLTimestamp(delta.Added[i].Timestamp) < normalizeDDLTimestamp(delta.Added[j].Timestamp)
 	})
 	sort.Slice(delta.Removed, func(i, j int) bool {
-		return delta.Removed[i].Timestamp < delta.Removed[j].Timestamp
+		return normalizeDDLTimestamp(delta.Removed[i].Timestamp) < normalizeDDLTimestamp(delta.Removed[j].Timestamp)
 	})
 
 	return delta
 }
 
-func ddlEventKey(evt InputDDLEvent) string {
-	return fmt.Sprintf("%s|%s|%s|%s", evt.Timestamp, evt.Schema, evt.Table, evt.Operation)
+func normalizeDDLTimestamp(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	if ts, err := time.Parse(time.RFC3339Nano, trimmed); err == nil {
+		return ts.UTC().Format(time.RFC3339Nano)
+	}
+	return trimmed
 }
 
-// ddlStmtID is one statement. A multi-table DROP is several rows with the
-// same text and position. A row with no statement text stays its own statement.
+func ddlHasCoordinates(ev InputDDLEvent) bool {
+	return ev.BinlogPath != "" && ev.PositionStart > 0 && ev.PositionEnd > ev.PositionStart
+}
+
+func ddlDedupable(ev InputDDLEvent) bool {
+	return ddlHasCoordinates(ev) || ev.Statement != ""
+}
+
+// ddlStmtID identifies one DDL statement across display modes. Reports with
+// reliable file and Query-event coordinates key by file span + UTC instant so
+// --tz and --sql-context differences cannot manufacture false diffs. Legacy
+// rows without coordinates fall back to statement text or per-row metadata.
 func ddlStmtID(ev InputDDLEvent) string {
-	if ev.Statement == "" {
-		return "row|" + ddlEventKey(ev)
+	ts := normalizeDDLTimestamp(ev.Timestamp)
+	if ddlHasCoordinates(ev) {
+		return fmt.Sprintf("coord|%s|%d|%d|%s", ev.BinlogPath, ev.PositionStart, ev.PositionEnd, ts)
 	}
-	return fmt.Sprintf("stmt|%s|%d|%d|%s|%s", ev.BinlogPath, ev.PositionStart, ev.PositionEnd, ev.Timestamp, ev.Statement)
+	if ev.Statement == "" {
+		return fmt.Sprintf("row|%s|%s|%s|%s", ts, ev.Schema, ev.Table, ev.Operation)
+	}
+	return fmt.Sprintf("stmt|%s|%d|%d|%s|%s", ev.BinlogPath, ev.PositionStart, ev.PositionEnd, ts, ev.Statement)
 }
 
 func ddlInputStatementCount(events []InputDDLEvent) int {
 	seen := make(map[string]struct{}, len(events))
 	n := 0
 	for _, ev := range events {
-		if ev.Statement == "" {
+		if !ddlDedupable(ev) {
 			n++
 			continue
 		}
@@ -378,7 +400,7 @@ func ddlStatementsExcept(events []InputDDLEvent, other map[string]bool) []DDLEve
 		if other[id] {
 			continue
 		}
-		if ev.Statement != "" {
+		if ddlDedupable(ev) {
 			if seen[id] {
 				continue
 			}

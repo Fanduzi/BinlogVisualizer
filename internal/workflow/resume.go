@@ -259,6 +259,9 @@ func BuildResumePlan(plan Plan, m Manifest, selectors []string, outputDir string
 	updated.Status = "success"
 	updated.Error = ""
 	updated.Steps = nil
+	if plan.Defaults.Snapshot.Save && snapshotDir != "" {
+		updated.SnapshotDir = snapshotDir
+	}
 
 	return ResumePlan{
 		Plan:            plan,
@@ -267,6 +270,74 @@ func BuildResumePlan(plan Plan, m Manifest, selectors []string, outputDir string
 		InputFiles:      m.ResolvedInputFiles,
 		SnapshotDir:     snapshotDir,
 	}, nil
+}
+
+// SamePath reports whether a and b refer to the same filesystem location.
+func SamePath(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	absA, errA := filepath.Abs(a)
+	absB, errB := filepath.Abs(b)
+	if errA != nil || errB != nil {
+		return filepath.Clean(a) == filepath.Clean(b)
+	}
+	if filepath.Clean(absA) == filepath.Clean(absB) {
+		return true
+	}
+	evalA, errA := filepath.EvalSymlinks(absA)
+	evalB, errB := filepath.EvalSymlinks(absB)
+	return errA == nil && errB == nil && filepath.Clean(evalA) == filepath.Clean(evalB)
+}
+
+// ExpandRerunsForSnapshotSwitch ensures every planned window is executed when
+// resume switches to a different snapshot directory while snapshot saving is
+// enabled, so every saved window belongs to the effective destination.
+func ExpandRerunsForSnapshotSwitch(plan Plan, mf Manifest, outputDir, effectiveSnapshotDir string, selectors []string) []string {
+	if !plan.Defaults.Snapshot.Save || effectiveSnapshotDir == "" {
+		return selectors
+	}
+	priorDir := ResolveManifestSnapshotDir(outputDir, mf.SnapshotDir)
+	if priorDir == "" || SamePath(priorDir, effectiveSnapshotDir) {
+		return selectors
+	}
+	seen := make(map[string]bool, len(selectors))
+	out := make([]string, 0, len(selectors)+len(plan.Windows))
+	for _, sel := range selectors {
+		seen[sel] = true
+		out = append(out, sel)
+	}
+	for _, w := range plan.Windows {
+		key := "analyze:" + w.Name
+		if !seen[key] {
+			seen[key] = true
+			out = append(out, key)
+		}
+	}
+	return out
+}
+
+// AllowResumeSnapshotOverwrite reports whether a resumed analyze step may
+// replace an existing snapshot at effectiveSnapshotDir/windowName.json. Only a
+// snapshot previously written by this workflow at the same location may be
+// overwritten; collisions with unrelated snapshots stay exclusive.
+func AllowResumeSnapshotOverwrite(outputDir string, mf Manifest, priorStep *StepRecord, effectiveSnapshotDir, windowName string, ledger Ledger, ledgerValid bool) bool {
+	priorDir := ResolveManifestSnapshotDir(outputDir, mf.SnapshotDir)
+	if priorDir == "" || effectiveSnapshotDir == "" || !SamePath(priorDir, effectiveSnapshotDir) {
+		return false
+	}
+	if !ledgerValid {
+		return false
+	}
+	if ledger.Present {
+		target := filepath.Join(effectiveSnapshotDir, windowName+".json")
+		sum, err := FileSHA256(target)
+		if err != nil {
+			return false
+		}
+		return ledger.Attributed(LedgerSnapshot, windowName+".json", sum)
+	}
+	return priorStep != nil && priorStep.Status == "success" && priorStep.SnapshotName == windowName
 }
 
 // allArtifactsExist checks that every expected artifact file exists in the output directory.

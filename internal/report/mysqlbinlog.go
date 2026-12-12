@@ -24,8 +24,29 @@ func txnSpanUsableForMysqlbinlog(txn model.Transaction) bool {
 	return txn.FullReplayAvailable()
 }
 
+func isRemoteBinlogPath(path string) bool {
+	return strings.HasPrefix(path, "remote://")
+}
+
+func isNonLocalBinlogPath(path string) bool {
+	return path == "" || path == "stdin" || isRemoteBinlogPath(path)
+}
+
+func txnUsesRemoteInput(txn model.Transaction) bool {
+	if isRemoteBinlogPath(txn.BinlogPathStart) || isRemoteBinlogPath(txn.BinlogPathEnd) {
+		return true
+	}
+	if txn.FullReplaySpan != nil {
+		return isRemoteBinlogPath(txn.FullReplaySpan.BinlogPathStart) || isRemoteBinlogPath(txn.FullReplaySpan.BinlogPathEnd)
+	}
+	return false
+}
+
 func txnReplayAvailable(txn model.Transaction) bool {
-	if txn.StdinInput {
+	if txn.StdinInput || txnUsesRemoteInput(txn) {
+		return false
+	}
+	if txn.FullReplaySpan != nil && isNonLocalBinlogPath(txn.FullReplaySpan.BinlogPathStart) {
 		return false
 	}
 	return txnSpanUsableForMysqlbinlog(txn)
@@ -45,7 +66,7 @@ func stdinReplayNote(txn model.Transaction) string {
 }
 
 func mysqlbinlogCmd(txn model.Transaction, serverVersion string) string {
-	if txn.StdinInput || !txnSpanUsableForMysqlbinlog(txn) {
+	if !txnReplayAvailable(txn) {
 		return ""
 	}
 	span := txn.FullReplaySpan
@@ -71,7 +92,7 @@ func replayBinlogBinary(serverVersion string) string {
 }
 
 func replayFileArg(path string) string {
-	if path == "" {
+	if isNonLocalBinlogPath(path) {
 		return ""
 	}
 	abs, err := filepath.Abs(path)

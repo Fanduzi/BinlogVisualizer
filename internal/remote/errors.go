@@ -59,6 +59,25 @@ func isTLSHandshakeError(err error) bool {
 	return errors.Is(err, mysql.ErrBadConn) && strings.Contains(err.Error(), "error: tls: ")
 }
 
+func mysqlErrorCode(err error) int {
+	var myErr *mysql.MyError
+	if errors.As(err, &myErr) {
+		return int(myErr.Code)
+	}
+	return mysql.ErrorCode(err.Error())
+}
+
+// classifyStreamError maps an asynchronous error returned by the replication
+// streamer. A server refusal with ER_MASTER_FATAL_ERROR_READING_BINLOG (1236)
+// reports an unavailable start point (purged binlog or GTIDs) rather than a
+// mid-stream transport drop (ADR 0021).
+func classifyStreamError(err error) Reason {
+	if err != nil && mysqlErrorCode(err) == 1236 {
+		return ReasonStartFile
+	}
+	return ReasonStream
+}
+
 // classifyOpenError maps a StartSync failure to a reason. MySQL error codes
 // in the text come straight from the server's error packet; a code we do not
 // list is a generic connect failure.
@@ -70,7 +89,7 @@ func classifyOpenError(err error) Reason {
 		return ReasonTLS
 	}
 	text := err.Error()
-	switch mysql.ErrorCode(text) {
+	switch mysqlErrorCode(err) {
 	case 1045, 1044, 1129, 1130, 1251, 1698:
 		return ReasonAuth
 	case 1227, 1370, 1412:

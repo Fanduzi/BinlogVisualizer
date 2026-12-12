@@ -28,6 +28,15 @@ func rejectUnknownSubcommand(c *cobra.Command, args []string) error {
 	return nil
 }
 
+func initCommandLanguage() {
+	// Initialize i18n with the specified language.
+	// If langFlag is empty, it will detect from environment.
+	if err := i18n.Init(langFlag); err != nil {
+		// Fall back to English on error.
+		_ = i18n.Init("en")
+	}
+}
+
 // typeUsageArgs makes every positional-argument check return a usage error,
 // and makes every group command refuse an unknown subcommand.
 func typeUsageArgs(cmd *cobra.Command) {
@@ -37,6 +46,7 @@ func typeUsageArgs(cmd *cobra.Command) {
 		}
 		if check := c.Args; check != nil {
 			c.Args = func(cc *cobra.Command, args []string) error {
+				initCommandLanguage()
 				return clierr.Wrap(clierr.KindUsage, check(cc, args))
 			}
 		}
@@ -56,12 +66,7 @@ func NewRootCommand() *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
-			// Initialize i18n with the specified language
-			// If langFlag is empty, it will detect from environment
-			if err := i18n.Init(langFlag); err != nil {
-				// Fall back to English on error
-				_ = i18n.Init("en")
-			}
+			initCommandLanguage()
 			// #277: --error-format= (set but empty) is a usage error; only an
 			// unset flag falls back to BINLOGVIZ_ERROR_FORMAT or text.
 			if f := cmd.Flags().Lookup("error-format"); f != nil && f.Changed && strings.TrimSpace(errorFormat) == "" {
