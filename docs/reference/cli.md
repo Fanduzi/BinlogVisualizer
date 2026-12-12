@@ -250,7 +250,7 @@ The DDL Timeline names each DDL's transaction when the binlog has a GTID (MySQL 
 
 ### Snapshot-saving behavior
 
-`analyze` can optionally persist the exact JSON payload it writes to `stdout`.
+`analyze` can optionally persist a JSON snapshot alongside the `stdout` report. `--snapshot-name` always stores full diagnostics in UTC, while `--diagnostics` and `--tz` apply only to `stdout`.
 
 ```bash
 binlogviz analyze --from-dir /var/lib/mysql --prefix mysql-bin. \
@@ -306,7 +306,7 @@ JSON is rebuilt from the binary document, including JSON inside a `binlog_transa
 
 `--output-dir DIR` writes a directory of split SQL files instead of one stdout script (ADR 0025). It requires at least one of `--file-per-table` or `--max-statements-per-file N`, and those flags require `--output-dir`. `--file-per-table` writes one file set per selected table in the order each table first appears walking the binlog backward, named `<schema>.<table>.sql` (or `<schema>.<table>-NNNNNN.sql` when count splitting also applies). `--max-statements-per-file N` chunks the undo stream at `N` statements per `part-NNNNNN.sql`; combined with `--file-per-table` it bounds each table's file set. `DIR` must be new or empty and its parent must exist — anything else is a usage error. Every file is a complete sealed script on its own: its own procedure, XA transaction, digest, and trailer, verifiable and applicable independently through `binlogviz flashback verify`. The atomic-apply unit is each file, not the run — files of different tables apply in any order (mind foreign keys), while count chunks of one stream must apply in `MANIFEST` order. `MANIFEST` lists the files in apply order. The directory publishes atomically: files stage in a sibling temp directory and rename into place only after every file is fsynced and `MANIFEST` written, so a failure leaves no partial file set. Under `--max-statements-per-file`, a transaction whose undo lands in more than one file warns per GTID on stderr (per-table files alone split a transaction by design and do not warn). `--plan` does not combine with split output.
 
-Exit 1, one `Error:` line, and no SQL when column names are missing, a row image is incomplete, a column cannot be rendered exactly, a seen table definition cannot be read, `--schema-file` does not match the binlog columns, a generated value contradicts the expression, the selected range contains DDL, or `--sql-context off`. Nothing selected is exit 2 with the same `Error:` line as `analyze` and empty stdout. `--sql-context` otherwise has no effect on the script: flashback does not print original statements, and cell values are not redacted. Auth DDL in the selected range is refused as DDL.
+Exit 6 (`refused`), one `Error:` line, and no SQL when column names are missing, a row image is incomplete, a column cannot be rendered exactly, a seen table definition cannot be read, `--schema-file` does not match the binlog columns, a generated value contradicts the expression, the selected range contains DDL, or `--sql-context off`. Nothing selected is exit 2 with the same `Error:` line as `analyze` and empty stdout. `--sql-context` otherwise has no effect on the script: flashback does not print original statements, and cell values are not redacted. Auth DDL in the selected range is refused as DDL.
 
 ## `redo` Command Syntax
 
@@ -573,21 +573,21 @@ Validation happens before analysis starts:
 The command rejects these invalid combinations:
 
 - positional files plus `--from-dir`, `--prefix`, or `--index-file`
-- positional files plus `--host`
-- `--host` plus `--from-dir`, `--prefix`, `--index-file`, `--start-position`, or `--stop-position`
-- `--defaults-file` or `--defaults-group-suffix` plus positional files, `-`, `--from-dir`, `--prefix`, `--index-file`, `--start-position`, or `--stop-position`
+- positional files or `-` plus `--host`, `--socket`, `--defaults-file`, or `--defaults-group-suffix`
+- `--host`, `--socket`, `--defaults-file`, or `--defaults-group-suffix` plus `--from-dir`, `--prefix`, `--index-file`, `--start-position`, or `--stop-position`
+- `--socket` with an empty path, `--socket` plus `--host` or `--port`, an explicit `--port` when `--defaults-file` selects a Unix socket, or `--ssl-mode verify_identity` over a Unix socket
 - `--defaults-group-suffix` without `--defaults-file`, or an empty `--defaults-file`
 - `--from-dir` without exactly one of `--prefix` or `--index-file`
 - `--prefix` or `--index-file` without `--from-dir`
-- `--port`, `--user`, `--password`, `--server-id`, `--start-file`, `--start-pos`, `--start-gtid`, `--ssl-mode`, `--ssl-ca`, `--ssl-cert`, or `--ssl-key` without `--host` or a `host` in `--defaults-file`
-- no `--host` and no `host` in `--defaults-file`
+- `--port`, `--user`, `--password`, `--server-id`, `--start-file`, `--start-pos`, `--start-gtid`, `--ssl-mode`, `--ssl-ca`, `--ssl-cert`, or `--ssl-key` without `--host`, `--socket`, or a `host`/`socket` in `--defaults-file`
+- `--defaults-file` with no `--host`, no `--socket`, and neither a non-empty `host` nor `socket` in the file
 - a missing or unreadable `--defaults-file` (exit 4, `details.reason: "defaults_file"`), or a syntax error, unknown `[binlogviz]` option, `!include`/`!includedir`, or invalid value in it (exit 3)
 - `--ssl-cert` without `--ssl-key` or the reverse, and `--ssl-ca`, `--ssl-cert`, or `--ssl-key` with `--ssl-mode disabled`
 - `--start-gtid` together with `--start-file` or an explicit `--start-pos`
 - `--start-pos` without `--start-file` (`--start-file` alone is allowed; `--start-pos` defaults to `4`)
 - a `--host` with an empty host (`:3306`) or empty port (`db:`) half
 - `--start-pos` below `4`, `--port 0` or a port past `65535`, an empty `--start-gtid`, or an `--ssl-mode` other than `disabled`/`preferred`/`required`/`verify_ca`/`verify_identity`
-- no positional files and no complete discovery pair and no `--host` and no `--defaults-file`
+- no positional files, no complete discovery pair, and no remote endpoint (`--host`, `--socket`, or `--defaults-file`)
 - `--snapshot-name` without `--format json`
 
 Representative failure cases:

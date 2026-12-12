@@ -212,13 +212,13 @@ binlogviz analyze mysql-bin.000123 \
 binlogviz flashback mysql-bin.000123 \
   --include-table shop.orders \
   --dml delete \
-  --where "user_id < 400" \
+  --where "user_id = 17" \
   > flashback.sql
 
 binlogviz flashback verify flashback.sql | mysql --default-character-set=utf8mb4
 ```
 
-`--where` keeps only the rows whose predicate is provably true — `user_id < 400` undoes one user's damage, not the whole table. `--output-dir` splits the undo into independently verifiable files (ADR 0025). `--show-rows` limits, the DDL Timeline stop points, flashback requirements, refusals, conflicts, apply grants, and commit markers are in [Find and Undo Bad Rows](docs/recipe/flashback.md).
+`--where` keeps only the rows whose predicate is provably true — `user_id = 17` matches only deleted orders for that user ID, not the whole table. `--output-dir` splits the undo into independently verifiable files (ADR 0025). `--show-rows` limits, the DDL Timeline stop points, flashback requirements, refusals, conflicts, apply grants, and commit markers are in [Find and Undo Bad Rows](docs/recipe/flashback.md).
 
 ### Replay the changes as forward SQL
 

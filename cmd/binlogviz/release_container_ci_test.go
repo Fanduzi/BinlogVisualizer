@@ -171,13 +171,23 @@ func TestContainerSmokeCIJobCannotBeSilenced(t *testing.T) {
 
 // Release container publishing must wait for build, scope packages: write to
 // the container job only, smoke-test before pushing, use Node 24 Docker
-// actions, and push to ghcr.io exclusively on version tags.
+// actions, and publish exclusively on version tag pushes.
+const releaseTagPushGate = "github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')"
+
 func TestReleaseContainerPublishJobContract(t *testing.T) {
 	raw := readContainerFile(t, filepath.Join(repoRoot(t), ".github", "workflows", "release.yml"))
 	wf := parseContainerWorkflow(t, ".github/workflows/release.yml")
 
 	if wf.Permissions["contents"] != "read" || wf.Permissions["packages"] != "" {
 		t.Errorf("release.yml top-level permissions must stay minimal (contents: read only), got %v", wf.Permissions)
+	}
+
+	releaseJob, ok := wf.Jobs["release"]
+	if !ok {
+		t.Fatal("release.yml is missing the release job")
+	}
+	if strings.TrimSpace(releaseJob.If) != releaseTagPushGate {
+		t.Errorf("release.yml release job must be gated by %q, got %q", releaseTagPushGate, releaseJob.If)
 	}
 
 	job, ok := wf.Jobs["container"]
@@ -217,7 +227,6 @@ type releaseContainerSeen struct {
 func assertReleaseContainerSteps(t *testing.T, steps []containerStepSpec) {
 	t.Helper()
 
-	const tagGate = "startsWith(github.ref, 'refs/tags/v')"
 	allowedDockerActions := map[string]bool{
 		"docker/setup-buildx-action@v4": true,
 		"docker/login-action@v4":        true,
@@ -235,7 +244,7 @@ func assertReleaseContainerSteps(t *testing.T, steps []containerStepSpec) {
 		if step.ContinueOnError {
 			t.Errorf("release.yml container step %q must not continue-on-error", step.Name)
 		}
-		inspectReleaseContainerStep(t, i, step, tagGate, allowedDockerActions, seen)
+		inspectReleaseContainerStep(t, i, step, releaseTagPushGate, allowedDockerActions, seen)
 	}
 
 	for action := range allowedDockerActions {
@@ -328,6 +337,115 @@ func assertTagGatedStep(t *testing.T, step containerStepSpec, wantIf string) {
 	if strings.TrimSpace(step.If) != wantIf {
 		t.Errorf("release.yml container step %q must be gated by %q, got %q", step.Name, wantIf, step.If)
 	}
+}
+
+// Manual workflow_dispatch runs can target an existing v* tag as well as a
+// branch; both GitHub Release publication and GHCR pushes must stay skipped
+// unless the event is an actual push of a refs/tags/v* ref.
+func TestReleasePublishGateBlocksManualTagDispatch(t *testing.T) {
+	wf := parseContainerWorkflow(t, ".github/workflows/release.yml")
+
+	gates := map[string]string{
+		"job release": strings.TrimSpace(wf.Jobs["release"].If),
+	}
+	for _, name := range []string{
+		"Log in to GitHub Container Registry",
+		"Compute container tags and labels",
+		"Build and push multi-arch container image to GHCR",
+	} {
+		step := findWorkflowStep(t, wf.Jobs["container"].Steps, name)
+		gates["step "+name] = strings.TrimSpace(step.If)
+	}
+
+	cases := []struct {
+		name      string
+		eventName string
+		ref       string
+		want      bool
+	}{
+		{name: "version tag push", eventName: "push", ref: "refs/tags/v0.48.0", want: true},
+		{name: "manual dispatch on tag", eventName: "workflow_dispatch", ref: "refs/tags/v0.48.0", want: false},
+		{name: "manual dispatch on main", eventName: "workflow_dispatch", ref: "refs/heads/main", want: false},
+		{name: "manual dispatch on slash branch", eventName: "workflow_dispatch", ref: "refs/heads/release/v0.49.0", want: false},
+		{name: "branch push", eventName: "push", ref: "refs/heads/main", want: false},
+		{name: "non-version tag push", eventName: "push", ref: "refs/tags/notes", want: false},
+	}
+
+	for target, expr := range gates {
+		if expr != releaseTagPushGate {
+			t.Errorf("%s if = %q, want %q", target, expr, releaseTagPushGate)
+		}
+		for _, tc := range cases {
+			if got := evalReleaseGateExpr(t, expr, tc.eventName, tc.ref); got != tc.want {
+				t.Errorf("%s (%s: %s %s) = %v, want %v", target, tc.name, tc.eventName, tc.ref, got, tc.want)
+			}
+		}
+	}
+
+	if !evalReleaseGateExpr(t, "startsWith(github.ref, 'refs/tags/v')", "workflow_dispatch", "refs/tags/v0.48.0") {
+		t.Fatal("negative control: ref-only gate must admit manual tag dispatch so the test proves event_name is required")
+	}
+}
+
+// Branch validation runs (including branches with slashes like release/v0.49.0)
+// must use a slash-safe version token in every archive and container staging
+// step while preserving GITHUB_REF_NAME#v for real tag runs.
+func TestReleaseBranchArchiveVersionIsSlashSafe(t *testing.T) {
+	wf := parseContainerWorkflow(t, ".github/workflows/release.yml")
+	targets := []struct {
+		job  string
+		step string
+	}{
+		{job: "build", step: "Build archive"},
+		{job: "build", step: "Build Linux archive in manylinux2014 userspace"},
+		{job: "container", step: "Stage pre-verified Linux binaries"},
+	}
+
+	for _, target := range targets {
+		step := findWorkflowStep(t, wf.Jobs[target.job].Steps, target.step)
+		for _, want := range []string{
+			`if [[ "${GITHUB_REF_TYPE:-}" == "tag" ]]; then`,
+			`VERSION="${GITHUB_REF_NAME#v}"`,
+			`VERSION="ci-${GITHUB_SHA}"`,
+		} {
+			if !strings.Contains(step.Run, want) {
+				t.Errorf("release.yml %s/%q missing %q", target.job, target.step, want)
+			}
+		}
+	}
+}
+
+func findWorkflowStep(t *testing.T, steps []containerStepSpec, name string) containerStepSpec {
+	t.Helper()
+	for _, step := range steps {
+		if step.Name == name {
+			return step
+		}
+	}
+	t.Fatalf("release.yml is missing step %q", name)
+	return containerStepSpec{}
+}
+
+func evalReleaseGateExpr(t *testing.T, expr, eventName, ref string) bool {
+	t.Helper()
+	for _, part := range strings.Split(expr, "&&") {
+		clause := strings.TrimSpace(part)
+		switch {
+		case strings.HasPrefix(clause, "github.event_name == '") && strings.HasSuffix(clause, "'"):
+			want := strings.TrimSuffix(strings.TrimPrefix(clause, "github.event_name == '"), "'")
+			if eventName != want {
+				return false
+			}
+		case strings.HasPrefix(clause, "startsWith(github.ref, '") && strings.HasSuffix(clause, "')"):
+			prefix := strings.TrimSuffix(strings.TrimPrefix(clause, "startsWith(github.ref, '"), "')")
+			if !strings.HasPrefix(ref, prefix) {
+				return false
+			}
+		default:
+			t.Fatalf("unexpected release gate clause %q in %q", clause, expr)
+		}
+	}
+	return true
 }
 
 func parseContainerWorkflow(t *testing.T, relPath string) containerWorkflow {
