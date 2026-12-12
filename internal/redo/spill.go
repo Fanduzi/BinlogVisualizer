@@ -24,7 +24,7 @@ const (
 	recClose   byte = 3 // group close verb in text (COMMIT, ROLLBACK)
 	recStmt    byte = 4 // verbatim statement: sql in text, schema, xaVerb flag
 	recComment byte = 5 // annotation comment: text (one logical line)
-	recXAPair  byte = 6 // XA_END + XA PREPARE pair for a marker event: xid in text
+	recXAPair  byte = 6 // physical XA prepare or one-phase commit marker: xid in text
 	recRows    byte = 7 // row events: rows with binds and seqs
 )
 
@@ -42,6 +42,8 @@ type stagedRecord struct {
 	rows   []model.RedoRow
 	binds  []redoBind
 	seqs   []int64
+
+	xaOnePhase bool
 }
 
 // redoSpill is an append-only temp file of staged records. Each record is
@@ -149,6 +151,7 @@ func (s *redoSpill) append(rec *stagedRecord) error {
 	e.int(rec.pos)
 	e.str(rec.text)
 	e.bool(rec.xaVerb)
+	e.bool(rec.xaOnePhase)
 	e.uint(uint64(len(rec.rows)))
 	for i := range rec.rows {
 		var bind redoBind
@@ -240,6 +243,7 @@ func (s *redoSpill) decode(b []byte) (*stagedRecord, error) {
 		text:   d.str(),
 		xaVerb: d.bool(),
 	}
+	rec.xaOnePhase = d.bool()
 	n := int(d.uint())
 	if d.err != nil || n < 0 || n > len(b) {
 		return nil, errRedoSpillCorrupt

@@ -41,28 +41,32 @@ type emitState struct {
 	order        []string
 	useCtx       string
 	useSet       bool
+
+	xaEnded       map[string]bool
+	xaActiveEnded bool
 }
 
 // track replays group bookkeeping for one record without emitting. The
 // counting pass calls it for every record; the emit pass calls it for the
 // records it handles.
 func (st *emitState) track(rec *stagedRecord) {
+	st.closeForeign(rec.key)
 	switch rec.kind {
 	case recStmt:
 		if rec.xaVerb {
 			switch xaStmtPhase(rec.text) {
 			case xaPhaseStart:
-				st.xaActive = true
-				st.xaActiveKey = rec.key
+				st.startXA(rec.key)
+			case xaPhaseEnd:
+				st.endXA(rec.key)
 			case xaPhasePrepare, xaPhaseClose:
-				st.xaActive = false
-				st.xaActiveKey = ""
+				st.closeXA()
 			}
 		}
 	case recXAPair:
-		st.xaActive = false
-		st.xaActiveKey = ""
+		st.closeXA()
 	case recBegin:
+		st.clearXAEnd()
 		if st.xaActive && st.xaActiveKey == "" {
 			st.xaActive = false
 		}
@@ -70,7 +74,6 @@ func (st *emitState) track(rec *stagedRecord) {
 	if rec.key == "" {
 		return
 	}
-	st.closeForeign(rec.key)
 	switch rec.kind {
 	case recGTID:
 		// A GTID event is the group's head comment; it does not open the
@@ -102,6 +105,39 @@ func (st *emitState) track(rec *stagedRecord) {
 	st.openGroup(rec.key)
 }
 
+func (st *emitState) clearXAEnd() {
+	delete(st.xaEnded, st.xaActiveKey)
+	st.xaActiveEnded = false
+}
+
+func (st *emitState) startXA(key string) {
+	st.clearXAEnd()
+	st.xaActive, st.xaActiveKey = true, key
+}
+
+func (st *emitState) endXA(key string) {
+	// The ended branch still owns its session until prepare or one-phase commit.
+	st.xaActive, st.xaActiveEnded = true, true
+	if key != "" {
+		st.xaActiveKey = key
+	}
+	if st.xaActiveKey != "" {
+		if st.xaEnded == nil {
+			st.xaEnded = map[string]bool{}
+		}
+		st.xaEnded[st.xaActiveKey] = true
+	}
+}
+
+func (st *emitState) closeXA() {
+	st.clearXAEnd()
+	st.xaActive, st.xaActiveKey = false, ""
+}
+
+func (st *emitState) xaEndEmitted(key string) bool {
+	return st.xaEnded[key] || (st.xaActiveEnded && (key == "" || st.xaActiveKey == ""))
+}
+
 // closeForeign closes every group still open when a different group's
 // record arrives: the binlog is single-stream, so its work was implicitly
 // committed when this group started — no trailer, no cut warning. A group
@@ -112,8 +148,7 @@ func (st *emitState) closeForeign(key string) {
 		return
 	}
 	if st.xaActive && st.xaActiveKey != "" && st.xaActiveKey != key {
-		st.xaActive = false
-		st.xaActiveKey = ""
+		st.closeXA()
 	}
 	for k := range st.open {
 		if k == key {
@@ -217,12 +252,21 @@ func (a *Planner) emitRecord(st *emitState, rec *stagedRecord) error {
 		}
 		return st.statement(rec.text)
 	case recXAPair:
+		synthesizeEnd := !st.xaEndEmitted(rec.key)
 		st.track(rec)
 		if rec.text == "" {
+			if rec.xaOnePhase {
+				return st.line("-- XA COMMIT ONE PHASE marker (xid unavailable)")
+			}
 			return st.line("-- XA PREPARE marker (xid unavailable)")
 		}
-		if err := st.statement("XA END " + rec.text); err != nil {
-			return err
+		if synthesizeEnd {
+			if err := st.statement("XA END " + rec.text); err != nil {
+				return err
+			}
+		}
+		if rec.xaOnePhase {
+			return st.statement("XA COMMIT " + rec.text + " ONE PHASE")
 		}
 		return st.statement("XA PREPARE " + rec.text)
 	case recClose:
@@ -332,13 +376,10 @@ func (a *Planner) emitAll(st *emitState) error {
 		if err := st.flushPending(rec.key); err != nil {
 			return err
 		}
-		if err := a.emitRecord(st, rec); err != nil {
-			return err
-		}
 		if st.split != nil {
-			st.split.count += recStatementCount(rec)
+			st.split.count += st.recStatementCount(rec)
 		}
-		return nil
+		return a.emitRecord(st, rec)
 	})
 }
 
@@ -382,8 +423,7 @@ func (st *emitState) flushSynthXAStart(key string) error {
 	}
 	st.xaSynthDone[key] = true
 	st.xa[key] = true
-	st.xaActive = true
-	st.xaActiveKey = key
+	st.startXA(key)
 	if err := st.statement("XA START " + xid); err != nil {
 		return err
 	}
@@ -416,13 +456,20 @@ func (st *emitState) flushPending(key string) error {
 	return nil
 }
 
-// recStatementCount is the Prepare counting basis (countEmissions): row
-// records count their rows, statement records count one, comments zero.
-func recStatementCount(rec *stagedRecord) int64 {
+// recStatementCount counts a staged record before track changes its state.
+func (st *emitState) recStatementCount(rec *stagedRecord) int64 {
 	switch rec.kind {
 	case recRows:
 		return int64(len(rec.rows))
-	case recStmt, recXAPair, recBegin, recClose:
+	case recXAPair:
+		if rec.text == "" {
+			return 0
+		}
+		if !st.xaEndEmitted(rec.key) {
+			return 2
+		}
+		return 1
+	case recStmt, recBegin, recClose:
 		return 1
 	}
 	return 0
@@ -436,7 +483,7 @@ func (st *emitState) splitNeedsRotate(max, count, extra int64, rec *stagedRecord
 	if st.xaActive && rec.kind != recBegin {
 		return false
 	}
-	n := recStatementCount(rec)
+	n := st.recStatementCount(rec)
 	if n == 0 || count == 0 || count+extra+n <= max {
 		return false
 	}

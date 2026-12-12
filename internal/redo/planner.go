@@ -136,9 +136,7 @@ func (a *Planner) noteRedo(ev model.NormalizedEvent) {
 		a.noteRows(ev)
 	case "XA_PREPARE":
 		if ev.QuerySQL == "" {
-			// The server-generated marker logged no QUERY text; the XA END
-			// it implies is emitted before PREPARE (ADR 0022).
-			a.stage(&stagedRecord{kind: recXAPair, key: ev.TxnKey, text: ev.XAXID})
+			a.stage(&stagedRecord{kind: recXAPair, key: ev.TxnKey, text: ev.XAXID, xaOnePhase: ev.XAOnePhase})
 			return
 		}
 		a.noteStatement(ev, true)
@@ -545,8 +543,10 @@ func (a *Planner) countEmissions() error {
 	st := &emitState{open: map[string]bool{}, closed: map[string]bool{}, xa: map[string]bool{}, gtidByKey: map[string]string{}}
 	sawXAStart := map[string]bool{}
 	xaBranchXID := map[string]string{}
+	hasXAMarker := false
 	err := a.spill.forward(func(rec *stagedRecord) error {
 		a.settleBinds(rec)
+		a.stmtCount += st.recStatementCount(rec)
 		st.track(rec)
 		if rec.key != "" {
 			switch rec.kind {
@@ -567,13 +567,10 @@ func (a *Planner) countEmissions() error {
 				}
 			}
 		}
-		switch rec.kind {
-		case recRows:
+		if rec.kind == recRows {
 			a.rowCount += int64(len(rec.rows))
-			a.stmtCount += int64(len(rec.rows))
-		case recStmt, recXAPair, recBegin, recClose:
-			a.stmtCount++
 		}
+		hasXAMarker = hasXAMarker || rec.kind == recXAPair
 		return nil
 	})
 	if err != nil {
@@ -589,6 +586,10 @@ func (a *Planner) countEmissions() error {
 			a.stmtCount++
 			delete(st.open, key)
 		}
+	}
+	if a.stmtCount == 0 && hasXAMarker {
+		// A marker without an XID still produces output.
+		a.stmtCount = 1
 	}
 	a.cut = st.stillOpen()
 	return nil
