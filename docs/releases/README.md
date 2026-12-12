@@ -15,6 +15,7 @@ one short section per version, newest first, and links to these files.
 
 | Version | Released |
 |---|---|
+| [v0.48.1](release-notes-v0.48.1.md) | 2026-12-12 |
 | [v0.48.0](release-notes-v0.48.0.md) | 2026-12-10 |
 | [v0.47.0](release-notes-v0.47.0.md) | 2026-12-10 |
 | [v0.46.0](release-notes-v0.46.0.md) | 2026-12-09 |
