@@ -2,6 +2,7 @@ package sqlemit_test
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 
 	"binlogviz/internal/model"
@@ -111,6 +112,50 @@ func TestWhereImageUsesAvailableKeysOrSafeFallback(t *testing.T) {
 				t.Fatalf("WhereImage = (%q, %t), want (%q, %t)", got, ok, tt.want, tt.ok)
 			}
 		})
+	}
+}
+
+func TestWhereImageBinaryComparisonForFullImageText(t *testing.T) {
+	intCol := model.FlashCol{Base: "int", HasSign: true}
+	varcharCol := model.FlashCol{Base: "varchar", Charset: "utf8mb4"}
+	minimalVarchar := model.FlashCol{Typ: 15, Charset: "utf8mb4"}
+	binCol := model.FlashCol{Base: "varbinary", Charset: "binary", Binary: true}
+	enumCol := model.FlashCol{Base: "enum", Typ: 247, Members: []string{"a", "b"}}
+
+	keyed := model.FlashRow{
+		Schema: "s", Table: "t",
+		Columns: []string{"k", "v", "b", "e"},
+		Cols:    []model.FlashCol{varcharCol, varcharCol, binCol, enumCol},
+		PK:      []int{0},
+	}
+	// Normal keyed lookup keeps column collation.
+	got, ok := sqlemit.WhereImage(keyed, "UPDATE `s`.`t` SET `v` = 'abc'", []string{"'k1'", "'hot'", "X'01'", "1"}, "", false)
+	wantKeyed := "UPDATE `s`.`t` SET `v` = 'abc' WHERE `k` <=> 'k1';"
+	if !ok || got != wantKeyed {
+		t.Fatalf("keyed = %q, want %q", got, wantKeyed)
+	}
+	// Conflict guard compares text columns with CAST(... AS BINARY) while keeping PK lookup + non-text/binary/enum plain.
+	got, ok = sqlemit.WhereImage(keyed, "UPDATE `s`.`t` SET `v` = 'abc'", []string{"'k1'", "'hot'", "X'01'", "1"}, "", true)
+	wantGuard := "UPDATE `s`.`t` SET `v` = 'abc' WHERE `k` <=> 'k1' AND CAST(`k` AS BINARY) <=> CAST('k1' AS BINARY) AND CAST(`v` AS BINARY) <=> CAST('hot' AS BINARY) AND `b` <=> X'01' AND `e` <=> 1;"
+	if !ok || got != wantGuard {
+		t.Fatalf("guard = %q, want %q", got, wantGuard)
+	}
+	// NULL stays collation-independent plain <=>.
+	got, ok = sqlemit.WhereImage(keyed, "DELETE FROM `s`.`t`", []string{"'k1'", "NULL", "NULL", "NULL"}, "", true)
+	if !ok || !strings.Contains(got, "`v` <=> NULL") {
+		t.Fatalf("guard null = %q", got)
+	}
+	// No-PK uses exact binary comparison on text (including MINIMAL-filled FlashCol).
+	noPK := model.FlashRow{
+		Schema: "s", Table: "h",
+		Columns: []string{"id", "v"},
+		Cols:    []model.FlashCol{intCol, minimalVarchar},
+		NoPK:    true,
+	}
+	got, ok = sqlemit.WhereImage(noPK, "DELETE FROM `s`.`h`", []string{"1", "'HOT'"}, "", false)
+	wantNoPK := "-- no primary key on s.h; this matches every column and LIMIT 1\nDELETE FROM `s`.`h` WHERE `id` <=> 1 AND CAST(`v` AS BINARY) <=> CAST('HOT' AS BINARY) LIMIT 1;"
+	if !ok || got != wantNoPK {
+		t.Fatalf("noPK = %q, want %q", got, wantNoPK)
 	}
 }
 

@@ -71,6 +71,51 @@ func OmittedGeneratedNull(columns, values []string, gen map[string]struct{}) boo
 	return false
 }
 
+const (
+	mysqlTypeVarchar   byte = 15
+	mysqlTypeBlob      byte = 252
+	mysqlTypeVarString byte = 253
+	mysqlTypeString    byte = 254
+)
+
+// isTextColumn reports whether col is a non-binary character/text column whose
+// default <=> equality uses collation folding rather than exact byte equality.
+func isTextColumn(col model.FlashCol) bool {
+	if col.Binary || strings.EqualFold(col.Charset, "binary") {
+		return false
+	}
+	switch strings.ToLower(col.Base) {
+	case "char", "varchar", "tinytext", "text", "mediumtext", "longtext":
+		return true
+	case "":
+		if col.Charset == "" {
+			return false
+		}
+		switch col.Typ {
+		case mysqlTypeVarchar, mysqlTypeBlob, mysqlTypeVarString, mysqlTypeString:
+			return true
+		}
+	}
+	return false
+}
+
+func colAt(cols []model.FlashCol, index int) model.FlashCol {
+	if index >= 0 && index < len(cols) {
+		return cols[index]
+	}
+	return model.FlashCol{}
+}
+
+// ExactMatchExpr compares column name against literal value without collation
+// folding on non-binary text columns while preserving NULL-safe equality.
+func ExactMatchExpr(name, value string, col model.FlashCol) string {
+	ident := QuoteIdent(name)
+	if value != "NULL" && isTextColumn(col) {
+		return "CAST(" + ident + " AS BINARY) <=> CAST(" + value + " AS BINARY)"
+	}
+	return ident + " <=> " + value
+}
+
 // KeyMatch is the primary-key match for image.
 func KeyMatch(row model.FlashRow, image []string) string {
 	parts := make([]string, 0, len(row.PK))
@@ -84,15 +129,25 @@ func KeyMatch(row model.FlashRow, image []string) string {
 
 // WhereImage appends the row-match WHERE clause to head: the primary key, or
 // with allColumns (the --conflict guard) every logged column of image, so a
-// row changed later matches nothing. ok is false when no column could match
-// (an all-generated or empty image); the caller turns that into its refusal.
+// row changed later matches nothing. Full-image text predicates (!pk or
+// allColumns) compare text columns with exact binary equality while keyed
+// lookups keep normal column-collation semantics. ok is false when no column
+// could match (an all-generated or empty image); the caller turns that into
+// its refusal.
 func WhereImage(row model.FlashRow, head string, image []string, cond string, allColumns bool) (statement string, ok bool) {
 	pk := !row.NoPK && len(row.PK) > 0
 	indexes := row.PK
+	var pkSet map[int]bool
 	if !pk || allColumns {
 		indexes = make([]int, len(row.Columns))
 		for i := range indexes {
 			indexes[i] = i
+		}
+		if pk {
+			pkSet = make(map[int]bool, len(row.PK))
+			for _, idx := range row.PK {
+				pkSet[idx] = true
+			}
 		}
 	}
 	parts := make([]string, 0, len(indexes))
@@ -100,7 +155,18 @@ func WhereImage(row model.FlashRow, head string, image []string, cond string, al
 		if index < 0 || index >= len(row.Columns) || index >= len(image) {
 			continue
 		}
-		parts = append(parts, QuoteIdent(row.Columns[index])+" <=> "+image[index])
+		if pk && !allColumns {
+			parts = append(parts, QuoteIdent(row.Columns[index])+" <=> "+image[index])
+			continue
+		}
+		col := colAt(row.Cols, index)
+		exact := ExactMatchExpr(row.Columns[index], image[index], col)
+		if pk && pkSet[index] && image[index] != "NULL" && isTextColumn(col) {
+			// Preserve primary-key index lookup alongside exact byte equality.
+			parts = append(parts, QuoteIdent(row.Columns[index])+" <=> "+image[index]+" AND "+exact)
+			continue
+		}
+		parts = append(parts, exact)
 	}
 	if len(parts) == 0 {
 		return "", false

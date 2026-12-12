@@ -430,3 +430,54 @@ func TestMariaDBStopSQL(t *testing.T) {
 		t.Fatalf("flag cleared after the stop:\n%s", sql)
 	}
 }
+
+func TestVerifyMatchesCopyApplyGrammar(t *testing.T) {
+	script := renderScript(t, New(nil),
+		Piece{Kind: PieceRaw, Text: ProcedureSQL()},
+		Piece{Kind: PieceRaw, Text: UndoOpenSQL()},
+		Piece{Kind: PieceStmt, Text: "UPDATE t SET v = 1 WHERE id = 1"},
+		Piece{Kind: PieceStmt, Text: "UPDATE t SET v = 2 WHERE id = 2"},
+	)
+	tok := tokenOf(script)
+	if len(tok) != 16 {
+		t.Fatalf("token = %q", tok)
+	}
+	cases := []struct {
+		name   string
+		mutate func(string) string
+	}{
+		{"mismatched mode-0 call token", func(s string) string {
+			needle := "CALL binlogviz.binlogviz_fb_end_" + tok + "();"
+			i := strings.LastIndex(s[:strings.Index(s, markerTrailer)], needle)
+			if i < 0 {
+				t.Fatal("missing exec call")
+			}
+			return s[:i] + "CALL binlogviz.binlogviz_fb_end_0000000000000000();" + s[i+len(needle):]
+		}},
+		{"missing payload semicolon", func(s string) string {
+			needle := "SET @binlogviz_sql = 'UPDATE t SET v = 2 WHERE id = 2';"
+			return strings.Replace(s, needle, strings.TrimSuffix(needle, ";"), 1)
+		}},
+		{"mismatched finish call token", func(s string) string {
+			idx := strings.Index(s, markerTrailer)
+			return s[:idx] + strings.ReplaceAll(s[idx:], tok, "0000000000000000")
+		}},
+		{"trailing blank line", func(s string) string {
+			return s + "\n"
+		}},
+		{"trailing comment", func(s string) string {
+			return s + "-- trailing\n"
+		}},
+		{"indented marker", func(s string) string {
+			return strings.Replace(s, markerExec, "  "+markerExec, 1)
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			bad := tc.mutate(script)
+			if _, err := Verify(strings.NewReader(bad)); err == nil {
+				t.Fatalf("%s: Verify unexpectedly succeeded", tc.name)
+			}
+		})
+	}
+}

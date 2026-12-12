@@ -46,12 +46,18 @@ type Planner struct {
 
 	flashCur              *flashGroup
 	flashSpill            *flashSpill
-	flashKeys             map[uint64]uint64
+	reviewDropSpill       *flashSpill
+	flashKeys             map[uint64]uint8
+	flashXAKeys           map[int64]map[uint64]struct{}
+	flashSelectedTables   map[tableKey]uint8
+	flashXATables         map[int64]map[tableKey]struct{}
 	flashConflicts        int
-	flashPending          map[conflictRef]pendingConflict
+	flashPending          map[changeRef][]pendingConflict
+	flashUnchecked        map[changeRef]conflictUncertainty
 	flashPendingSeq       int64
 	flashConflictsSettled bool
 	flashConflictList     []FlashbackConflict
+	xa                    *xaTracker
 	flashGroupID          int64
 	flashSeq              int64
 	flashClearSeq         map[string]int64
@@ -125,6 +131,7 @@ func (a *Planner) Observe(ev model.NormalizedEvent, txnKey, gtid string) {
 	if a == nil {
 		return
 	}
+	a.observeXA(ev, txnKey)
 	a.conflictTxn, a.conflictGTID = txnKey, gtid
 	a.checkFlashConflict(ev)
 	dropped := a.flashCat.ObserveTable(ev.Schema, ev.Table)
@@ -182,6 +189,7 @@ type flashGroup struct {
 	// id names the transaction group; chunk numbers its parts. A large
 	// transaction is spilled in parts of ChunkRows rows (#258).
 	id    int64
+	xaID  int64
 	chunk int
 }
 
@@ -198,7 +206,11 @@ func (a *Planner) noteFlashback(ev model.NormalizedEvent) {
 	if a == nil || a.flashErr != nil {
 		return
 	}
-	if ev.EventType == "DDL" {
+	switch ev.EventType {
+	case "XA_START", "XA_END", "XA_PREPARE", "XA_COMMIT", "XA_ROLLBACK":
+		a.noteXA(ev)
+		return
+	case "DDL":
 		a.flashErr = a.ddlRefusal(ev)
 		return
 	}
@@ -247,19 +259,29 @@ func (a *Planner) noteFlashback(ev model.NormalizedEvent) {
 			bind.gen = mysqlexpr.GeneratedNameSet(res.Cols)
 		}
 	}
-	rows, err := a.selectFlashRows(ev.FlashRows)
+	allRows := applyDefinitionKey(ev.FlashRows, res)
+	sel, err := a.selectFlashRows(allRows)
 	if err != nil {
 		a.flashErr = err
 		return
 	}
-	rows = applyDefinitionKey(rows, res)
-	if len(rows) < len(ev.FlashRows) {
+	xaID := a.xaBranchForTxn(ev.TxnKey)
+	a.noteSelectionConflicts(ev, sel, xaID)
+	if len(sel.dropped) > 0 && bind.cols != nil && (bind.deferCheck || generatedSig(bind.cols) != "") {
+		a.appendReviewDropped(ev, sel.dropped, bind, xaID)
+	}
+	if len(sel.kept) < len(ev.FlashRows) {
 		a.noteFlashSplit(ev.TxnKey, ev.TxnGTID, false)
 	}
-	if len(rows) > 0 {
+	if len(sel.kept) > 0 {
 		a.flashMariaDB = a.flashMariaDB || ev.ServerFlavor == "mariadb"
-		a.noteSchemaKeyRows(rows)
-		a.appendFlashRows(ev, rows, bind)
+		if xaID != 0 {
+			a.noteXARows(xaID, flashTable(ev.Schema, ev.Table))
+		} else {
+			a.noteOpenNonXATxn(ev.TxnKey, flashTable(ev.Schema, ev.Table))
+		}
+		a.noteSchemaKeyRows(sel.kept)
+		a.appendFlashRows(ev, sel.kept, bind, xaID)
 		a.noteFlashbackKept(ev)
 	}
 }
@@ -339,7 +361,7 @@ func (a *Planner) settleBinds(group *flashGroup) {
 // Resident memory is one group: the rest are read back from the spill.
 func (a *Planner) eachFlashGroup(backward bool, fn func(*flashGroup) error) error {
 	visit := func(g *flashGroup) error {
-		if len(g.rows) == 0 {
+		if len(g.rows) == 0 || a.isGroupXARolledBack(g) {
 			return nil
 		}
 		a.settleBinds(g)
@@ -362,55 +384,18 @@ func (a *Planner) eachFlashGroup(backward bool, fn func(*flashGroup) error) erro
 	return nil
 }
 
-func (a *Planner) finishSchema() error {
-	if !a.flashChecked {
-		err := a.eachFlashGroup(false, func(group *flashGroup) error {
-			for i := range group.binds {
-				if !group.binds[i].deferCheck {
-					continue
-				}
-				if err := a.acceptSchema(a.refusalTable(group.rows[i].Schema, group.rows[i].Table), group.rows[i], group.binds[i].cols); err != nil {
-					return err
-				}
-			}
-			return nil
-		})
-		if err != nil {
-			return err
-		}
-		a.flashChecked = true
-	}
-	return a.reviewGenerated()
-}
-
 // appendFlashRows adds rows to the open group. A new transaction key spills
 // the previous group, so only one transaction stays in memory (#258).
-func (a *Planner) appendFlashRows(ev model.NormalizedEvent, rows []model.FlashRow, bind flashBind) {
+func (a *Planner) appendFlashRows(ev model.NormalizedEvent, rows []model.FlashRow, bind flashBind, xaID int64) {
 	copied := append([]model.FlashRow(nil), rows...)
-	binds := make([]flashBind, len(copied))
-	seqs := make([]int64, len(copied))
-	for i := range binds {
-		binds[i] = bind
-		if bind.gen != nil {
-			binds[i].gen = mysqlexpr.CopyNames(bind.gen)
-		}
-		if bind.cols != nil {
-			binds[i].cols = mysqlexpr.CloneSchemaCols(bind.cols)
-		}
-		seqs[i] = a.flashSeq
-		a.flashSeq++
-		if bind.fromPending {
-			a.notePendingName(copied[i])
-		}
-	}
-	a.noteSelectedKeys(ev.TxnKey, copied)
+	binds, seqs := a.makeRowBinds(copied, bind)
 	key := ev.TxnKey
 	if cur := a.flashCur; cur != nil && key != "" && cur.key == key {
 		cur.rows = append(cur.rows, copied...)
 		cur.binds = append(cur.binds, binds...)
 		cur.seqs = append(cur.seqs, seqs...)
 		if len(cur.rows) >= ChunkRows {
-			next := &flashGroup{key: cur.key, gtid: cur.gtid, path: cur.path, pos: cur.pos, id: cur.id, chunk: cur.chunk + 1}
+			next := &flashGroup{key: cur.key, gtid: cur.gtid, path: cur.path, pos: cur.pos, id: cur.id, xaID: cur.xaID, chunk: cur.chunk + 1}
 			if err := a.spillCurrent(); err != nil {
 				a.flashErr = err
 				return
@@ -434,6 +419,7 @@ func (a *Planner) appendFlashRows(ev model.NormalizedEvent, rows []model.FlashRo
 	a.flashGroupID++
 	a.flashCur = &flashGroup{
 		id:    a.flashGroupID,
+		xaID:  xaID,
 		key:   key,
 		gtid:  ev.TxnGTID,
 		path:  path,
@@ -442,6 +428,26 @@ func (a *Planner) appendFlashRows(ev model.NormalizedEvent, rows []model.FlashRo
 		binds: binds,
 		seqs:  seqs,
 	}
+}
+
+func (a *Planner) makeRowBinds(rows []model.FlashRow, bind flashBind) ([]flashBind, []int64) {
+	binds := make([]flashBind, len(rows))
+	seqs := make([]int64, len(rows))
+	for i := range binds {
+		binds[i] = bind
+		if bind.gen != nil {
+			binds[i].gen = mysqlexpr.CopyNames(bind.gen)
+		}
+		if bind.cols != nil {
+			binds[i].cols = mysqlexpr.CloneSchemaCols(bind.cols)
+		}
+		seqs[i] = a.flashSeq
+		a.flashSeq++
+		if bind.fromPending {
+			a.notePendingName(rows[i])
+		}
+	}
+	return binds, seqs
 }
 
 func (a *Planner) notePendingName(row model.FlashRow) {
@@ -486,6 +492,8 @@ func (a *Planner) spillCurrent() error {
 func (a *Planner) closeFlashSpill() {
 	a.flashSpill.close()
 	a.flashSpill = nil
+	a.reviewDropSpill.close()
+	a.reviewDropSpill = nil
 	a.flashCur = nil
 }
 
@@ -705,6 +713,9 @@ func (a *Planner) prepareChecks() (int, error) {
 	if a.flashErr != nil {
 		return 0, a.flashErr
 	}
+	if err := a.checkXAOutcomes(); err != nil {
+		return 0, err
+	}
 	if err := a.finishSchema(); err != nil {
 		return 0, err
 	}
@@ -753,23 +764,4 @@ func joinHint(line, hint string) string {
 		return line + hint
 	}
 	return line + " " + hint
-}
-
-func generatedSig(cols []mysqlexpr.SchemaCol) string {
-	var b strings.Builder
-	found := false
-	for _, col := range cols {
-		if !col.Generated {
-			continue
-		}
-		found = true
-		b.WriteString(strings.ToLower(col.Name))
-		b.WriteByte(0)
-		b.WriteString(col.Expr)
-		b.WriteByte(0)
-	}
-	if !found {
-		return ""
-	}
-	return b.String()
 }

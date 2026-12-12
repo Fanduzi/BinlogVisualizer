@@ -49,9 +49,6 @@ func verifyStream(r io.Reader) (Result, error) {
 			if err != nil {
 				return Result{}, err
 			}
-			if err := p.skipGaps(); err != nil {
-				return Result{}, err
-			}
 			ok, err = p.hasLine(noCommitSQL)
 			if err != nil {
 				return Result{}, err
@@ -59,7 +56,7 @@ func verifyStream(r io.Reader) (Result, error) {
 			if !ok {
 				return Result{}, &VerifyError{Reason: "missing_trailer"}
 			}
-			if err := p.skipGaps(); err != nil {
+			if err := p.fill(); err != nil {
 				return Result{}, err
 			}
 			if p.lined {
@@ -114,6 +111,7 @@ func chainStep(prev, payload string) string {
 type scrReader struct {
 	br      *bufio.Reader
 	line    string
+	eol     bool
 	lined   bool
 	eof     bool
 	readErr error
@@ -121,6 +119,15 @@ type scrReader struct {
 	hint    bool
 	carry   string
 	dialect Dialect
+	token   string
+}
+
+func (p *scrReader) matchToken(tok string) bool {
+	if p.token == "" {
+		p.token = tok
+		return true
+	}
+	return p.token == tok
 }
 
 func (p *scrReader) note(s string) {
@@ -185,6 +192,7 @@ func (p *scrReader) fill() error {
 	if err != nil {
 		return err
 	}
+	p.eol = strings.HasSuffix(raw, "\n")
 	p.line = strings.TrimSuffix(raw, "\n")
 	p.lined = true
 	return nil
@@ -208,11 +216,12 @@ func (p *scrReader) hasLine(want string) (bool, error) {
 	if err := p.fill(); err != nil {
 		return false, err
 	}
-	if !p.lined || strings.TrimRight(p.line, "\r") != want {
+	if !p.lined || !p.eol || p.line != want {
 		return false, nil
 	}
 	p.lined = false
 	p.line = ""
+	p.eol = false
 	return true, nil
 }
 
@@ -231,18 +240,18 @@ func (p *scrReader) skipGaps() error {
 		if err := p.fill(); err != nil {
 			return err
 		}
-		if !p.lined {
+		if !p.lined || !p.eol {
 			return nil
 		}
-		p.line = strings.TrimLeft(p.line, " \t\r")
 		if p.line == "" {
 			p.lined = false
+			p.eol = false
 			continue
 		}
-		trim := strings.TrimSpace(p.line)
-		if strings.HasPrefix(trim, "--") && trim != markerExec && trim != markerRaw && trim != markerTrailer {
+		if strings.HasPrefix(p.line, "--") && p.line != markerExec && p.line != markerRaw && p.line != markerTrailer {
 			p.lined = false
 			p.line = ""
+			p.eol = false
 			continue
 		}
 		return nil
@@ -285,14 +294,16 @@ func (p *scrReader) execPiece() (string, error) {
 	if err := p.fill(); err != nil {
 		return "", err
 	}
-	if !p.lined {
+	if !p.lined || !p.eol {
 		return "", &VerifyError{Reason: "truncated"}
 	}
-	if _, ok := procedureCallToken(p.line); !ok {
+	tok, ok := procedureCallToken(p.line)
+	if !ok || !p.matchToken(tok) {
 		return "", &VerifyError{Reason: "truncated"}
 	}
 	p.lined = false
 	p.line = ""
+	p.eol = false
 	ok, err = p.hasChecks(false, payload)
 	if err != nil {
 		return "", err
@@ -338,6 +349,9 @@ func (p *scrReader) rawPiece() (string, error) {
 	if string(buf) != payload {
 		return "", &VerifyError{Reason: "digest_mismatch"}
 	}
+	if !p.checkRawTokens(payload) {
+		return "", &VerifyError{Reason: "truncated"}
+	}
 	if !strings.HasSuffix(payload, "\n") {
 		b, err := p.br.ReadByte()
 		if err != nil || b != '\n' {
@@ -359,11 +373,31 @@ func (p *scrReader) rawPiece() (string, error) {
 	return payload, nil
 }
 
+func (p *scrReader) checkRawTokens(payload string) bool {
+	for _, line := range strings.Split(payload, "\n") {
+		if tok, ok := procedureCallToken(line); ok {
+			if !p.matchToken(tok) {
+				return false
+			}
+			continue
+		}
+		const createPfx = "CREATE PROCEDURE binlogviz.binlogviz_fb_end_"
+		const createSfx = "()"
+		if strings.HasPrefix(line, createPfx) && strings.HasSuffix(line, createSfx) {
+			tok := strings.TrimSuffix(strings.TrimPrefix(line, createPfx), createSfx)
+			if len(tok) != 16 || strings.Trim(tok, "0123456789abcdef") != "" || !p.matchToken(tok) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func (p *scrReader) sqlPayload() (string, error) {
 	if err := p.fill(); err != nil {
 		return "", err
 	}
-	if !p.lined || !strings.HasPrefix(p.line, "SET @binlogviz_sql = ") {
+	if !p.lined || !p.eol || !strings.HasPrefix(p.line, "SET @binlogviz_sql = ") || !strings.HasSuffix(p.line, ";") {
 		return "", &VerifyError{Reason: "truncated"}
 	}
 	lit := strings.TrimSuffix(strings.TrimPrefix(p.line, "SET @binlogviz_sql = "), ";")
@@ -373,6 +407,7 @@ func (p *scrReader) sqlPayload() (string, error) {
 	}
 	p.lined = false
 	p.line = ""
+	p.eol = false
 	ok, err := p.hasLine(digestStepSQL)
 	if err != nil {
 		return "", err
@@ -394,7 +429,7 @@ func (p *scrReader) trailer() (string, error) {
 	if err := p.fill(); err != nil {
 		return "", err
 	}
-	if !p.lined {
+	if !p.lined || !p.eol {
 		return "", &VerifyError{Reason: "truncated"}
 	}
 	line := p.line
@@ -409,6 +444,7 @@ func (p *scrReader) trailer() (string, error) {
 	}
 	p.lined = false
 	p.line = ""
+	p.eol = false
 	if err := p.publishedFinish(); err != nil {
 		return "", err
 	}
@@ -438,15 +474,16 @@ func (p *scrReader) publishedFinish() error {
 	if err := p.fill(); err != nil {
 		return err
 	}
-	if !p.lined {
+	if !p.lined || !p.eol {
 		return &VerifyError{Reason: "truncated"}
 	}
 	token, call := procedureCallToken(p.line)
-	if !call {
+	if !call || !p.matchToken(token) {
 		return &VerifyError{Reason: "truncated"}
 	}
 	p.lined = false
 	p.line = ""
+	p.eol = false
 	if p.dialect == DialectMariaDB {
 		ok, err = p.hasLine(execCheckSQL)
 		if err != nil {

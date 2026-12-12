@@ -249,7 +249,7 @@ func writeRedoSQL(plan *redo.Planner, observer binlog.FormatObserver, spec *spli
 	if spec != nil {
 		return writeRedoSplit(plan, spec)
 	}
-	err := flashback.Publish(os.Stdout, func(w io.Writer) error {
+	err := flashback.PublishWithBudget(os.Stdout, plan.CheckSpillBudget, func(w io.Writer) error {
 		_, werr := plan.WriteTo(w)
 		return werr
 	})

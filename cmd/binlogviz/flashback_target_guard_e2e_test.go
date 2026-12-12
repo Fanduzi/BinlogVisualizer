@@ -137,7 +137,7 @@ func assertTargetGuardSchemaMismatch(t *testing.T, asciiPath string) {
 	if !strings.Contains(sql, "schema file does not match the target") || !guardBeforeFirstGTID(sql) {
 		t.Fatalf("guard:\n%s", sql)
 	}
-	if !flashbackScriptHas(sql, "`note` <=> 'DUP'") {
+	if !flashbackScriptHas(sql, "CAST(`note` AS BINARY) <=> CAST('DUP' AS BINARY)") {
 		t.Fatalf("no-pk WHERE dropped the generated column:\n%s", sql)
 	}
 	if sqlAssignsColumn(sql, "`c`") || sqlAssignsColumn(sql, "`note`") {

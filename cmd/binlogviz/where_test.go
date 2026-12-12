@@ -183,7 +183,7 @@ func TestRedoWhereMinimalStillRefusesNames(t *testing.T) {
 	// columns, which the row does not carry (ADR 0024).
 	forceEnglishRuntimeOutput(t)
 	stdout, _, err := executeRedoLikeMain(t,
-		mustFixturePath(t, "mysql-8.0.46-dml-minimal.binlog"), "--where", "id < 1000")
+		mustFixturePath(t, "mysql-8.4.11-wide-minimal.binlog"), "--where", "id < 1000")
 	if err == nil || ExitCode(err) != 6 {
 		t.Fatalf("exit %d, want 6; err=%v", ExitCode(err), err)
 	}

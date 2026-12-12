@@ -225,3 +225,96 @@ func TestSplitPreservesUnsplitStatements(t *testing.T) {
 		t.Fatalf("split changed statements:\nsplit:\n%s\nwhole:\n%s", strings.Join(split, "\n"), strings.Join(whole, "\n"))
 	}
 }
+
+func TestSplitKeepsXABranchInOneFile(t *testing.T) {
+	// An active XA branch (XA START through XA PREPARE) must stay in one file
+	// even under --max-statements-per-file 1, so DML never runs outside its
+	// XA transaction and autocommits when the source later rolled back.
+	del := insertRow()
+	del.Op = "DELETE"
+	del.Before, del.After = del.After, nil
+	del.PK, del.NoPK = nil, true
+	events := []model.NormalizedEvent{
+		ev("GTID", "k1", "uuid:1"),
+		{EventType: "XA_START", TxnKey: "k1", QuerySQL: "XA START 'x'"},
+		ev("ROWS", "k1", "uuid:1", del),
+		{EventType: "XA_END", TxnKey: "k1", QuerySQL: "XA END 'x'"},
+		{EventType: "XA_PREPARE", TxnKey: "k1", QuerySQL: "XA PREPARE 'x'"},
+		ev("GTID", "k2", "uuid:2"),
+		{EventType: "XA_ROLLBACK", TxnKey: "k2", QuerySQL: "XA ROLLBACK 'x'"},
+	}
+	_, files := runSplit(t, splitout.Spec{MaxStatements: 1}, events...)
+	if len(files) != 2 {
+		t.Fatalf("files = %d, want 2:\n%v", len(files), files)
+	}
+	part1 := statements(files[0])
+	if len(part1) != 4 || part1[0] != "XA START 'x';" || !strings.HasPrefix(part1[1], "DELETE FROM `shop`.`orders`") || part1[2] != "XA END 'x';" || part1[3] != "XA PREPARE 'x';" {
+		t.Fatalf("part 1 split XA branch: %#v", part1)
+	}
+	part2 := statements(files[1])
+	if len(part2) != 1 || part2[0] != "XA ROLLBACK 'x';" {
+		t.Fatalf("part 2 rollback: %#v", part2)
+	}
+
+	// Server-generated XA_PREPARE marker (recXAPair) also keeps the branch whole.
+	prepMarker := ev("XA_PREPARE", "k1", "uuid:1")
+	prepMarker.XAXID = "'m'"
+	_, files2 := runSplit(t, splitout.Spec{MaxStatements: 1},
+		ev("GTID", "k1", "uuid:1"),
+		model.NormalizedEvent{EventType: "XA_START", TxnKey: "k1", QuerySQL: "XA START 'm'"},
+		ev("ROWS", "k1", "uuid:1", del),
+		prepMarker,
+		ev("GTID", "k2", "uuid:2"),
+		model.NormalizedEvent{EventType: "XA_ROLLBACK", TxnKey: "k2", QuerySQL: "XA ROLLBACK 'm'"},
+	)
+	if len(files2) != 2 {
+		t.Fatalf("marker split files = %d, want 2:\n%v", len(files2), files2)
+	}
+	if !strings.Contains(files2[0], "XA START 'm';") || !strings.Contains(files2[0], "DELETE FROM `shop`.`orders`") || !strings.Contains(files2[0], "XA PREPARE 'm';") {
+		t.Fatalf("marker part 1 split XA branch:\n%s", files2[0])
+	}
+	if !strings.Contains(files2[1], "XA ROLLBACK 'm';") {
+		t.Fatalf("marker part 2 missing rollback:\n%s", files2[1])
+	}
+}
+
+func TestSplitSynthesizesXAStartForMariaDBShape(t *testing.T) {
+	// MariaDB embeds XA START inside its GTID event instead of emitting a
+	// separate QueryEvent. Redo must synthesize XA START before the branch's
+	// first statement and keep the entire branch in one split file.
+	del := insertRow()
+	del.Op = "DELETE"
+	del.Before, del.After = del.After, nil
+	del.PK, del.NoPK = nil, true
+	prep := ev("XA_PREPARE", "k1", "0-1-1")
+	prep.XAXID = "X'78',X'',1"
+	events := []model.NormalizedEvent{
+		ev("GTID", "k1", "0-1-1"),
+		ev("ROWS", "k1", "0-1-1", del),
+		prep,
+		ev("GTID", "k2", "0-1-2"),
+		{EventType: "XA_ROLLBACK", TxnKey: "k2", QuerySQL: "XA ROLLBACK X'78',X'',1"},
+	}
+	_, files := runSplit(t, splitout.Spec{MaxStatements: 1}, events...)
+	if len(files) != 2 {
+		t.Fatalf("files = %d, want 2:\n%v", len(files), files)
+	}
+	part1 := statements(files[0])
+	if len(part1) != 4 || part1[0] != "XA START X'78',X'',1;" || !strings.HasPrefix(part1[1], "DELETE FROM `shop`.`orders`") || part1[2] != "XA END X'78',X'',1;" || part1[3] != "XA PREPARE X'78',X'',1;" {
+		t.Fatalf("part 1 did not synthesize and keep XA branch whole: %#v", part1)
+	}
+	part2 := statements(files[1])
+	if len(part2) != 1 || part2[0] != "XA ROLLBACK X'78',X'',1;" {
+		t.Fatalf("part 2 rollback: %#v", part2)
+	}
+	// Unsplit mode also emits the GTID comment before the synthesized XA START.
+	_, mono, err := plan(t, Options{}, events...)
+	if err != nil {
+		t.Fatalf("unsplit plan failed: %v", err)
+	}
+	gtidIdx := strings.Index(mono, "-- gtid: 0-1-1")
+	startIdx := strings.Index(mono, "XA START X'78',X'',1;")
+	if gtidIdx < 0 || startIdx < 0 || startIdx < gtidIdx {
+		t.Fatalf("unsplit emitted XA START before GTID comment:\n%s", mono)
+	}
+}

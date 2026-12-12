@@ -3,14 +3,14 @@ package flashback_test
 import (
 	"binlogviz/internal/analyzer"
 	"binlogviz/internal/flashback"
+	"binlogviz/internal/model"
+	"binlogviz/internal/mysqlexpr"
 	"encoding/json"
 	"errors"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
-
-	"binlogviz/internal/model"
 )
 
 const conflictUUID = "3e11fa47-71ca-11e1-9e33-c80aa9429562"
@@ -366,5 +366,130 @@ func TestFlashbackWholeRangeHasNoConflict(t *testing.T) {
 	}
 	if rows, err := plan.WriteFlashback(&countWriter{}); err != nil || rows != 3 {
 		t.Fatalf("rows %d err %v", rows, err)
+	}
+}
+
+func TestFlashbackPartialWhereRetainsExcludedConflictEvidence(t *testing.T) {
+	// Txn 1 inserts (7, 0); Txn 2 updates 0 -> 1 then 1 -> 2. With
+	// --where 'n = 0 AND id = 7', only the first update in Txn 2 is selected;
+	// the excluded second update to id=7 must remain a conflict.
+	w, err := mysqlexpr.CompileWhere("n = 0 AND id = 7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := func(op, beforeN, afterN string) model.FlashRow {
+		r := model.FlashRow{
+			Schema: "shop", Table: "counters", Op: op,
+			Columns: []string{"id", "n"},
+			Cols:    []model.FlashCol{{Base: "int", HasSign: true}, {Base: "int", HasSign: true}},
+			PK:      []int{0},
+		}
+		if beforeN != "" {
+			r.Before = []string{"7", beforeN}
+		}
+		if afterN != "" {
+			r.After = []string{"7", afterN}
+		}
+		return r
+	}
+	for _, withGTID := range []bool{false, true} {
+		name := "no_gtid_selector"
+		if withGTID {
+			name = "with_gtid_selector"
+		}
+		t.Run(name, func(t *testing.T) {
+			aopts := analyzer.Options{}
+			if withGTID {
+				sel, err := analyzer.ParseGTIDSelector([]string{conflictUUID + ":8", conflictUUID + ":11"}, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				aopts.GTIDSelector = sel
+			}
+			a, plan := flashRun(t, aopts, flashback.Options{Where: w})
+			base := time.Date(2026, 10, 14, 6, 5, 6, 0, time.UTC)
+			pos := int64(4)
+			feed := func(e model.NormalizedEvent) {
+				e.Timestamp, e.BinlogPath, e.PositionStart = base, "mysql-bin.000001", pos
+				pos += 40
+				e.PositionEnd = pos
+				if err := a.Consume(e); err != nil {
+					t.Fatal(err)
+				}
+			}
+			feed(model.NormalizedEvent{EventType: "GTID", GTID: conflictUUID + ":8"})
+			feed(model.NormalizedEvent{EventType: "BEGIN"})
+			feed(model.NormalizedEvent{EventType: "ROWS", Operation: "INSERT", Schema: "shop", Table: "counters", RowCount: 1, FlashRows: []model.FlashRow{row("INSERT", "", "0")}})
+			feed(model.NormalizedEvent{EventType: "XID"})
+			feed(model.NormalizedEvent{EventType: "GTID", GTID: conflictUUID + ":11"})
+			feed(model.NormalizedEvent{EventType: "BEGIN"})
+			feed(model.NormalizedEvent{EventType: "ROWS", Operation: "UPDATE", Schema: "shop", Table: "counters", RowCount: 1, FlashRows: []model.FlashRow{row("UPDATE", "0", "1")}})
+			feed(model.NormalizedEvent{EventType: "ROWS", Operation: "UPDATE", Schema: "shop", Table: "counters", RowCount: 1, FlashRows: []model.FlashRow{row("UPDATE", "1", "2")}})
+			feed(model.NormalizedEvent{EventType: "XID"})
+			if _, err := a.Finalize(); err != nil {
+				t.Fatal(err)
+			}
+			_, err := plan.WriteFlashback(&countWriter{})
+			var conflict *flashback.FlashbackConflictError
+			if !errors.As(err, &conflict) || conflict.Count != 1 || conflict.Listed[0].Key != "id=7" {
+				t.Fatalf("want conflict on id=7 for excluded later touch, got err=%v", err)
+			}
+		})
+	}
+}
+
+func TestFlashbackLaterMinimalImageConflictAndUncertainty(t *testing.T) {
+	// 1. Keyed table with a later MINIMAL UPDATE whose PK was extracted:
+	// detects the real conflict on id=1 instead of dropping ProblemKind != "".
+	partialHit := model.FlashRow{
+		Schema: "shop", Table: "orders", Op: "UPDATE",
+		Columns:     []string{"id", "amount"},
+		Before:      []string{"1014", ""},
+		After:       []string{"1014", ""},
+		PK:          []int{0},
+		ProblemKind: model.FlashProblemImage,
+	}
+	_, plan := conflictRun(t, "",
+		conflictTxn{"5", []model.FlashRow{orderUpdate("1014", "1", "2")}},
+		conflictTxn{"6", []model.FlashRow{partialHit}},
+	)
+	var conflict *flashback.FlashbackConflictError
+	if _, err := plan.WriteFlashback(&countWriter{}); !errors.As(err, &conflict) || conflict.Count != 1 || conflict.Listed[0].Key != "id=1014" {
+		t.Fatalf("later MINIMAL update on selected key: want conflict, got %v", err)
+	}
+
+	// 2. Later MINIMAL update on a DIFFERENT key does not falsely conflict.
+	partialOther := partialHit
+	partialOther.Before = []string{"9999", ""}
+	partialOther.After = []string{"9999", ""}
+	_, planOther := conflictRun(t, "",
+		conflictTxn{"5", []model.FlashRow{orderUpdate("1014", "1", "2")}},
+		conflictTxn{"6", []model.FlashRow{partialOther}},
+	)
+	if _, err := planOther.WriteFlashback(&countWriter{}); err != nil {
+		t.Fatalf("later MINIMAL update on unrelated key should not refuse: %v", err)
+	}
+
+	// 3. Later uncheckable problem row on a selected table refuses default
+	// mode with conflict_check (exit 6), while --conflict guard succeeds.
+	uncheckable := model.FlashRow{
+		Schema: "shop", Table: "orders", Op: "UPDATE",
+		Columns: []string{"id", "amount"}, NoPK: true,
+		ProblemKind: model.FlashProblemImage,
+	}
+	_, planRefuse := conflictRun(t, "",
+		conflictTxn{"5", []model.FlashRow{orderUpdate("1014", "1", "2")}},
+		conflictTxn{"6", []model.FlashRow{uncheckable}},
+	)
+	_, err := planRefuse.WriteFlashback(&countWriter{})
+	if reason, _, ok := flashback.RefusalDetails(err); !ok || reason != "conflict_check" {
+		t.Fatalf("uncheckable later row in default mode: want conflict_check, got %v", err)
+	}
+	_, planGuard := conflictRun(t, "guard",
+		conflictTxn{"5", []model.FlashRow{orderUpdate("1014", "1", "2")}},
+		conflictTxn{"6", []model.FlashRow{uncheckable}},
+	)
+	if _, err := planGuard.WriteFlashback(&countWriter{}); err != nil {
+		t.Fatalf("uncheckable later row in guard mode should succeed: %v", err)
 	}
 }

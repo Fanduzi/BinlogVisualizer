@@ -59,6 +59,23 @@ func TestFlashbackWithoutGuardHasNoToken(t *testing.T) {
 	}
 }
 
+func TestRenderNoPKGuardInsertUsesBinaryTextMatch(t *testing.T) {
+	row := model.FlashRow{
+		Schema: "shop", Table: "h", Op: "DELETE", NoPK: true,
+		Columns: []string{"id", "v"},
+		Cols:    []model.FlashCol{{Base: "int", HasSign: true}, {Base: "varchar", Charset: "utf8mb4"}},
+		Before:  []string{"1", "'HOT'"},
+	}
+	stmt, err := renderUndo(row, nil, "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "NOT EXISTS (SELECT 1 FROM `shop`.`h` WHERE `id` <=> 1 AND CAST(`v` AS BINARY) <=> CAST('HOT' AS BINARY))"
+	if !strings.Contains(stmt, want) {
+		t.Fatalf("no-PK guard insert:\n%s\nwant %s", stmt, want)
+	}
+}
+
 // renderScript renders groups last transaction first, the order flashback
 // uses, and collects the generated columns the way the planner does.
 func renderScript(t *testing.T, groups []flashGroup, notes []string) string {

@@ -177,3 +177,41 @@ func TestWhereUndoCheckedRefusalWins(t *testing.T) {
 		t.Fatalf("checked refusal should win: %v", err)
 	}
 }
+
+func TestWhereUndoRetainsGeneratedContradictionOnDroppedRow(t *testing.T) {
+	// A single event inserts (1,1,2) and (2,1,4) with a schema declaring
+	// v AS (n+1) STORED. Even when --where 'id = 1' drops row 2, the
+	// generated-column contradiction on row 2 must still refuse.
+	w, err := mysqlexpr.CompileWhere("id = 1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	schema := "CREATE TABLE shop.g (id INT PRIMARY KEY, n INT, v INT GENERATED ALWAYS AS (n + 1) STORED);"
+	a, plan := flashRun(t, analyzer.Options{}, flashback.Options{SchemaSQL: schema, Where: w})
+	cols := []model.FlashCol{
+		{Base: "int", HasSign: true},
+		{Base: "int", HasSign: true},
+		{Base: "int", HasSign: true},
+	}
+	if err := a.Consume(model.NormalizedEvent{
+		Timestamp: time.Date(2026, 10, 7, 0, 0, 0, 0, time.UTC),
+		EventType: "ROWS", Operation: "INSERT", Schema: "shop", Table: "g",
+		BinlogPath: "mysql-bin.000001", PositionStart: 100, PositionEnd: 180,
+		FlashRows: []model.FlashRow{
+			{Schema: "shop", Table: "g", Op: "INSERT", Columns: []string{"id", "n", "v"}, Cols: cols, After: []string{"1", "1", "2"}, PK: []int{0}},
+			{Schema: "shop", Table: "g", Op: "INSERT", Columns: []string{"id", "n", "v"}, Cols: cols, After: []string{"2", "1", "4"}, PK: []int{0}},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Finalize(); err != nil {
+		t.Fatal(err)
+	}
+	sql, err := plan.SQL()
+	if err == nil || sql != "" {
+		t.Fatalf("dropped contradicting row must refuse: sql=%q err=%v", sql, err)
+	}
+	if reason, _, ok := flashback.RefusalDetails(err); !ok || reason != "generated_mismatch" {
+		t.Fatalf("want generated_mismatch, got %v", err)
+	}
+}

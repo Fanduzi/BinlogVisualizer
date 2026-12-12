@@ -77,6 +77,7 @@ func captureFlashbackRows(ev *replication.RowsEvent, kind, schema, table string,
 		}
 		return flashLiterals(ev.Table, labels, values, cells, unsigned, enums, sets, collation, schema, table)
 	}
+	renderSingle := makeSingleFlashRenderer(fromDef, ev.Table, unsigned, enums, sets, collation)
 	out := make([]model.FlashRow, 0, logical)
 	for i := 0; i < logical; i++ {
 		row := base
@@ -112,7 +113,9 @@ func captureFlashbackRows(ev *replication.RowsEvent, kind, schema, table string,
 		}
 		if len(beforeSkips) > 0 || len(afterSkips) > 0 {
 			row.ProblemKind = model.FlashProblemImage
-			return append(out, row)
+			populatePartialPK(&row, width, beforeRow, afterRow, beforeSkips, afterSkips, docs, beforeIndex, afterIndex, renderSingle)
+			out = append(out, row)
+			continue
 		}
 		var problem *model.FlashRow
 		if beforeRow != nil {
@@ -129,6 +132,105 @@ func captureFlashbackRows(ev *replication.RowsEvent, kind, schema, table string,
 		out = append(out, row)
 	}
 	return out
+}
+
+func makeSingleFlashRenderer(
+	fromDef bool,
+	table *replication.TableMapEvent,
+	unsigned map[int]bool,
+	enums, sets map[int][]string,
+	collation map[int]uint64,
+) func([]model.FlashCol, int, any, jsonCell) (string, bool) {
+	return func(cols []model.FlashCol, colIdx int, value any, cell jsonCell) (string, bool) {
+		if fromDef {
+			var meta model.FlashCol
+			if colIdx < len(cols) {
+				meta = cols[colIdx]
+			}
+			var doc []byte
+			if cell.ok {
+				doc = cell.doc
+			}
+			lit, problem := EmitLiteral(meta, value, doc)
+			return lit, problem == "" && lit != ""
+		}
+		lit, problem := flashLiteral(table, colIdx, value, cell, unsigned, enums, sets, collation)
+		return lit, problem == "" && lit != ""
+	}
+}
+
+func populatePartialPK(
+	row *model.FlashRow,
+	width int,
+	beforeRow, afterRow []any,
+	beforeSkips, afterSkips []int,
+	docs [][]jsonCell,
+	beforeIndex, afterIndex int,
+	renderSingle func([]model.FlashCol, int, any, jsonCell) (string, bool),
+) {
+	if row.NoPK || len(row.PK) == 0 {
+		return
+	}
+	bSkip := skipSet(beforeSkips)
+	aSkip := skipSet(afterSkips)
+	bCells := jsonCellsAt(docs, beforeIndex)
+	aCells := jsonCellsAt(docs, afterIndex)
+	cellAt := func(cells []jsonCell, idx int) jsonCell {
+		if idx >= 0 && idx < len(cells) {
+			return cells[idx]
+		}
+		return jsonCell{}
+	}
+	renderKey := func(values []any, skips map[int]struct{}, cells []jsonCell) ([]string, bool) {
+		img := make([]string, width)
+		for _, idx := range row.PK {
+			if idx < 0 || idx >= width || idx >= len(values) {
+				return nil, false
+			}
+			if _, skipped := skips[idx]; skipped {
+				return nil, false
+			}
+			lit, ok := renderSingle(row.Cols, idx, values[idx], cellAt(cells, idx))
+			if !ok {
+				return nil, false
+			}
+			img[idx] = lit
+		}
+		return img, true
+	}
+	if beforeRow != nil {
+		if img, ok := renderKey(beforeRow, bSkip, bCells); ok {
+			row.Before = img
+		}
+	}
+	if afterRow == nil {
+		return
+	}
+	if row.Op == "UPDATE" && row.Before != nil {
+		img := make([]string, width)
+		for _, idx := range row.PK {
+			if idx < 0 || idx >= width {
+				return
+			}
+			if _, skipped := aSkip[idx]; skipped {
+				img[idx] = row.Before[idx]
+				continue
+			}
+			if idx >= len(afterRow) {
+				return
+			}
+			lit, ok := renderSingle(row.Cols, idx, afterRow[idx], cellAt(aCells, idx))
+			if !ok {
+				return
+			}
+			img[idx] = lit
+		}
+		row.After = img
+		return
+	}
+	if img, ok := renderKey(afterRow, aSkip, aCells); ok {
+		row.After = img
+	}
 }
 
 func imageHasEnumZero(table *replication.TableMapEvent, image []string) bool {

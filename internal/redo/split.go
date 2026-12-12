@@ -95,7 +95,7 @@ func (a *Planner) PrepareSplit(spec splitout.Spec) error {
 		return nil
 	}
 	a.splitReady = true
-	st := &emitState{open: map[string]bool{}, closed: map[string]bool{}, xa: map[string]bool{}, gtidByKey: map[string]string{}, pending: map[string]bool{}}
+	st := &emitState{open: map[string]bool{}, closed: map[string]bool{}, xa: map[string]bool{}, xaSynthStart: a.xaSynthStart, xaSynthDone: map[string]bool{}, gtidByKey: map[string]string{}, pending: map[string]bool{}}
 	var count int64
 	spanned := map[string]bool{}
 	return a.spill.forward(func(rec *stagedRecord) error {
@@ -115,10 +115,10 @@ func (a *Planner) PrepareSplit(spec splitout.Spec) error {
 			return nil
 		}
 		extra := int64(0)
-		if st.pending[rec.key] {
+		if st.pending[rec.key] || st.needsSynthXAStart(rec.key) {
 			extra = 1
 		}
-		if st.splitNeedsRotate(spec.MaxStatements, count+extra, rec) {
+		if st.splitNeedsRotate(spec.MaxStatements, count, extra, rec) {
 			for _, key := range st.order {
 				if st.open[key] && !st.pending[key] && !spanned[key] {
 					spanned[key] = true
@@ -126,6 +126,13 @@ func (a *Planner) PrepareSplit(spec splitout.Spec) error {
 				}
 			}
 			count = 0
+		}
+		if st.needsSynthXAStart(rec.key) {
+			st.xaSynthDone[rec.key] = true
+			st.xa[rec.key] = true
+			st.xaActive = true
+			st.xaActiveKey = rec.key
+			count++
 		}
 		if st.pending[rec.key] {
 			delete(st.pending, rec.key)
@@ -155,13 +162,15 @@ func (a *Planner) WriteSplit(sink *splitout.Sink, spec splitout.Spec) (int64, er
 		return 0, err
 	}
 	st := &emitState{
-		open:      map[string]bool{},
-		closed:    map[string]bool{},
-		xa:        map[string]bool{},
-		gtidByKey: map[string]string{},
-		begun:     map[string]bool{},
-		pending:   map[string]bool{},
-		split:     &fileSplit{sink: sink, max: spec.MaxStatements},
+		open:         map[string]bool{},
+		closed:       map[string]bool{},
+		xa:           map[string]bool{},
+		xaSynthStart: a.xaSynthStart,
+		xaSynthDone:  map[string]bool{},
+		gtidByKey:    map[string]string{},
+		begun:        map[string]bool{},
+		pending:      map[string]bool{},
+		split:        &fileSplit{sink: sink, max: spec.MaxStatements},
 	}
 	if err := st.split.open(st); err != nil {
 		return 0, err
