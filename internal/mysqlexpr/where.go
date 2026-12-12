@@ -2,10 +2,8 @@
 package mysqlexpr
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
-	"math/big"
 	"sort"
 	"strings"
 
@@ -331,8 +329,18 @@ func attachFlashMeta(v GenVal, col model.FlashCol) GenVal {
 	}
 	if col.HasPrec {
 		v.prec, v.scale, v.hasPrec = col.Prec, col.Scale, true
+	} else if col.HasFSP {
+		v.prec, v.hasPrec = col.FSP, true
 	}
-	v.unsigned = col.Unsigned
+	v.unsigned = col.Unsigned || col.Base == "bit"
+	if col.Base == "float" || col.Base == "double" {
+		v.approx = true
+		if col.Base == "float" {
+			v.n = nil
+		} else if _, exact := exactFloat64(v.n); !exact {
+			v.n = nil
+		}
+	}
 	if col.Binary {
 		v.charset = "binary"
 	} else if v.charset == "" {
@@ -396,84 +404,107 @@ func (n *whereNode) eval(env map[string]GenVal) wTruth {
 			return wUnknown
 		}
 	case wCmp:
-		left, ok := n.scalar.evalGen(env)
-		if !ok {
-			return wUnknown
-		}
-		right, ok := n.rhs.evalGen(env)
-		if !ok {
-			return wUnknown
-		}
-		sign, ok := compareGen(left, right, n.op == "<=>")
-		if !ok {
-			return wUnknown
-		}
-		switch n.op {
-		case "=", "<=>":
-			return wTruthOf(sign == 0)
-		case "<>", "!=":
-			return wTruthOf(sign != 0)
-		case "<":
-			return wTruthOf(sign < 0)
-		case "<=":
-			return wTruthOf(sign <= 0)
-		case ">":
-			return wTruthOf(sign > 0)
-		default: // ">="
-			return wTruthOf(sign >= 0)
-		}
+		return n.evalCmp(env)
 	case wIs:
-		v, ok := n.scalar.evalGen(env)
-		if !ok {
-			return wUnknown
-		}
-		var truth wTruth
-		switch n.isOp {
-		case "NULL":
-			truth = wTruthOf(v.kind == genNull)
-		default: // TRUE, FALSE
-			want := wTrue
-			if n.isOp == "FALSE" {
-				want = wFalse
-			}
-			truth = wTruthOf(v.truthValue() == want)
-		}
-		if n.neg {
-			return truth.negate()
-		}
-		return truth
+		return n.evalIs(env)
 	case wIn:
-		base, ok := n.scalar.evalGen(env)
-		if !ok {
-			return wUnknown
-		}
-		unknown := false
-		for _, arg := range n.args {
-			v, ok := arg.evalGen(env)
-			if !ok {
-				unknown = true
-				continue
-			}
-			sign, ok := compareGen(base, v, false)
-			if !ok {
-				unknown = true
-				continue
-			}
-			if sign == 0 {
-				return wTruthOf(!n.neg)
-			}
-		}
-		if unknown {
-			return wUnknown
-		}
-		return wTruthOf(n.neg)
+		return n.evalIn(env)
 	default: // wScalar
-		v, ok := n.scalar.evalGen(env)
+		v, ok := n.scalar.evalWhere(env)
 		if !ok {
 			return wUnknown
 		}
 		return v.truthValue()
 	}
+}
+
+func (n *whereNode) evalCmp(env map[string]GenVal) wTruth {
+	left, ok := n.scalar.evalWhere(env)
+	if !ok {
+		return wUnknown
+	}
+	right, ok := n.rhs.evalWhere(env)
+	if !ok {
+		return wUnknown
+	}
+	eqOnly := n.op == "=" || n.op == "<=>" || n.op == "<>" || n.op == "!="
+	sign, ok := compareGen(left, right, n.op == "<=>", eqOnly)
+	if !ok {
+		return wUnknown
+	}
+	switch n.op {
+	case "=", "<=>":
+		return wTruthOf(sign == 0)
+	case "<>", "!=":
+		return wTruthOf(sign != 0)
+	case "<":
+		return wTruthOf(sign < 0)
+	case "<=":
+		return wTruthOf(sign <= 0)
+	case ">":
+		return wTruthOf(sign > 0)
+	default: // ">="
+		return wTruthOf(sign >= 0)
+	}
+}
+
+func (n *whereNode) evalIs(env map[string]GenVal) wTruth {
+	v, ok := n.scalar.evalWhere(env)
+	if !ok {
+		return wUnknown
+	}
+	var truth wTruth
+	switch n.isOp {
+	case "NULL":
+		truth = wTruthOf(v.kind == genNull)
+	default: // TRUE, FALSE
+		if v.kind == genNull {
+			// MySQL defines NULL IS TRUE and NULL IS FALSE as 0 (false);
+			// NULL IS NOT TRUE and NULL IS NOT FALSE negate that to 1.
+			truth = wFalse
+		} else {
+			tv := v.truthValue()
+			if tv == wUnknown {
+				return wUnknown
+			}
+			want := wTrue
+			if n.isOp == "FALSE" {
+				want = wFalse
+			}
+			truth = wTruthOf(tv == want)
+		}
+	}
+	if n.neg {
+		return truth.negate()
+	}
+	return truth
+}
+
+func (n *whereNode) evalIn(env map[string]GenVal) wTruth {
+	base, ok := n.scalar.evalWhere(env)
+	if !ok {
+		return wUnknown
+	}
+	unknown := false
+	for _, arg := range n.args {
+		v, ok := arg.evalWhere(env)
+		if !ok {
+			unknown = true
+			continue
+		}
+		sign, ok := compareGen(base, v, false, true)
+		if !ok {
+			unknown = true
+			continue
+		}
+		if sign == 0 {
+			return wTruthOf(!n.neg)
+		}
+	}
+	if unknown {
+		return wUnknown
+	}
+	return wTruthOf(n.neg)
 }
 
 func wTruthOf(b bool) wTruth {
@@ -484,192 +515,3 @@ func wTruthOf(b bool) wTruth {
 }
 
 func (t wTruth) negate() wTruth { return -t }
-
-// truthValue is MySQL's boolean coercion of one value: nonzero numbers are
-// true, non-numeric text is 0 (false), NULL and unverifiable are unknown.
-func (v GenVal) truthValue() wTruth {
-	switch v.kind {
-	case genNum:
-		if v.n == nil {
-			return wUnknown
-		}
-		return wTruthOf(v.n.Sign() != 0)
-	case genText:
-		if !v.decoded {
-			return wUnknown
-		}
-		if r, ok := strictNumText(v.text); ok {
-			return wTruthOf(r.Sign() != 0)
-		}
-		return wFalse
-	default:
-		return wUnknown
-	}
-}
-
-// compareGen orders two values the way a WHERE comparison can claim exactly
-// (ADR 0024): ok=false is unknown, never a match. nullSafe is the <=> rule —
-// the only operator that decides NULL operands.
-func compareGen(l, r GenVal, nullSafe bool) (int, bool) {
-	if l.kind == genBad || r.kind == genBad {
-		return 0, false
-	}
-	if l.kind == genNull || r.kind == genNull {
-		if !nullSafe {
-			return 0, false
-		}
-		switch {
-		case l.kind == genNull && r.kind == genNull:
-			return 0, true
-		case l.kind == genNull:
-			return -1, true
-		default:
-			return 1, true
-		}
-	}
-	// An ENUM/SET literal is its index or bitmask; against text the member
-	// label is what MySQL compares.
-	if l.kind == genNum && len(l.members) > 0 && r.kind == genText {
-		if lt, ok := l.coerceText(); ok {
-			return compareTextClaim(lt, r)
-		}
-		return 0, false
-	}
-	if r.kind == genNum && len(r.members) > 0 && l.kind == genText {
-		if rt, ok := r.coerceText(); ok {
-			sign, ok := compareTextClaim(rt, l)
-			return -sign, ok
-		}
-		return 0, false
-	}
-	if l.kind == genNum && r.kind == genNum {
-		if l.n == nil || r.n == nil {
-			return 0, false
-		}
-		return l.n.Cmp(r.n), true
-	}
-	if l.kind == genText && r.kind == genText {
-		return compareTextClaim(l, r)
-	}
-	if l.kind == genNum && r.kind == genText {
-		if !r.decoded {
-			return 0, false
-		}
-		n, ok := strictNumText(r.text)
-		if !ok || l.n == nil {
-			return 0, false
-		}
-		return l.n.Cmp(n), true
-	}
-	if l.kind == genText && r.kind == genNum {
-		if !l.decoded {
-			return 0, false
-		}
-		n, ok := strictNumText(l.text)
-		if !ok || r.n == nil {
-			return 0, false
-		}
-		return n.Cmp(r.n), true
-	}
-	if l.kind == genJSON && r.kind == genJSON {
-		if l.j == nil || r.j == nil || !jsonEqual(l.j, r.j) {
-			return 0, false
-		}
-		return 0, true
-	}
-	return 0, false
-}
-
-// compareTextClaim orders two text values only when byte order and
-// case-folded order agree — what holds under _bin and _ci collations alike.
-// The binlog carries the charset, never the collation, so a disagreement is
-// unknown rather than guessed (ADR 0024).
-func compareTextClaim(l, r GenVal) (int, bool) {
-	if !l.decoded || !r.decoded {
-		return 0, false
-	}
-	if l.charset == "binary" || r.charset == "binary" {
-		if !l.haveRaw || !r.haveRaw {
-			return 0, false
-		}
-		return bytes.Compare(l.raw, r.raw), true
-	}
-	lf, ok := foldText(l.text, l.charset, false)
-	if !ok {
-		return 0, false
-	}
-	rf, ok := foldText(r.text, r.charset, false)
-	if !ok {
-		return 0, false
-	}
-	// PAD SPACE collations ignore trailing spaces and NO PAD ones do not; a
-	// pair that differs only there orders differently under the two families,
-	// so the claim is unverifiable rather than the byte answer.
-	if lt, rt := strings.TrimRight(l.text, " "), strings.TrimRight(r.text, " "); lt == rt && l.text != r.text {
-		return 0, false
-	}
-	plain := strings.Compare(l.text, r.text)
-	folded := strings.Compare(lf, rf)
-	if signOf(plain) != signOf(folded) {
-		return 0, false
-	}
-	return plain, true
-}
-
-func signOf(n int) int {
-	switch {
-	case n < 0:
-		return -1
-	case n > 0:
-		return 1
-	default:
-		return 0
-	}
-}
-
-// strictNumText parses a full-string decimal literal — no leading-prefix
-// coercion. Anything else is unverifiable, not 0-with-a-warning.
-func strictNumText(text string) (*big.Rat, bool) {
-	s := strings.TrimSpace(text)
-	if !numericText(s) {
-		return nil, false
-	}
-	return new(big.Rat).SetString(s)
-}
-
-func numericText(s string) bool {
-	i := 0
-	if i < len(s) && (s[i] == '+' || s[i] == '-') {
-		i++
-	}
-	digits := 0
-	for i < len(s) && s[i] >= '0' && s[i] <= '9' {
-		i++
-		digits++
-	}
-	if i < len(s) && s[i] == '.' {
-		i++
-		for i < len(s) && s[i] >= '0' && s[i] <= '9' {
-			i++
-			digits++
-		}
-	}
-	if digits == 0 {
-		return false
-	}
-	if i < len(s) && (s[i] == 'e' || s[i] == 'E') {
-		i++
-		if i < len(s) && (s[i] == '+' || s[i] == '-') {
-			i++
-		}
-		exp := 0
-		for i < len(s) && s[i] >= '0' && s[i] <= '9' {
-			i++
-			exp++
-		}
-		if exp == 0 {
-			return false
-		}
-	}
-	return i == len(s)
-}

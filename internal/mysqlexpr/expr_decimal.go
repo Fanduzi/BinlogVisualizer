@@ -241,7 +241,7 @@ func decFromGen(v GenVal) (DecVal, bool) {
 	if v.kind == genNull {
 		return DecVal{null: true}, true
 	}
-	if v.kind != genNum || v.n == nil {
+	if v.kind != genNum || v.n == nil || v.approx {
 		return DecVal{}, false
 	}
 	scale := 0

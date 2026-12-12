@@ -350,6 +350,12 @@ func (n *exprNode) evalGen(env map[string]GenVal) (GenVal, bool) {
 		if !ok || v.kind == genNull || n.op == '+' {
 			return v, ok
 		}
+		if v.kind == genNum && v.approx {
+			if v.n == nil {
+				return v, true
+			}
+			return GenVal{kind: genNum, n: new(big.Rat).Neg(v.n), approx: true}, true
+		}
 		iv, ok := v.asInt()
 		if !ok || iv.null {
 			return v, ok

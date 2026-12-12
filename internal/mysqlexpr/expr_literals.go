@@ -327,7 +327,13 @@ func (sc *Scan) bitLiteral() (GenVal, bool) {
 	for i := 0; i < len(digits); i++ {
 		bits = bits<<1 | uint64(digits[i]-'0')
 	}
-	return genNumVal(strconv.FormatUint(bits, 10))
+	v, ok := genNumVal(strconv.FormatUint(bits, 10))
+	if !ok {
+		return GenVal{}, false
+	}
+	v.base = "bit"
+	v.unsigned = true
+	return v, true
 }
 
 func isHex(b byte) bool {

@@ -2,6 +2,7 @@
 package mysqlexpr
 
 import (
+	"math"
 	"math/big"
 	"strconv"
 	"strings"
@@ -39,6 +40,7 @@ type GenVal struct {
 	scale    int
 	hasPrec  bool
 	unsigned bool
+	approx   bool
 }
 
 type LoggedImage struct {
@@ -48,12 +50,37 @@ type LoggedImage struct {
 
 func genNullVal() GenVal { return GenVal{kind: genNull} }
 
+const maxApproxLiteralLen = 128
+
 func genNumVal(text string) (GenVal, bool) {
+	if strings.ContainsAny(text, "eE") {
+		return genApproxNumVal(text)
+	}
 	r, ok := new(big.Rat).SetString(text)
 	if !ok {
 		return GenVal{}, false
 	}
 	return GenVal{kind: genNum, n: r, numText: text}, true
+}
+
+func genApproxNumVal(text string) (GenVal, bool) {
+	f, err := strconv.ParseFloat(text, 64)
+	if err != nil || math.IsInf(f, 0) || math.IsNaN(f) {
+		return GenVal{}, false
+	}
+	if len(text) > maxApproxLiteralLen {
+		return GenVal{kind: genNum, numText: text, approx: true}, true
+	}
+	r, ok := new(big.Rat).SetString(text)
+	if !ok {
+		return GenVal{}, false
+	}
+	if _, exact := exactFloat64(r); !exact {
+		// Retain the approximate type without an exact rational so no
+		// comparison or arithmetic path can mistake a rounded DOUBLE for exact.
+		return GenVal{kind: genNum, numText: text, approx: true}, true
+	}
+	return GenVal{kind: genNum, n: r, numText: text, approx: true}, true
 }
 
 func genTextVal(text, charset string) GenVal {
@@ -68,7 +95,7 @@ func (v GenVal) asInt() (intVal, bool) {
 	case genNull:
 		return intVal{null: true}, true
 	case genNum:
-		if v.n == nil {
+		if v.n == nil || v.approx {
 			return intVal{}, false
 		}
 		return intVal{n: v.n, unsigned: v.unsigned}, true
@@ -307,7 +334,7 @@ func (v GenVal) coerceText() (GenVal, bool) {
 		return v.setAsText()
 	case "decimal":
 		return v.decimalAsText()
-	case "float", "double", "timestamp":
+	case "float", "double", "timestamp", "div", "bit":
 		return GenVal{}, false
 	case "time", "datetime":
 		return v.temporalAsText()
@@ -328,7 +355,7 @@ func (v GenVal) coerceText() (GenVal, bool) {
 			return GenVal{}, false
 		}
 	case genNum:
-		if v.n == nil || !v.n.IsInt() {
+		if v.n == nil || v.approx || !v.n.IsInt() {
 			return GenVal{}, false
 		}
 		return genTextVal(v.n.Num().String(), "ascii"), true
