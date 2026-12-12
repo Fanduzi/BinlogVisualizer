@@ -5,6 +5,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"hash/crc32"
 	"io"
@@ -24,6 +25,10 @@ const binlogFlagsOffset = 17
 
 // eventSizeOffset is where the 4-byte event size sits in the event header.
 const eventSizeOffset = 9
+
+// ErrNoFormatDescription reports a local binlog file that carries no initial
+// Format Description Event after the 4-byte magic.
+var ErrNoFormatDescription = errors.New("missing initial format description")
 
 // corruptCause is a bounds failure found in event bytes whose CRC32 matched
 // (or that carry none). The read loop turns it into a CorruptEventError.
@@ -102,9 +107,59 @@ func (r *eventReader) readFile(offset int64, onEvent replication.OnEventFunc) er
 		}
 		*r.consumed = offset
 	} else {
-		offset = binlogMagicSize
+		n, err := r.readInitialFormatDescription(onEvent)
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return nil
+		}
+		offset = binlogMagicSize + n
 	}
 	return r.readFrom(offset, onEvent)
+}
+
+func (r *eventReader) readInitialFormatDescription(onEvent replication.OnEventFunc) (int64, error) {
+	var header []byte
+	if r.mapped != nil {
+		left := r.size - binlogMagicSize
+		if left == 0 {
+			return 0, fmt.Errorf("%s: %w", r.path, ErrNoFormatDescription)
+		}
+		if left < replication.EventHeaderSize {
+			return 0, nil
+		}
+		header = r.mapped[binlogMagicSize : binlogMagicSize+replication.EventHeaderSize]
+	} else {
+		if r.size >= 0 {
+			left := r.size - binlogMagicSize
+			if left == 0 {
+				return 0, fmt.Errorf("%s: %w", r.path, ErrNoFormatDescription)
+			}
+			if left < replication.EventHeaderSize {
+				return 0, nil
+			}
+		}
+		var err error
+		header, err = r.reader.Peek(replication.EventHeaderSize)
+		if err != nil {
+			if r.size < 0 && err == io.EOF {
+				return 0, fmt.Errorf("%s: %w", r.path, ErrNoFormatDescription)
+			}
+			return 0, err
+		}
+	}
+	if replication.EventType(header[4]) != replication.FORMAT_DESCRIPTION_EVENT {
+		return 0, fmt.Errorf("%s: %w", r.path, ErrNoFormatDescription)
+	}
+	n, err := r.next(binlogMagicSize, onEvent)
+	if err != nil {
+		return 0, err
+	}
+	if n == 0 || r.fde == nil {
+		return 0, fmt.Errorf("%s: %w", r.path, ErrNoFormatDescription)
+	}
+	return n, nil
 }
 
 func (r *eventReader) readFrom(pos int64, onEvent replication.OnEventFunc) error {

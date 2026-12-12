@@ -112,7 +112,7 @@ func readIndexFilePaths(dir, indexName string) ([]string, error) {
 		}
 		path := entry
 		if !filepath.IsAbs(path) {
-			path = filepath.Join(dir, entry)
+			path = filepath.Join(absDir, entry)
 		}
 		// Containment is judged twice: once lexically (a ../ or absolute
 		// escape names itself even when nothing exists there) and once on
@@ -211,16 +211,8 @@ func discoverBinlogPlanInWindow(dir, prefix string, startTime, endTime time.Time
 	if err != nil {
 		return analyzePlan{}, err
 	}
-	coarsePaths, err := coarseFilterPathsByModTime(paths, startTime, endTime)
-	if err != nil {
-		return analyzePlan{}, err
-	}
-	if len(coarsePaths) == 0 {
-		return analyzePlan{Paths: coarsePaths, WorkerCount: 1}, nil
-	}
-
-	workers := defaultAnalyzeProbeWorkers(len(coarsePaths))
-	probes, err := probeAnalyzePaths(coarsePaths, workers)
+	workers := defaultAnalyzeProbeWorkers(len(paths))
+	probes, err := probeAnalyzePaths(paths, workers)
 	if err != nil {
 		return analyzePlan{}, err
 	}

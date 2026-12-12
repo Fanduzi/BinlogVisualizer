@@ -244,16 +244,27 @@ func TestMariaDBXAPrepareXID(t *testing.T) {
 		0, 0, 0, 0,
 		'x', 'i', 'd', '-', '6', '3',
 	}
-	if got := mariaDBXAPrepareXID(body); got != "X'7869642d3633',X'',1" {
-		t.Fatalf("XA XID = %q", got)
+	if got, onePhase := mariaDBXAPrepareXID(body); got != "X'7869642d3633',X'',1" || onePhase {
+		t.Fatalf("XA XID = %q onePhase=%v, want two-phase", got, onePhase)
 	}
-	if got := mariaDBXAPrepareXID(body[:len(body)-1]); got != "" {
-		t.Fatalf("truncated XA XID = %q, want empty", got)
+	if got, onePhase := mariaDBXAPrepareXID(body[:len(body)-1]); got != "" || onePhase {
+		t.Fatalf("truncated XA XID = %q onePhase=%v, want empty/false", got, onePhase)
 	}
 	var raw RawEvent
 	applyBinlogEventMetadata(&raw, replication.XA_PREPARE_LOG_EVENT, &replication.GenericEvent{Data: body}, nil)
-	if raw.XAXID != "X'7869642d3633',X'',1" {
-		t.Fatalf("physical XA_PREPARE XID = %q", raw.XAXID)
+	if raw.XAXID != "X'7869642d3633',X'',1" || raw.XAOnePhase {
+		t.Fatalf("physical XA_PREPARE XID = %q onePhase=%v", raw.XAXID, raw.XAOnePhase)
+	}
+
+	onePhaseBody := append([]byte(nil), body...)
+	onePhaseBody[0] = 1
+	if got, onePhase := mariaDBXAPrepareXID(onePhaseBody); got != "X'7869642d3633',X'',1" || !onePhase {
+		t.Fatalf("one-phase XA XID = %q onePhase=%v, want true", got, onePhase)
+	}
+	var onePhaseRaw RawEvent
+	applyBinlogEventMetadata(&onePhaseRaw, replication.XA_PREPARE_LOG_EVENT, &replication.GenericEvent{Data: onePhaseBody}, nil)
+	if onePhaseRaw.XAXID != "X'7869642d3633',X'',1" || !onePhaseRaw.XAOnePhase {
+		t.Fatalf("physical one-phase XA_PREPARE XID = %q onePhase=%v", onePhaseRaw.XAXID, onePhaseRaw.XAOnePhase)
 	}
 }
 

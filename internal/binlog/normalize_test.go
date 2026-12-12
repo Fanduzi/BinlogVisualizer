@@ -191,12 +191,11 @@ func TestNormalizeMariaDBXAQueries(t *testing.T) {
 }
 
 func TestNormalizeMariaDBXAPrepareLogEvent(t *testing.T) {
-	ev, err := NormalizeRawEvent(RawEvent{EventType: "XA_PREPARE"})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if ev == nil || ev.EventType != "XA_PREPARE" {
-		t.Fatalf("expected XA_PREPARE boundary, got %+v", ev)
+	for _, onePhase := range []bool{false, true} {
+		ev, err := NormalizeRawEvent(RawEvent{EventType: "XA_PREPARE", XAXID: "X'7869642d3633',X'',1", XAOnePhase: onePhase})
+		if err != nil || ev == nil || ev.EventType != "XA_PREPARE" || ev.XAOnePhase != onePhase {
+			t.Fatalf("onePhase=%v: got ev=%+v err=%v", onePhase, ev, err)
+		}
 	}
 }
 

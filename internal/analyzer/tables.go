@@ -278,16 +278,18 @@ func isRowMutation(op string) bool {
 
 // txnDetails owns the builder's scratch maps until the completed group is drained.
 type txnDetails struct {
-	seq        uint64
-	tables     map[tableIdentity]int
-	operations map[string]int
-	query      model.QueryContext
-	rawSQL     []byte
-	gtidSID    string
-	gtidGNO    int64
-	xidUint    uint64
-	replay     model.TransactionReplaySpan
-	sources    []stmtSource
+	seq          uint64
+	tables       map[tableIdentity]int
+	operations   map[string]int
+	query        model.QueryContext
+	rawSQL       []byte
+	gtidSID      string
+	gtidGNO      int64
+	xidUint      uint64
+	replay       model.TransactionReplaySpan
+	sources      []stmtSource
+	openExplicit bool
+	openDML      *model.OpenDMLGroup
 }
 
 func (t *inFlightTxn) details() txnDetails {

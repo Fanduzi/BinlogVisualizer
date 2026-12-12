@@ -163,17 +163,24 @@ func (b *TransactionBuilder) finalizeTransaction() {
 		return
 	}
 	openExplicit := b.current.isExplicit && !b.current.hasEndBoundary && b.current.xaXID == ""
-	if openExplicit {
-		b.openExplicitGroups++
-	}
 
 	if start, end, ok := b.current.windowFileSpan.shared(); ok {
 		b.current.positionStart = start
 		b.current.positionEnd = end
 	}
+	var openDML *model.OpenDMLGroup
 	if openExplicit && b.current.totalRows > 0 {
 		b.current.singles.table.promote(&b.current.tables, &b.spareTables)
-		b.openDML = append(b.openDML, openDMLGroupFrom(b.current))
+		group := openDMLGroupFrom(b.current)
+		openDML = &group
+	}
+	if !b.streaming {
+		if openExplicit {
+			b.openExplicitGroups++
+		}
+		if openDML != nil {
+			b.openDML = append(b.openDML, *openDML)
+		}
 	}
 	if start, end, ok := b.current.fullFileSpan.shared(); ok {
 		b.current.fullPositionStart = start
@@ -224,7 +231,7 @@ func (b *TransactionBuilder) finalizeTransaction() {
 		b.current.singles.table.promote(&b.current.tables, &b.spareTables)
 		b.current.singles.op.promote(&b.current.operations, &b.spareOperations)
 	}
-	b.finishTransaction(txn)
+	b.finishTransaction(txn, openExplicit, openDML)
 	b.current = nil
 }
 

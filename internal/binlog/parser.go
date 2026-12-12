@@ -412,7 +412,7 @@ func applyBinlogEventMetadata(raw *RawEvent, et replication.EventType, event any
 		raw.GTID = e.GTID.String()
 	case *replication.GenericEvent:
 		if et == replication.XA_PREPARE_LOG_EVENT {
-			raw.XAXID = mariaDBXAPrepareXID(e.Data)
+			raw.XAXID, raw.XAOnePhase = mariaDBXAPrepareXID(e.Data)
 		}
 	case *replication.XIDEvent:
 		if e.XID != 0 {
@@ -468,21 +468,22 @@ func setCommitTimestamps(raw *RawEvent, original, immediate uint64) {
 	raw.ImmediateCommitTimestamp = immediate
 }
 
-func mariaDBXAPrepareXID(data []byte) string {
+func mariaDBXAPrepareXID(data []byte) (string, bool) {
 	const headerSize = 13 // one-phase byte, format ID, gtrid length, bqual length
 	if len(data) < headerSize {
-		return ""
+		return "", false
 	}
+	onePhase := data[0] != 0
 	formatID := int32(binary.LittleEndian.Uint32(data[1:5]))
 	gtridLen := uint64(binary.LittleEndian.Uint32(data[5:9]))
 	bqualLen := uint64(binary.LittleEndian.Uint32(data[9:13]))
 	payloadLen := gtridLen + bqualLen
 	if payloadLen > uint64(len(data)-headerSize) {
-		return ""
+		return "", false
 	}
 	gtridEnd := headerSize + int(gtridLen)
 	payloadEnd := headerSize + int(payloadLen)
-	return fmt.Sprintf("X'%x',X'%x',%d", data[headerSize:gtridEnd], data[gtridEnd:payloadEnd], formatID)
+	return fmt.Sprintf("X'%x',X'%x',%d", data[headerSize:gtridEnd], data[gtridEnd:payloadEnd], formatID), onePhase
 }
 
 func serverFlavor(version string) string {
@@ -599,7 +600,7 @@ func expandTransactionPayload(ev *replication.BinlogEvent, path, serverVersion s
 		if inner == nil || inner.Header == nil {
 			continue
 		}
-		out = append(out, payloadInnerRaw(inner, path, serverVersion, tableNames, schema, schemaKeys, capture, flash, redo))
+		out = append(out, payloadInnerRaw(inner, path, serverVersion, tableNames, schema, schemaKeys, capture, flash, redo, true))
 	}
 	assignPayloadWrapperFileSpan(out, wrapperStart, wrapperEnd, wrapperBytes)
 	return out, len(out) > 0
@@ -617,23 +618,24 @@ func streamTransactionPayload(payload *streamedPayload, path, serverVersion stri
 			return nil
 		}
 		emitted++
-		return emit(payloadInnerRaw(inner, path, serverVersion, tableNames, schema, schemaKeys, capture, flash, redo))
+		return emit(payloadInnerRaw(inner, path, serverVersion, tableNames, schema, schemaKeys, capture, flash, redo, false))
 	})
 	return emitted, err
 }
 
 // payloadInnerRaw builds the RawEvent of one decoded payload inner event.
-func payloadInnerRaw(inner *replication.BinlogEvent, path, serverVersion string, tableNames map[uint64]cachedTableName, schema FlashSchemaResolver, schemaKeys map[string]definitionKey, capture, flash, redo bool) RawEvent {
+// rewriteLocalTimestamps is true only for pre-decoded payloads whose inner
+// timestamps came from go-mysql's local-zone parser; walkPayload decodes in UTC.
+func payloadInnerRaw(inner *replication.BinlogEvent, path, serverVersion string, tableNames map[uint64]cachedTableName, schema FlashSchemaResolver, schemaKeys map[string]definitionKey, capture, flash, redo, rewriteLocalTimestamps bool) RawEvent {
 	raw := rawEventFromHeader(inner.Header, path, serverVersion)
 	raw.flashSchema = schema
 	raw.schemaKeys = schemaKeys
-	// go-mysql v1.14 decodes payload inners on a fresh parser, so the UTC
-	// location above never reaches them, and neither does SetRowsEventDecodeFunc.
-	// Delete both rewrites when that parser inherits the outer parser.
 	if flash || redo {
 		keepPayloadJSON(inner)
 	}
-	normalizePayloadTimestampCells(inner.Event, payloadTimestampLocation)
+	if rewriteLocalTimestamps {
+		normalizePayloadTimestampCells(inner.Event, payloadTimestampLocation)
+	}
 	applyBinlogEventMetadata(&raw, inner.Header.EventType, inner.Event, tableNames, capture, flash, redo)
 	return raw
 }

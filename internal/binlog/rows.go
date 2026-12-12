@@ -2,6 +2,7 @@
 package binlog
 
 import (
+	"bytes"
 	"encoding/hex"
 	"fmt"
 	"math"
@@ -85,14 +86,16 @@ func captureRowImages(ev *replication.RowsEvent, kind, schema, table string, res
 			NamesFileCols: mismatchFileCols,
 			NamesRowCols:  mismatchRowCols,
 		}
+		beforeSkipSet := skipSet(beforeSkips)
+		afterSkipSet := skipSet(afterSkips)
 		if beforeRow != nil {
-			img.Before = formatImage(beforeRow, skipSet(beforeSkips), labels, ev.Table, unsigned, nil)
+			img.Before = formatImage(beforeRow, beforeSkipSet, labels, ev.Table, unsigned, nil)
 		}
 		if afterRow != nil {
-			img.After = formatImage(afterRow, skipSet(afterSkips), labels, ev.Table, unsigned, img.Before)
+			img.After = formatImage(afterRow, afterSkipSet, labels, ev.Table, unsigned, img.Before)
 		}
 		if update {
-			img.Changed = changedColumns(labels, img.Before, img.After)
+			img.Changed = changedColumns(labels, beforeRow, afterRow, beforeSkipSet, afterSkipSet, img.Before, img.After)
 		}
 		images = append(images, img)
 	}
@@ -170,17 +173,52 @@ func formatImage(row []any, skips map[int]struct{}, labels []string, table *repl
 	return cells
 }
 
-func changedColumns(labels []string, before, after []model.RowCell) []string {
+func changedColumns(labels []string, beforeRow, afterRow []any, beforeSkips, afterSkips map[int]struct{}, before, after []model.RowCell) []string {
 	var changed []string
 	for i, label := range labels {
-		if i >= len(before) || i >= len(after) {
+		if _, skipped := afterSkips[i]; skipped {
 			continue
 		}
-		if before[i].Null != after[i].Null || before[i].Text != after[i].Text {
+		if i < len(before) && i < len(after) && (before[i].Null != after[i].Null || before[i].Text != after[i].Text) {
+			changed = append(changed, label)
+			continue
+		}
+		if _, skipped := beforeSkips[i]; skipped {
+			continue
+		}
+		var bVal, aVal any
+		if i < len(beforeRow) {
+			bVal = beforeRow[i]
+		}
+		if i < len(afterRow) {
+			aVal = afterRow[i]
+		}
+		if rawCellDiffers(bVal, aVal) {
 			changed = append(changed, label)
 		}
 	}
 	return changed
+}
+
+// rawCellDiffers detects changes hidden past the 64-byte display cap when the
+// bounded formatted cells matched. Exact numeric and time types are never
+// truncated, so they skip re-comparison.
+func rawCellDiffers(before, after any) bool {
+	switch b := before.(type) {
+	case string:
+		a, ok := after.(string)
+		return !ok || b != a
+	case []byte:
+		a, ok := after.([]byte)
+		return !ok || !bytes.Equal(b, a)
+	case nil, int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, float32, float64, time.Time:
+		return false
+	case fmt.Stringer:
+		a, ok := after.(fmt.Stringer)
+		return !ok || b.String() != a.String()
+	default:
+		return fmt.Sprint(before) != fmt.Sprint(after)
+	}
 }
 
 // formatCell renders one decoded binlog value.
@@ -188,6 +226,10 @@ func changedColumns(labels []string, before, after []model.RowCell) []string {
 // so an unknown type is MYSQL_TYPE_NULL, and integer width then follows the Go value.
 // unsigned nil means the binlog did not say signedness (mysqlbinlog prints both forms when they differ).
 func formatCell(value any, typ byte, unsigned *bool) model.RowCell {
+	return formatCellWithBound(value, typ, unsigned, true)
+}
+
+func formatCellWithBound(value any, typ byte, unsigned *bool, bound bool) model.RowCell {
 	if value == nil {
 		return model.RowCell{Null: true}
 	}
@@ -228,15 +270,29 @@ func formatCell(value any, typ byte, unsigned *bool) model.RowCell {
 	case float64:
 		return model.RowCell{Text: strconv.FormatFloat(typed, 'g', -1, 64)}
 	case []byte:
+		if !bound {
+			return model.RowCell{Text: fmt.Sprintf("0x%x (%d bytes)", typed, len(typed))}
+		}
 		return model.RowCell{Text: formatBlob(typed)}
 	case string:
+		if !bound {
+			return model.RowCell{Text: typed}
+		}
 		return model.RowCell{Text: boundText(typed)}
 	case time.Time:
 		return model.RowCell{Text: typed.UTC().Format("2006-01-02 15:04:05.000000")}
 	case fmt.Stringer:
-		return model.RowCell{Text: boundText(typed.String())}
+		text := typed.String()
+		if !bound {
+			return model.RowCell{Text: text}
+		}
+		return model.RowCell{Text: boundText(text)}
 	default:
-		return model.RowCell{Text: boundText(fmt.Sprint(typed))}
+		text := fmt.Sprint(typed)
+		if !bound {
+			return model.RowCell{Text: text}
+		}
+		return model.RowCell{Text: boundText(text)}
 	}
 }
 
@@ -409,7 +465,7 @@ func formatPrimaryKey(row []any, skips []int, meta pkMeta) string {
 		if i < len(meta.types) {
 			typ = meta.types[i]
 		}
-		cell := formatCell(row[idx], typ, meta.sign[i])
+		cell := formatCellWithBound(row[idx], typ, meta.sign[i], false)
 		parts[i] = meta.names[i] + "=" + formatPKText(cell)
 	}
 	return strings.Join(parts, ", ")

@@ -2,6 +2,7 @@
 package binlogviz
 
 import (
+	"encoding/binary"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"binlogviz/internal/binlog"
 	"binlogviz/internal/compare"
 
+	"github.com/go-mysql-org/go-mysql/replication"
 	"github.com/spf13/cobra"
 )
 
@@ -123,4 +125,130 @@ func TestDiscoverBinlogPathsMatchesRelayLogPrefix(t *testing.T) {
 	if len(paths) != 2 || filepath.Base(paths[0]) != "relay-bin.000001" || filepath.Base(paths[1]) != "relay-bin.000002" {
 		t.Fatalf("paths = %v, want relay-bin.000001, relay-bin.000002 in numeric order", paths)
 	}
+}
+
+func TestAnalyzeThreadIDStopPositionBetweenGTIDAndBegin(t *testing.T) {
+	forceEnglishRuntimeOutput(t)
+	fixture := mustFixturePath(t, "mysql-8.0.46-committed-duration.binlog")
+
+	// Reference run without --thread-id (all txns in this fixture belong to thread 10).
+	refOut, refErr, err := executeAnalyzeLikeMain(t, fixture, "--stop-position", "571", "--format", "json")
+	if err != nil {
+		t.Fatalf("reference run: %v\n%s", err, refErr)
+	}
+	refDoc, err := compare.DecodeReportJSON([]byte(refOut))
+	if err != nil {
+		t.Fatalf("decode ref: %v", err)
+	}
+
+	for _, tc := range []struct {
+		name  string
+		extra []string
+	}{
+		{"default", nil},
+		{"show-rows", []string{"--show-rows"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := append([]string{fixture, "--thread-id", "10", "--stop-position", "571", "--format", "json"}, tc.extra...)
+			stdout, stderr, err := executeAnalyzeLikeMain(t, args...)
+			if err != nil {
+				t.Fatalf("analyze --thread-id 10 --stop-position 571 (%s): exit=%d err=%v\nstderr=%s", tc.name, ExitCode(err), err, stderr)
+			}
+			got, err := compare.DecodeReportJSON([]byte(stdout))
+			if err != nil {
+				t.Fatalf("decode json: %v\n%s", err, stdout)
+			}
+			if got.Summary.TotalTransactions != 1 || got.Summary.TotalRows != 1 {
+				t.Fatalf("summary = %+v, want 1 txn, 1 row", got.Summary)
+			}
+			if got.Summary.TotalEvents != refDoc.Summary.TotalEvents {
+				t.Fatalf("TotalEvents=%d, want %d matching reference", got.Summary.TotalEvents, refDoc.Summary.TotalEvents)
+			}
+			if got.Selection == nil || got.Selection.EffectiveStopPosition == nil || *got.Selection.EffectiveStopPosition != 571 {
+				t.Fatalf("selection = %+v, want effective_stop_position=571", got.Selection)
+			}
+		})
+	}
+
+	// Non-matching thread exits 2 (no data), never 5 (corrupt).
+	_, _, err = executeAnalyzeLikeMain(t, fixture, "--thread-id", "999", "--stop-position", "571", "--format", "json")
+	if ExitCode(err) != 2 {
+		t.Fatalf("non-matching thread exit = %d (%v), want 2", ExitCode(err), err)
+	}
+}
+
+func TestAnalyzeThreadIDExcludedOpenGroupDoesNotLeakDiagnostics(t *testing.T) {
+	forceEnglishRuntimeOutput(t)
+	committed := mustFixturePath(t, "mysql-8.0.46-committed-duration.binlog")
+	openPrefix := writeOpenBeginEOFPrefix(t, mustFixturePath(t, "mysql-8.0.46-open-begin-dml.binlog"))
+
+	stdout, stderr, err := executeAnalyzeLikeMain(t, "--format", "json", "--thread-id", "10", committed, openPrefix)
+	if err != nil {
+		t.Fatalf("analyze --thread-id 10: %v\n%s", err, stderr)
+	}
+	var decoded struct {
+		Summary struct {
+			TotalTransactions int `json:"total_transactions"`
+		} `json:"summary"`
+		Diagnostics struct {
+			OpenExplicitGroups int   `json:"open_explicit_groups"`
+			OpenDMLGroups      []any `json:"open_dml_groups"`
+			Findings           []struct {
+				Kind string `json:"kind"`
+			} `json:"findings"`
+		} `json:"diagnostics"`
+		Alerts []struct {
+			Type string `json:"type"`
+		} `json:"alerts"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &decoded); err != nil {
+		t.Fatalf("unmarshal json: %v\n%s", err, stdout)
+	}
+	if decoded.Summary.TotalTransactions != 2 {
+		t.Fatalf("total_transactions=%d, want 2", decoded.Summary.TotalTransactions)
+	}
+	if decoded.Diagnostics.OpenExplicitGroups != 0 || len(decoded.Diagnostics.OpenDMLGroups) != 0 {
+		t.Fatalf("excluded thread leaked open groups: count=%d dml=%+v", decoded.Diagnostics.OpenExplicitGroups, decoded.Diagnostics.OpenDMLGroups)
+	}
+	for _, alert := range decoded.Alerts {
+		if alert.Type == "open_dml_group" {
+			t.Fatalf("excluded thread leaked open_dml_group alert: %s", stdout)
+		}
+	}
+	for _, finding := range decoded.Diagnostics.Findings {
+		if finding.Kind == "open_dml_group" {
+			t.Fatalf("excluded thread leaked open_dml_group finding: %s", stdout)
+		}
+	}
+}
+
+func writeOpenBeginEOFPrefix(t *testing.T, src string) string {
+	t.Helper()
+	data, err := os.ReadFile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pos, gtids, cut := 4, 0, 0
+	for pos+19 <= len(data) {
+		size := int(binary.LittleEndian.Uint32(data[pos+9 : pos+13]))
+		if size < 19 || pos+size > len(data) {
+			t.Fatalf("bad event size %d at %d", size, pos)
+		}
+		if replication.EventType(data[pos+4]) == replication.GTID_EVENT {
+			gtids++
+			if gtids == 2 {
+				cut = pos
+				break
+			}
+		}
+		pos += size
+	}
+	if cut == 0 {
+		t.Fatal("fixture missing second GTID boundary")
+	}
+	dst := filepath.Join(t.TempDir(), "open-begin-eof.binlog")
+	if err := os.WriteFile(dst, data[:cut], 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return dst
 }

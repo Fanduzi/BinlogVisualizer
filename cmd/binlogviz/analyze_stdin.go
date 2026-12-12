@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"golang.org/x/term"
 
@@ -185,6 +186,24 @@ func aliasAnalysisPaths(result *model.AnalysisResult, aliases map[string]string)
 		group.BinlogPathStart = aliasPath(group.BinlogPathStart, aliases)
 		group.BinlogPathEnd = aliasPath(group.BinlogPathEnd, aliases)
 	}
+	if result.Diagnostics.ApplyDelay != nil {
+		for i := range result.Diagnostics.ApplyDelay.Transactions {
+			txn := &result.Diagnostics.ApplyDelay.Transactions[i]
+			txn.TxnStartPath = aliasPath(txn.TxnStartPath, aliases)
+		}
+	}
+	for i := range result.Diagnostics.Findings {
+		finding := &result.Diagnostics.Findings[i]
+		finding.Message = aliasText(finding.Message, aliases)
+		for j := range finding.EvidenceRefs {
+			finding.EvidenceRefs[j] = aliasText(finding.EvidenceRefs[j], aliases)
+		}
+	}
+	for i := range result.HotRows.Rows {
+		row := &result.HotRows.Rows[i]
+		row.FirstFile = aliasPath(row.FirstFile, aliases)
+		row.LastFile = aliasPath(row.LastFile, aliases)
+	}
 	for i := range result.Diagnostics.FileCoverage.Selected {
 		item := &result.Diagnostics.FileCoverage.Selected[i]
 		item.BinlogPath = aliasPath(item.BinlogPath, aliases)
@@ -206,11 +225,12 @@ func aliasTxnSlice(txns []model.Transaction, aliases map[string]string) {
 }
 
 func aliasTxn(txn *model.Transaction, aliases map[string]string) {
-	if aliasedToStdin(txn.BinlogPathStart, aliases) || aliasedToStdin(txn.BinlogPathEnd, aliases) {
+	if aliasedToStdin(txn.BinlogPathStart, aliases) || aliasedToStdin(txn.BinlogPathEnd, aliases) || aliasedToStdin(txn.TxnStartPath, aliases) {
 		txn.StdinInput = true
 	}
 	txn.BinlogPathStart = aliasPath(txn.BinlogPathStart, aliases)
 	txn.BinlogPathEnd = aliasPath(txn.BinlogPathEnd, aliases)
+	txn.TxnStartPath = aliasPath(txn.TxnStartPath, aliases)
 	if txn.FullReplaySpan != nil {
 		if aliasedToStdin(txn.FullReplaySpan.BinlogPathStart, aliases) || aliasedToStdin(txn.FullReplaySpan.BinlogPathEnd, aliases) {
 			txn.StdinInput = true
@@ -227,10 +247,23 @@ func aliasedToStdin(path string, aliases map[string]string) bool {
 
 func aliasAlerts(alerts []model.Alert, aliases map[string]string) {
 	for i := range alerts {
+		alerts[i].Message = aliasText(alerts[i].Message, aliases)
 		if aliasAlertDetails(alerts[i].Details, aliases) {
 			alerts[i].Details["replay_available"] = false
 		}
 	}
+}
+
+func aliasText(text string, aliases map[string]string) string {
+	if text == "" || len(aliases) == 0 {
+		return text
+	}
+	for raw, aliased := range aliases {
+		if raw != "" && strings.Contains(text, raw) {
+			text = strings.ReplaceAll(text, raw, aliased)
+		}
+	}
+	return text
 }
 
 func aliasAlertDetails(details map[string]any, aliases map[string]string) bool {

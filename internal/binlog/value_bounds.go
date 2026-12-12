@@ -9,6 +9,7 @@ import (
 	"io"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/go-mysql-org/go-mysql/mysql"
 	"github.com/go-mysql-org/go-mysql/replication"
@@ -403,6 +404,7 @@ func walkPayload(ev *replication.TransactionPayloadEvent, limit uint64, hasDecla
 	stream := &payloadStream{r: decoder, left: limit}
 
 	vp := replication.NewBinlogParser()
+	vp.SetTimestampStringLocation(time.UTC)
 	fault := &rowsFault{}
 	vp.SetRowsEventDecodeFunc(boundedRowsDecode(func(re *replication.RowsEvent, data []byte) error {
 		return re.Decode(data)

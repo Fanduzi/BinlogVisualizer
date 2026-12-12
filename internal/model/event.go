@@ -13,6 +13,7 @@ type NormalizedEvent struct {
 	EventType     string
 	TxnKey        string
 	XAXID         string
+	XAOnePhase    bool
 	ServerID      uint32
 	ServerVersion string
 	ServerFlavor  string

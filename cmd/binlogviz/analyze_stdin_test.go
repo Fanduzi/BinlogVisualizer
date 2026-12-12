@@ -317,6 +317,84 @@ func TestAnalyzeStdinReplayDoesNotInventAPath(t *testing.T) {
 	}
 }
 
+func TestAnalyzeStdinAliasesApplyDelayAndOpenGroupMessages(t *testing.T) {
+	forceEnglishRuntimeOutput(t)
+
+	// 1. Replica apply delay transactions must alias txn_start_file to "stdin".
+	applyData, err := os.ReadFile(mustFixturePath(t, "mysql-8.0.46-replica-apply.binlog"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	feedStdin(t, applyData)
+	stdout, stderr, err := executeAnalyzeLikeMain(t, "--format", "json", "-")
+	if err != nil {
+		t.Fatalf("stdin replica apply: %v\n%s", err, stderr)
+	}
+	if strings.Contains(stdout, "binlogviz-stdin-") || strings.Contains(stdout, "/stdin") {
+		t.Fatalf("replica apply json leaked spool path:\n%s", stdout)
+	}
+	var applyDoc struct {
+		ReplicaApplyDelay *struct {
+			Transactions []struct {
+				TxnStartFile string `json:"txn_start_file"`
+			} `json:"transactions"`
+		} `json:"replica_apply_delay"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &applyDoc); err != nil {
+		t.Fatalf("unmarshal apply delay: %v", err)
+	}
+	if applyDoc.ReplicaApplyDelay == nil || len(applyDoc.ReplicaApplyDelay.Transactions) == 0 {
+		t.Fatalf("expected replica_apply_delay transactions:\n%s", stdout)
+	}
+	for i, txn := range applyDoc.ReplicaApplyDelay.Transactions {
+		if txn.TxnStartFile != "stdin" {
+			t.Fatalf("replica_apply_delay.transactions[%d].txn_start_file = %q, want stdin", i, txn.TxnStartFile)
+		}
+	}
+
+	// 2. Open-group alert and finding messages must alias the spool path to "stdin".
+	openPrefixPath := writeOpenBeginEOFPrefix(t, mustFixturePath(t, "mysql-8.0.46-open-begin-dml.binlog"))
+	openData, err := os.ReadFile(openPrefixPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	feedStdin(t, openData)
+	openOut, openErr, err := executeAnalyzeLikeMain(t, "--format", "json", "-")
+	if err != nil {
+		t.Fatalf("stdin open group: %v\n%s", err, openErr)
+	}
+	if strings.Contains(openOut, "binlogviz-stdin-") || strings.Contains(openOut, "/stdin") {
+		t.Fatalf("open group json leaked spool path:\n%s", openOut)
+	}
+	var openDoc struct {
+		Alerts []struct {
+			Type    string `json:"type"`
+			Message string `json:"message"`
+		} `json:"alerts"`
+		Diagnostics struct {
+			OpenDMLGroups []struct {
+				BinlogFileStart string `json:"binlog_file_start"`
+			} `json:"open_dml_groups"`
+			Findings []struct {
+				Kind    string `json:"kind"`
+				Message string `json:"message"`
+			} `json:"findings"`
+		} `json:"diagnostics"`
+	}
+	if err := json.Unmarshal([]byte(openOut), &openDoc); err != nil {
+		t.Fatalf("unmarshal open group: %v", err)
+	}
+	if len(openDoc.Diagnostics.OpenDMLGroups) != 1 || openDoc.Diagnostics.OpenDMLGroups[0].BinlogFileStart != "stdin" {
+		t.Fatalf("open_dml_groups = %+v", openDoc.Diagnostics.OpenDMLGroups)
+	}
+	if len(openDoc.Alerts) == 0 || !strings.Contains(openDoc.Alerts[0].Message, "stdin:") {
+		t.Fatalf("open group alert message = %+v, want stdin:", openDoc.Alerts)
+	}
+	if len(openDoc.Diagnostics.Findings) == 0 || !strings.Contains(openDoc.Diagnostics.Findings[0].Message, "stdin:") {
+		t.Fatalf("open group finding message = %+v, want stdin:", openDoc.Diagnostics.Findings)
+	}
+}
+
 func feedStdin(t *testing.T, data []byte) {
 	t.Helper()
 	r, w, err := os.Pipe()

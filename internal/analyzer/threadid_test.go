@@ -308,3 +308,109 @@ func TestAnalyzerThreadIDSelectorFailsOnLateAttributionDisagreement(t *testing.T
 		t.Fatalf("err = %v, want thread-id disagreement failure", err)
 	}
 }
+
+func TestAnalyzerThreadIDStopPositionBetweenGTIDAndBegin(t *testing.T) {
+	const sid = "24bc7850-2c16-11e6-a073-0242ac110002"
+	base := time.Date(2026, 11, 2, 13, 30, 0, 0, time.UTC)
+	events := []model.NormalizedEvent{
+		{Timestamp: base, EventType: "GTID", GTID: sid + ":1", PositionStart: 197, PositionEnd: 276, ServerFlavor: "mysql"},
+		{Timestamp: base, EventType: "BEGIN", ThreadID: 10, PositionStart: 276, PositionEnd: 350, ServerFlavor: "mysql"},
+		{Timestamp: base, EventType: "ROWS", Schema: "shop", Table: "orders", Operation: "INSERT", RowCount: 1, PositionStart: 350, PositionEnd: 420, ServerFlavor: "mysql"},
+		{Timestamp: base, EventType: "XID", PositionStart: 420, PositionEnd: 492, ServerFlavor: "mysql"},
+		// Second group's GTID sits inside [492,571), while BEGIN starts at 571.
+		{Timestamp: base.Add(time.Second), EventType: "GTID", GTID: sid + ":2", PositionStart: 492, PositionEnd: 571, ServerFlavor: "mysql"},
+		{Timestamp: base.Add(time.Second), EventType: "BEGIN", ThreadID: 10, PositionStart: 571, PositionEnd: 650, ServerFlavor: "mysql"},
+		{Timestamp: base.Add(time.Second), EventType: "ROWS", Schema: "shop", Table: "orders", Operation: "INSERT", RowCount: 1, PositionStart: 650, PositionEnd: 720, ServerFlavor: "mysql"},
+		{Timestamp: base.Add(time.Second), EventType: "XID", PositionStart: 720, PositionEnd: 790, ServerFlavor: "mysql"},
+	}
+
+	stop := int64(571)
+	sel, err := ParseGTIDSelector([]string{sid + ":1-2"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Matching thread resolves the held GTID, flushes only in-window events,
+	// and updates GTID retention before matched-set accounting.
+	opts := DefaultOptions()
+	opts.StopPosition = &stop
+	opts.ThreadIDs = []uint32{10}
+	opts.GTIDSelector = sel
+	got, err := New(opts).Analyze(events)
+	if err != nil {
+		t.Fatalf("matching thread failed: %v", err)
+	}
+	if got.Summary.TotalTransactions != 1 || got.Summary.TotalRows != 1 || got.Summary.TotalEvents != 5 {
+		t.Fatalf("summary = %+v, want 1 txn, 1 row, 5 events (txn-1 + held GTID)", got.Summary)
+	}
+	if got.Selection == nil || got.Selection.MatchedTransactions == nil || *got.Selection.MatchedTransactions != 2 {
+		t.Fatalf("matched transactions = %+v, want 2", got.Selection)
+	}
+	if got.Selection.EffectiveStopPosition == nil || *got.Selection.EffectiveStopPosition != 571 {
+		t.Fatalf("effective stop = %+v, want 571", got.Selection.EffectiveStopPosition)
+	}
+
+	// Non-matching thread drops the held GTID without raising a drift error and
+	// does not count the excluded group in matched GTIDs.
+	opts.ThreadIDs = []uint32{99}
+	empty, err := New(opts).Analyze(events)
+	if err != nil {
+		t.Fatalf("non-matching thread failed: %v", err)
+	}
+	if empty.Summary.TotalEvents != 0 || empty.Summary.TotalTransactions != 0 {
+		t.Fatalf("non-matching summary = %+v, want zero", empty.Summary)
+	}
+	if empty.Selection == nil || empty.Selection.MatchedTransactions == nil || *empty.Selection.MatchedTransactions != 0 {
+		t.Fatalf("non-matching matched transactions = %+v, want 0", empty.Selection)
+	}
+}
+
+func TestAnalyzerThreadIDExcludesOpenGroupDiagnosticsAndAlerts(t *testing.T) {
+	const sid = "24bc7850-2c16-11e6-a073-0242ac110002"
+	base := time.Date(2026, 11, 2, 14, 0, 0, 0, time.UTC)
+	events := append(threadTxn(base, sid+":1", 10, 1),
+		// Unclosed explicit BEGIN+DML group from excluded thread 12 at EOF.
+		model.NormalizedEvent{Timestamp: base.Add(5 * time.Second), EventType: "GTID", GTID: sid + ":2", ServerFlavor: "mysql", BinlogPath: "bin.000001", PositionStart: 100, PositionEnd: 150},
+		model.NormalizedEvent{Timestamp: base.Add(6 * time.Second), EventType: "BEGIN", ThreadID: 12, ServerFlavor: "mysql", BinlogPath: "bin.000001", PositionStart: 150, PositionEnd: 200},
+		model.NormalizedEvent{Timestamp: base.Add(7 * time.Second), EventType: "ROWS", Schema: "shop", Table: "orders", Operation: "INSERT", RowCount: 2, ServerFlavor: "mysql", BinlogPath: "bin.000001", PositionStart: 200, PositionEnd: 300},
+	)
+
+	opts := DefaultOptions()
+	opts.ThreadIDs = []uint32{10}
+	excluded, err := New(opts).Analyze(events)
+	if err != nil {
+		t.Fatalf("excluded thread analyze: %v", err)
+	}
+	if excluded.Diagnostics.OpenExplicitGroups != 0 || len(excluded.Diagnostics.OpenDMLGroups) != 0 {
+		t.Fatalf("excluded thread leaked open groups: count=%d dml=%+v", excluded.Diagnostics.OpenExplicitGroups, excluded.Diagnostics.OpenDMLGroups)
+	}
+	for _, alert := range excluded.Alerts {
+		if alert.Type == "open_dml_group" {
+			t.Fatalf("excluded thread leaked open_dml_group alert: %+v", alert)
+		}
+	}
+	for _, finding := range excluded.Diagnostics.Findings {
+		if finding.Kind == "open_dml_group" {
+			t.Fatalf("excluded thread leaked open_dml_group finding: %+v", finding)
+		}
+	}
+
+	// Selecting thread 12 keeps its open-group count, evidence, alert, and finding.
+	opts.ThreadIDs = []uint32{12}
+	included, err := New(opts).Analyze(events)
+	if err != nil {
+		t.Fatalf("included thread analyze: %v", err)
+	}
+	if included.Diagnostics.OpenExplicitGroups != 1 || len(included.Diagnostics.OpenDMLGroups) != 1 {
+		t.Fatalf("included thread missing open groups: count=%d dml=%+v", included.Diagnostics.OpenExplicitGroups, included.Diagnostics.OpenDMLGroups)
+	}
+	hasAlert := false
+	for _, alert := range included.Alerts {
+		if alert.Type == "open_dml_group" {
+			hasAlert = true
+		}
+	}
+	if !hasAlert {
+		t.Fatalf("included thread missing open_dml_group alert: %+v", included.Alerts)
+	}
+}

@@ -163,12 +163,71 @@ func (a *Analyzer) flushThreadHeld(g *threadGroup) error {
 	return nil
 }
 
+// resolvePendingThreadGroup resolves a still-pending GTID-only slot when
+// attribution lands on an outside-window event (for example BEGIN after
+// --stop-position). Already-decided slots keep their recorded decision so the
+// finalized drift check still catches late disagreement.
+func (a *Analyzer) resolvePendingThreadGroup(key string) error {
+	g := a.threadGroups[key]
+	if g == nil || g.decided {
+		return nil
+	}
+	tid, ok := a.txnBuilder.groupThreadID(key)
+	if !ok || tid == 0 {
+		return nil
+	}
+	g.decided = true
+	g.tid = tid
+	_, g.matched = a.threadIDSet[tid]
+	if !g.matched {
+		g.held = nil
+		return nil
+	}
+	return a.flushPendingThreadHeld(key, g)
+}
+
+// resolveFinalizedPendingThread resolves a still-pending GTID-only slot at
+// transaction drain using the finalized group's merged thread id. It runs
+// before matched-GTID accounting so retained held events update group.retained.
+func (a *Analyzer) resolveFinalizedPendingThread(txn model.Transaction, g *threadGroup) error {
+	if g == nil || g.decided {
+		return nil
+	}
+	g.decided = true
+	g.tid = txn.ThreadID
+	if txn.ThreadID == 0 || a.threadIDSet == nil {
+		g.held = nil
+		return nil
+	}
+	_, g.matched = a.threadIDSet[txn.ThreadID]
+	if !g.matched {
+		g.held = nil
+		return nil
+	}
+	return a.flushPendingThreadHeld(txn.TxnKey, g)
+}
+
+func (a *Analyzer) flushPendingThreadHeld(key string, g *threadGroup) error {
+	if len(g.held) == 0 {
+		return nil
+	}
+	if err := a.flushThreadHeld(g); err != nil {
+		return err
+	}
+	if a.opts.HasGTIDSelectors() {
+		if group := a.gtidGroups[key]; group != nil && group.matched {
+			group.retained = true
+		}
+	}
+	return nil
+}
+
 // threadKeepsFinalized applies the selector to a completed transaction's
 // merged thread id. A group decided-undecidable at stream time whose merge
 // later gains an id — rows preceding every QUERY, which no valid producer
 // emits — disagrees with the preselection and fails rather than mis-selecting.
 func (a *Analyzer) threadKeepsFinalized(txn model.Transaction, g *threadGroup) (bool, error) {
-	if g != nil && g.tid != txn.ThreadID {
+	if g != nil && g.decided && g.tid != txn.ThreadID {
 		return false, fmt.Errorf("cannot apply --thread-id: transaction %s was filtered as thread_id %d but closed as thread_id %d", txn.TxnKey, g.tid, txn.ThreadID)
 	}
 	if txn.ThreadID == 0 || a.threadIDSet == nil {

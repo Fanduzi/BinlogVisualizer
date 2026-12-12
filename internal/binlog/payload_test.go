@@ -2,12 +2,17 @@
 package binlog
 
 import (
+	"encoding/binary"
+	"hash/crc32"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/go-mysql-org/go-mysql/mysql"
 	"github.com/go-mysql-org/go-mysql/replication"
+	"github.com/klauspost/compress/zstd"
 )
 
 func TestExpandTransactionPayloadUsesWrapperSpanNotUncompressedLogPos(t *testing.T) {
@@ -344,4 +349,135 @@ func countNormalizedRowOps(t *testing.T, raws []RawEvent) (inserts, updates, del
 		}
 	}
 	return inserts, updates, deletes
+}
+
+func TestCompressedPayloadTimestampDSTFallback(t *testing.T) {
+	path := buildDSTPayloadBinlog(t)
+	for _, tz := range []string{"UTC", "America/New_York"} {
+		t.Run(tz, func(t *testing.T) {
+			cmd := exec.Command(os.Args[0], "-test.run=^TestCompressedPayloadTimestampDSTFallbackChild$")
+			cmd.Env = append(os.Environ(),
+				"BINLOGVIZ_DST_CHILD_PATH="+path,
+				"TZ="+tz,
+			)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("TZ=%s failed: %v\n%s", tz, err, out)
+			}
+		})
+	}
+}
+
+func TestCompressedPayloadTimestampDSTFallbackChild(t *testing.T) {
+	path := os.Getenv("BINLOGVIZ_DST_CHILD_PATH")
+	if path == "" {
+		t.Skip("helper invoked by TestCompressedPayloadTimestampDSTFallback")
+	}
+	p := NewParser()
+	p.(RowImageParser).SetCaptureRowImages(true)
+	var timestamps []string
+	if err := p.ParseFiles([]string{path}, func(raw RawEvent) error {
+		for _, img := range raw.RowImages {
+			if len(img.After) >= 2 {
+				timestamps = append(timestamps, img.After[1].Text)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("ParseFiles: %v", err)
+	}
+	want := []string{"2026-11-01 05:30:00", "2026-11-01 06:30:00"}
+	if len(timestamps) != len(want) || timestamps[0] != want[0] || timestamps[1] != want[1] {
+		t.Fatalf("TZ=%s timestamps = %v, want %v", os.Getenv("TZ"), timestamps, want)
+	}
+}
+
+func buildDSTPayloadBinlog(t *testing.T) string {
+	t.Helper()
+	src := filepath.Join("testdata", "mysql80_transaction_payload.binlog")
+	data, err := os.ReadFile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fdeLen := int(binary.LittleEndian.Uint32(data[4+eventSizeOffset:]))
+	fde := append([]byte(nil), data[4:4+fdeLen]...)
+
+	// Build TABLE_MAP_EVENT: (INT, TIMESTAMP2(0)) with table_id=100.
+	tmBody := make([]byte, 0, 64)
+	tmBody = append(tmBody, 100, 0, 0, 0, 0, 0) // 6-byte table_id
+	tmBody = append(tmBody, 0, 0)               // flags
+	tmBody = append(tmBody, byte(len("shop")))
+	tmBody = append(tmBody, "shop"...)
+	tmBody = append(tmBody, 0)
+	tmBody = append(tmBody, byte(len("dst_events")))
+	tmBody = append(tmBody, "dst_events"...)
+	tmBody = append(tmBody, 0)
+	tmBody = append(tmBody, 2) // column count
+	tmBody = append(tmBody, mysql.MYSQL_TYPE_LONG, mysql.MYSQL_TYPE_TIMESTAMP2)
+	tmBody = append(tmBody, 1, 0) // metadata length=1, fsp=0
+	tmBody = append(tmBody, 0x00) // null bitmap
+	tmFrame := makeUnchecksummedEvent(1793514600, replication.TABLE_MAP_EVENT, tmBody)
+
+	// Build WRITE_ROWS_EVENTv2 with two distinct UTC instants that share
+	// wall clock 2026-11-01 01:30:00 in America/New_York:
+	// 2026-11-01 05:30:00Z (EDT) and 2026-11-01 06:30:00Z (EST).
+	t1 := uint32(time.Date(2026, 11, 1, 5, 30, 0, 0, time.UTC).Unix())
+	t2 := uint32(time.Date(2026, 11, 1, 6, 30, 0, 0, time.UTC).Unix())
+	wrBody := make([]byte, 0, 64)
+	wrBody = append(wrBody, 100, 0, 0, 0, 0, 0) // table_id
+	wrBody = append(wrBody, 1, 0)               // STMT_END_F
+	wrBody = append(wrBody, 2, 0)               // extra_data_length=2
+	wrBody = append(wrBody, 2)                  // column count
+	wrBody = append(wrBody, 0x03)               // present bitmap
+	wrBody = append(wrBody, 0x00)               // row 1 null bitmap
+	wrBody = binary.LittleEndian.AppendUint32(wrBody, 1)
+	wrBody = binary.BigEndian.AppendUint32(wrBody, t1)
+	wrBody = append(wrBody, 0x00) // row 2 null bitmap
+	wrBody = binary.LittleEndian.AppendUint32(wrBody, 2)
+	wrBody = binary.BigEndian.AppendUint32(wrBody, t2)
+	wrFrame := makeUnchecksummedEvent(t2, replication.WRITE_ROWS_EVENTv2, wrBody)
+
+	plain := append(tmFrame, wrFrame...)
+	zw, err := zstd.NewWriter(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	compressed := zw.EncodeAll(plain, nil)
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	payload := []byte{2, 1, 0}
+	payload = appendOTW(payload, 3, uint64(len(plain)))
+	payload = appendOTW(payload, 1, uint64(len(compressed)))
+	payload = append(payload, 0)
+	payload = append(payload, compressed...)
+
+	header := make([]byte, replication.EventHeaderSize)
+	binary.LittleEndian.PutUint32(header[0:4], t2)
+	header[4] = byte(replication.TRANSACTION_PAYLOAD_EVENT)
+	binary.LittleEndian.PutUint32(header[5:9], 1)
+	eventSize := replication.EventHeaderSize + len(payload) + replication.BinlogChecksumLength
+	binary.LittleEndian.PutUint32(header[9:13], uint32(eventSize))
+	binary.LittleEndian.PutUint32(header[13:17], uint32(4+len(fde)+eventSize))
+	event := append(header, payload...)
+	var crc [4]byte
+	binary.LittleEndian.PutUint32(crc[:], crc32.ChecksumIEEE(event))
+	event = append(event, crc[:]...)
+
+	out := append(append([]byte{}, replication.BinLogFileHeader...), fde...)
+	out = append(out, event...)
+	path := filepath.Join(t.TempDir(), "dst-payload.binlog")
+	if err := os.WriteFile(path, out, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func makeUnchecksummedEvent(ts uint32, kind replication.EventType, body []byte) []byte {
+	header := make([]byte, replication.EventHeaderSize)
+	binary.LittleEndian.PutUint32(header[0:4], ts)
+	header[4] = byte(kind)
+	binary.LittleEndian.PutUint32(header[5:9], 1)
+	binary.LittleEndian.PutUint32(header[9:13], uint32(replication.EventHeaderSize+len(body)))
+	return append(header, body...)
 }

@@ -504,10 +504,28 @@ var fingerprintRawSeed = maphash.MakeSeed()
 // mappedSQL reads a mapped statement in place. Its raw cache must be used
 // only while the mapping is live. The normalized template owns its bytes.
 func (m *fingerprintMemo) mappedSQL(raw []byte) string {
+	raw = boundMappedSQLBytes(raw)
 	if len(raw) == 0 {
 		return ""
 	}
 	return FingerprintSQL(unsafe.String(unsafe.SliceData(raw), len(raw)), m)
+}
+
+// boundMappedSQLBytes applies the same UTF-8-safe MaxStoredSQLBytes prefix
+// used by normalization so mapped and string modes fingerprint identical text.
+func boundMappedSQLBytes(raw []byte) []byte {
+	if len(raw) <= model.MaxStoredSQLBytes {
+		return raw
+	}
+	truncated := raw[:model.MaxStoredSQLBytes]
+	for len(truncated) > 0 && !utf8.Valid(truncated) {
+		_, size := utf8.DecodeLastRune(truncated)
+		if size <= 0 {
+			return nil
+		}
+		truncated = truncated[:len(truncated)-size]
+	}
+	return truncated
 }
 
 func (m *fingerprintMemo) intern(out []byte) string {
@@ -587,11 +605,11 @@ type stmtSource struct {
 
 func (s stmtSource) summary() string {
 	if s.sql == "" && s.raw != nil {
-		qc := model.NewQueryContext(string(s.raw))
-		if qc == nil {
-			return ""
+		orig := s.originalBytes
+		if orig < len(s.raw) {
+			orig = len(s.raw)
 		}
-		return model.FormatQuerySummary(qc.SQL, qc.OriginalBytes)
+		return model.FormatQuerySummary(string(boundMappedSQLBytes(s.raw)), orig)
 	}
 	return model.FormatQuerySummary(s.sql, s.originalBytes)
 }
@@ -615,9 +633,11 @@ func (b *TransactionBuilder) openStatement() {
 	t.stmtSources = append(t.stmtSources, stmtSource{sql: t.querySQL, raw: t.rawSQL, originalBytes: t.queryOriginalBytes})
 }
 
-func (b *TransactionBuilder) finishTransaction(txn model.Transaction) {
+func (b *TransactionBuilder) finishTransaction(txn model.Transaction, openExplicit bool, openDML *model.OpenDMLGroup) {
 	txn.RetainedStatements = b.current.stmts
 	d := b.current.details()
+	d.openExplicit = openExplicit
+	d.openDML = openDML
 	if b.streaming {
 		b.pending = append(b.pending, d)
 	} else {
