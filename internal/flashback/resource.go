@@ -66,7 +66,10 @@ func (a *Planner) overBudget(extra int64) error {
 	}
 	var row int64
 	if a.flashSpill != nil {
-		row = a.flashSpill.size
+		row += a.flashSpill.size
+	}
+	if a.reviewDropSpill != nil {
+		row += a.reviewDropSpill.size
 	}
 	used := row + extra
 	if used > a.spillLimit {

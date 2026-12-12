@@ -153,3 +153,53 @@ func TestSchemaCatalogRefusedReasons(t *testing.T) {
 		t.Fatalf("readable table: %+v", res)
 	}
 }
+
+func TestSchemaCatalogConditionalCreate(t *testing.T) {
+	// 1. Existing known definition (from schema file or earlier CREATE) is retained.
+	c := New("")
+	c.LoadFile("CREATE TABLE s.t (id INT PRIMARY KEY, v INT DEFAULT 0);")
+	c.ObserveDDL("s", "CREATE TABLE IF NOT EXISTS s.t (id INT PRIMARY KEY, v INT GENERATED ALWAYS AS (id+1) STORED)")
+	res := c.Resolve("s", "t")
+	if res.Kind != Exact || len(mysqlexpr.GeneratedNameSet(res.Cols)) != 0 {
+		t.Fatalf("known file def overwritten: %+v", res)
+	}
+
+	c2 := New("")
+	c2.ObserveDDL("s", "CREATE TABLE s.t (id INT PRIMARY KEY, v INT DEFAULT 0)")
+	c2.ObserveDDL("s", "CREATE TABLE IF NOT EXISTS s.t (id INT PRIMARY KEY, v INT GENERATED ALWAYS AS (id+1) STORED)")
+	res = c2.Resolve("s", "t")
+	if res.Kind != Exact || len(mysqlexpr.GeneratedNameSet(res.Cols)) != 0 {
+		t.Fatalf("known binlog def overwritten: %+v", res)
+	}
+
+	// 2. Prior table map proves existence: conditional CREATE is a no-op.
+	c3 := New("")
+	c3.ObserveTable("s", "t")
+	c3.ObserveDDL("s", "CREATE TABLE IF NOT EXISTS s.t (id INT PRIMARY KEY, v INT GENERATED ALWAYS AS (id+1) STORED)")
+	if res = c3.Resolve("s", "t"); res.Kind != Missing {
+		t.Fatalf("live table must ignore conditional CREATE: %+v", res)
+	}
+
+	// 3. Unknown prior existence + generated columns: refused.
+	c4 := New("")
+	c4.ObserveDDL("s", "CREATE TABLE IF NOT EXISTS s.t (id INT PRIMARY KEY, v INT GENERATED ALWAYS AS (id+1) STORED)")
+	if res = c4.Resolve("s", "t"); res.Kind != Refused || res.Reason != ConditionalCreate {
+		t.Fatalf("unknown existence with generated col must refuse: %+v", res)
+	}
+
+	// 4. Unknown prior existence + no generated columns: uncorroborated, left Missing.
+	c5 := New("")
+	c5.ObserveDDL("s", "CREATE TABLE IF NOT EXISTS s.t (id INT PRIMARY KEY, v INT)")
+	if res = c5.Resolve("s", "t"); res.Kind != Missing {
+		t.Fatalf("unknown existence without generated col must stay Missing: %+v", res)
+	}
+
+	// 5. DROP TABLE proves absence: subsequent CREATE TABLE IF NOT EXISTS is trusted.
+	c6 := New("")
+	c6.ObserveDDL("s", "DROP TABLE IF EXISTS s.t")
+	c6.ObserveDDL("s", "CREATE TABLE IF NOT EXISTS s.t (id INT PRIMARY KEY, v INT GENERATED ALWAYS AS (id+1) STORED)")
+	res = c6.Resolve("s", "t")
+	if res.Kind != Exact || len(mysqlexpr.GeneratedNameSet(res.Cols)) != 1 {
+		t.Fatalf("post-DROP conditional CREATE should install: %+v", res)
+	}
+}

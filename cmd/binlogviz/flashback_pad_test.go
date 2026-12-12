@@ -243,7 +243,7 @@ func writePadUndoScript(t *testing.T, tables []string) string {
 	g := guard.New(nil)
 	err := g.Write(&b, func(emit func(guard.Piece) error) error {
 		for i, stmt := range []string{
-			"SET @binlogviz_saved_mode = @@SESSION.sql_mode, SESSION sql_mode = REPLACE(REPLACE(@@SESSION.sql_mode, 'PAD_CHAR_TO_FULL_LENGTH', ''), 'NO_BACKSLASH_ESCAPES', '')",
+			"SET @binlogviz_saved_mode = @@SESSION.sql_mode, SESSION sql_mode = CONCAT_WS(',', NULLIF(TRIM(BOTH ',' FROM REPLACE(REPLACE(@@SESSION.sql_mode, 'PAD_CHAR_TO_FULL_LENGTH', ''), 'NO_BACKSLASH_ESCAPES', '')), ''), 'NO_AUTO_VALUE_ON_ZERO')",
 			"SET NAMES utf8mb4",
 			"SET time_zone = '+00:00'",
 			"SET @binlogviz_bad = NULL",

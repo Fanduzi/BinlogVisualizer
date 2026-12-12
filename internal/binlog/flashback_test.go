@@ -486,6 +486,31 @@ func TestCaptureZeroDateMarksRow(t *testing.T) {
 	}
 }
 
+func TestCapturePartialImageExtractsPrimaryKeyForConflicts(t *testing.T) {
+	table := flashTable(t,
+		[]byte{mysql.MYSQL_TYPE_LONG, mysql.MYSQL_TYPE_LONG, mysql.MYSQL_TYPE_LONG},
+		[][]byte{[]byte("a"), []byte("b"), []byte("n")},
+		[]uint64{0, 1},
+		0x00,
+		45,
+	)
+	rows := captureFlashbackRows(&replication.RowsEvent{
+		ColumnCount:    3,
+		Table:          table,
+		Rows:           [][]any{{int32(1), int32(10), nil}, {nil, int32(20), int32(99)}},
+		SkippedColumns: [][]int{{2}, {0}},
+	}, kindUpdateRows, "s", "t", nil)
+	if len(rows) != 1 || rows[0].ProblemKind != model.FlashProblemImage {
+		t.Fatalf("partial row: %+v", rows)
+	}
+	if len(rows[0].Before) != 3 || rows[0].Before[0] != "1" || rows[0].Before[1] != "10" {
+		t.Fatalf("before PK not extracted: %#v", rows[0].Before)
+	}
+	if len(rows[0].After) != 3 || rows[0].After[0] != "1" || rows[0].After[1] != "20" {
+		t.Fatalf("after PK did not merge unchanged PK column: %#v", rows[0].After)
+	}
+}
+
 // testCharacter renders one character or blob column through emitLiteral;
 // the collation table drives it by collation id.
 func testCharacter(typ byte, col int, value any, collation map[int]uint64, meta uint16) (string, string) {

@@ -56,12 +56,23 @@ func parseByteCeiling(name string) (int64, error) {
 	return limit, nil
 }
 
-func (a *Planner) overBudget() error {
-	if a == nil || a.spillLimit <= 0 || a.spill == nil {
+// CheckSpillBudget checks whether the staged record spill plus extra staged
+// bytes (such as the temporary output SQL file) stay within BINLOGVIZ_SPILL_BYTES.
+func (a *Planner) CheckSpillBudget(extra int64) error {
+	return a.overBudget(extra)
+}
+
+func (a *Planner) overBudget(extra int64) error {
+	if a == nil || a.spillLimit <= 0 {
 		return nil
 	}
-	if a.spill.size > a.spillLimit {
-		return &ResourceError{Reason: "spill_limit", Limit: a.spillLimit, Used: a.spill.size}
+	var staged int64
+	if a.spill != nil {
+		staged = a.spill.size
+	}
+	used := staged + extra
+	if used > a.spillLimit {
+		return &ResourceError{Reason: "spill_limit", Limit: a.spillLimit, Used: used}
 	}
 	return nil
 }

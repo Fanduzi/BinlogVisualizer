@@ -137,22 +137,7 @@ func (a *Planner) PrepareSplit(spec splitout.Spec) error {
 	var units []splitUnit
 	if spec.PerTable {
 		for _, key := range order {
-			acc := tables[key]
-			base := splitout.TableFileBase(key.schema, key.table)
-			notes := a.splitNotes(func(k tableKey) bool { return k == key })
-			if spec.MaxStatements <= 0 {
-				units = append(units, splitUnit{name: nameFor(base + ".sql"), schema: key.schema, table: key.table, to: -1, cols: acc.cols, notes: notes})
-				continue
-			}
-			chunks := (acc.count + spec.MaxStatements - 1) / spec.MaxStatements
-			for c := int64(0); c < chunks; c++ {
-				units = append(units, splitUnit{
-					name:   nameFor(fmt.Sprintf("%s-%06d.sql", base, c+1)),
-					schema: key.schema, table: key.table,
-					from: c * spec.MaxStatements, to: (c + 1) * spec.MaxStatements,
-					cols: acc.cols, notes: notes,
-				})
-			}
+			units = append(units, a.buildTableSplitUnits(key, tables[key].count, tables[key].cols, spec.MaxStatements, nameFor)...)
 		}
 	} else {
 		for c, set := range chunkTables {
@@ -171,8 +156,9 @@ func (a *Planner) PrepareSplit(spec splitout.Spec) error {
 				}
 			}
 			units = append(units, splitUnit{
-				name: nameFor(fmt.Sprintf("part-%06d.sql", c+1)),
-				from: int64(c) * spec.MaxStatements, to: (int64(c) + 1) * spec.MaxStatements,
+				name:  nameFor(fmt.Sprintf("part-%06d.sql", c+1)),
+				from:  int64(c) * spec.MaxStatements,
+				to:    splitChunkUpper(int64(c), int64(len(chunkTables)), spec.MaxStatements),
 				cols:  cols,
 				notes: a.splitNotes(func(k tableKey) bool { _, ok := set[k]; return ok }),
 			})
@@ -188,6 +174,35 @@ func (a *Planner) PrepareSplit(spec splitout.Spec) error {
 	a.splitUnits = units
 	a.splitReady = true
 	return nil
+}
+
+func splitChunkUpper(chunk, total, maxStatements int64) int64 {
+	if chunk >= total-1 {
+		return -1
+	}
+	return (chunk + 1) * maxStatements
+}
+
+func (a *Planner) buildTableSplitUnits(key tableKey, count int64, cols []guard.Col, maxStatements int64, nameFor func(string) string) []splitUnit {
+	base := splitout.TableFileBase(key.schema, key.table)
+	notes := a.splitNotes(func(k tableKey) bool { return k == key })
+	if maxStatements <= 0 {
+		return []splitUnit{{name: nameFor(base + ".sql"), schema: key.schema, table: key.table, to: -1, cols: cols, notes: notes}}
+	}
+	if count <= 0 {
+		return nil
+	}
+	chunks := 1 + (count-1)/maxStatements
+	units := make([]splitUnit, 0, chunks)
+	for c := int64(0); c < chunks; c++ {
+		units = append(units, splitUnit{
+			name:   nameFor(fmt.Sprintf("%s-%06d.sql", base, c+1)),
+			schema: key.schema, table: key.table,
+			from: c * maxStatements, to: splitChunkUpper(c, chunks, maxStatements),
+			cols: cols, notes: notes,
+		})
+	}
+	return units
 }
 
 // splitNotes returns the generated-column review notes for the tables in
@@ -241,11 +256,15 @@ func (a *Planner) WriteSplit(sink *splitout.Sink, spec splitout.Spec) (int64, er
 
 // filterSplitGroup projects g onto the unit's row range: rows matching the
 // unit's table — or every row when table is "" — whose running index in the
-// unit's backward stream falls in [from, to). ok is false when no row of g
-// belongs to the file.
+// unit's backward stream falls in [from, to). Indices are assigned backward to
+// match PrepareSplit, and the selected subset is returned in original forward
+// order so renderFlashbackTo reverses it into the exact unsplit undo order.
+// ok is false when no row of g belongs to the file.
 func filterSplitGroup(g *flashGroup, u splitUnit, idx *int64) (flashGroup, bool) {
 	out := flashGroup{key: g.key, gtid: g.gtid, path: g.path, pos: g.pos, id: g.id, chunk: g.chunk}
-	for j, row := range g.rows {
+	var picked []int
+	for j := len(g.rows) - 1; j >= 0; j-- {
+		row := g.rows[j]
 		if u.table != "" && (row.Schema != u.schema || row.Table != u.table) {
 			continue
 		}
@@ -254,7 +273,11 @@ func filterSplitGroup(g *flashGroup, u splitUnit, idx *int64) (flashGroup, bool)
 		if i < u.from || (u.to >= 0 && i >= u.to) {
 			continue
 		}
-		out.rows = append(out.rows, row)
+		picked = append(picked, j)
+	}
+	for k := len(picked) - 1; k >= 0; k-- {
+		j := picked[k]
+		out.rows = append(out.rows, g.rows[j])
 		var bind flashBind
 		if j < len(g.binds) {
 			bind = g.binds[j]

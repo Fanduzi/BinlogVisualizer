@@ -46,6 +46,7 @@ type Planner struct {
 	countsReady  bool
 	rowCount     int64
 	stmtCount    int64
+	xaSynthStart map[string]string
 	splitReady   bool
 	splitSpan    []string
 	spillLimit   int64
@@ -205,11 +206,17 @@ func (a *Planner) noteRows(ev model.NormalizedEvent) {
 		}
 		a.noteUnknown(redoTable(ev.Schema, ev.Table))
 	default: // schemacatalog.Exact, schemacatalog.Fold
+		bind.cols = res.Cols
 		if !res.CheckRows {
+			if positionalNames(ev.RedoRows[0]) {
+				if err := a.acceptSchemaRows(label, ev.RedoRows, res.Cols); err != nil {
+					a.err = err
+					return
+				}
+			}
 			bind.gen = mysqlexpr.GeneratedNameSet(res.Cols)
 			break
 		}
-		bind.cols = res.Cols
 		bind.fromPending = res.Deferred
 		bind.deferCheck = res.Deferred
 		if res.Deferred {
@@ -418,7 +425,7 @@ func (a *Planner) stage(rec *stagedRecord) {
 		a.err = clierr.Wrap(clierr.KindOutput, fmt.Errorf("redo: cannot write temp file: %w", err))
 		return
 	}
-	if err := a.overBudget(); err != nil {
+	if err := a.overBudget(0); err != nil {
 		a.err = err
 		return
 	}
@@ -536,9 +543,30 @@ func (a *Planner) Prepare() (rows int64, err error) {
 // statement will be emitted (the no_data check). It writes nothing.
 func (a *Planner) countEmissions() error {
 	st := &emitState{open: map[string]bool{}, closed: map[string]bool{}, xa: map[string]bool{}, gtidByKey: map[string]string{}}
+	sawXAStart := map[string]bool{}
+	xaBranchXID := map[string]string{}
 	err := a.spill.forward(func(rec *stagedRecord) error {
 		a.settleBinds(rec)
 		st.track(rec)
+		if rec.key != "" {
+			switch rec.kind {
+			case recStmt:
+				if rec.xaVerb {
+					switch xaStmtPhase(rec.text) {
+					case xaPhaseStart:
+						sawXAStart[rec.key] = true
+					case xaPhaseEnd, xaPhasePrepare:
+						if xaBranchXID[rec.key] == "" {
+							xaBranchXID[rec.key] = xaStmtXID(rec.text)
+						}
+					}
+				}
+			case recXAPair:
+				if xaBranchXID[rec.key] == "" && rec.text != "" {
+					xaBranchXID[rec.key] = rec.text
+				}
+			}
+		}
 		switch rec.kind {
 		case recRows:
 			a.rowCount += int64(len(rec.rows))
@@ -550,6 +578,17 @@ func (a *Planner) countEmissions() error {
 	})
 	if err != nil {
 		return err
+	}
+	a.xaSynthStart = nil
+	for key, xid := range xaBranchXID {
+		if xid != "" && !sawXAStart[key] {
+			if a.xaSynthStart == nil {
+				a.xaSynthStart = map[string]string{}
+			}
+			a.xaSynthStart[key] = xid
+			a.stmtCount++
+			delete(st.open, key)
+		}
 	}
 	a.cut = st.stillOpen()
 	return nil
@@ -625,7 +664,7 @@ func (a *Planner) WriteTo(w io.Writer) (int64, error) {
 	if a.stmtCount == 0 {
 		return 0, nil
 	}
-	st := &emitState{w: w, open: map[string]bool{}, closed: map[string]bool{}, xa: map[string]bool{}, gtidByKey: map[string]string{}}
+	st := &emitState{w: w, open: map[string]bool{}, closed: map[string]bool{}, xa: map[string]bool{}, xaSynthStart: a.xaSynthStart, xaSynthDone: map[string]bool{}, gtidByKey: map[string]string{}}
 	if err := writeScriptHead(w); err != nil {
 		return 0, err
 	}

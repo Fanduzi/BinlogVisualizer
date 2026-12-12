@@ -40,6 +40,26 @@ func TestPublishCopyFailureLeavesAPrefix(t *testing.T) {
 	}
 }
 
+func TestPublishWithBudgetStopsBeforePublishing(t *testing.T) {
+	var dst bytes.Buffer
+	limitErr := &ResourceError{Reason: "spill_limit", Limit: 5, Used: 6}
+	err := PublishWithBudget(&dst, func(written int64) error {
+		if written > 5 {
+			return limitErr
+		}
+		return nil
+	}, func(w io.Writer) error {
+		if _, werr := io.WriteString(w, "12345"); werr != nil {
+			return werr
+		}
+		_, werr := io.WriteString(w, "6")
+		return werr
+	})
+	if !errors.Is(err, limitErr) || dst.Len() != 0 {
+		t.Fatalf("err=%v dst=%q, want limitErr and empty dst", err, dst.String())
+	}
+}
+
 type failAfter struct {
 	n int
 	b strings.Builder

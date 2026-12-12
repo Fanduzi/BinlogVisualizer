@@ -45,6 +45,9 @@ const (
 	AlterUnknown
 	// AlterUnreadable: an ALTER action that could not be replayed.
 	AlterUnreadable
+	// ConditionalCreate: in-stream CREATE TABLE IF NOT EXISTS with generated
+	// columns on a table whose prior existence is unknown.
+	ConditionalCreate
 )
 
 // resolution is the catalog's answer for one binlog db.table.
@@ -84,6 +87,7 @@ func (g *Catalog) ObserveTable(schema, table string) []string {
 	defer g.mu.Unlock()
 	before := len(g.abandoned)
 	g.observe(schema, table)
+	g.markLive(generatedKey(schema, table))
 	return g.abandonedSince(before)
 }
 
@@ -178,6 +182,9 @@ type Catalog struct {
 	// keyNotes holds one warning per definition whose declared PRIMARY KEY was
 	// changed by a later ALTER (ADR 0030).
 	keyNotes []model.FlashbackWarning
+	// live and absent track in-stream table existence for CREATE TABLE IF NOT EXISTS.
+	live   map[string]bool
+	absent map[string]bool
 }
 
 // LoadFile reads mysqldump --no-data output or SHOW CREATE TABLE text before
@@ -294,9 +301,11 @@ func (g *Catalog) noteCreate(session string, sc *mysqlexpr.Scan) {
 	if !sc.WordIs("TABLE") {
 		return
 	}
+	ifNotExists := false
 	if sc.WordIs("IF") {
-		sc.WordIs("NOT")
-		sc.WordIs("EXISTS")
+		if sc.WordIs("NOT") && sc.WordIs("EXISTS") {
+			ifNotExists = true
+		}
 	}
 	schema, table, ok := sc.Qualified(session)
 	if !ok {
@@ -304,6 +313,9 @@ func (g *Catalog) noteCreate(session string, sc *mysqlexpr.Scan) {
 	}
 	key := generatedKey(schema, table)
 	g.ensure()
+	if !g.readingFile && ifNotExists && g.conditionalCreateRetainsExisting(schema, table, key) {
+		return
+	}
 	if sc.WordIs("LIKE") {
 		srcSchema, src, ok := sc.Qualified(session)
 		if !ok {
@@ -312,7 +324,7 @@ func (g *Catalog) noteCreate(session string, sc *mysqlexpr.Scan) {
 		}
 		if srcSchema == "" {
 			if p := g.pending[src]; p != nil && !p.abandoned && !p.bad {
-				g.installCreate(schema, table, mysqlexpr.CloneSchemaCols(p.cols), true)
+				g.finishCreate(schema, table, mysqlexpr.CloneSchemaCols(p.cols), true, ifNotExists)
 				return
 			}
 			if schema == "" {
@@ -328,7 +340,7 @@ func (g *Catalog) noteCreate(session string, sc *mysqlexpr.Scan) {
 			return
 		}
 		if cols, known := g.defs[srcKey]; known {
-			g.installCreate(schema, table, cols, g.fromFile[srcKey] || g.readingFile)
+			g.finishCreate(schema, table, cols, g.fromFile[srcKey] || g.readingFile, ifNotExists)
 			return
 		}
 		g.markBad(key, LikeSource)
@@ -360,7 +372,7 @@ func (g *Catalog) noteCreate(session string, sc *mysqlexpr.Scan) {
 		g.markBad(key, UnreadableCreate)
 		return
 	}
-	g.installCreate(schema, table, mysqlexpr.ApplyTableCharset(cols, sc.Rest()), g.readingFile)
+	g.finishCreate(schema, table, mysqlexpr.ApplyTableCharset(cols, sc.Rest()), g.readingFile, ifNotExists)
 }
 
 func (g *Catalog) installCreate(schema, table string, cols []mysqlexpr.SchemaCol, fromFile bool) {
@@ -392,6 +404,7 @@ func (g *Catalog) noteAlter(session string, sc *mysqlexpr.Scan) {
 	}
 	if !g.readingFile {
 		g.observe(schema, table)
+		g.markLive(generatedKey(schema, table))
 	}
 	if p := g.pending[table]; p != nil && p.abandoned {
 		return
@@ -471,6 +484,9 @@ func (g *Catalog) noteDrop(session string, sc *mysqlexpr.Scan) {
 		delete(g.fromFile, key)
 		delete(g.pendingBound, key)
 		delete(g.pending, table)
+		if !g.readingFile {
+			g.markAbsent(key)
+		}
 		if !sc.WordIs(",") && sc.PeekByte() != ',' {
 			sc.Skip()
 			if sc.I < len(sc.S) && sc.S[sc.I] == ',' {
@@ -523,6 +539,10 @@ func (g *Catalog) noteRename(session string, sc *mysqlexpr.Scan) {
 		if _, bad := g.bad[srcKey]; bad {
 			g.bad[dstKey] = g.bad[srcKey]
 			delete(g.bad, srcKey)
+		}
+		if !g.readingFile {
+			g.markLive(dstKey)
+			g.markAbsent(srcKey)
 		}
 		if !sc.WordIs(",") && sc.PeekByte() != ',' {
 			return

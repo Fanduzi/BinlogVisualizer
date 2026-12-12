@@ -178,3 +178,48 @@ func TestSplitPerTablePlusCountNumbersEveryFile(t *testing.T) {
 		sealed(t, f)
 	}
 }
+
+func TestSplitSamePKMultiUpdatePreservesUndoOrder(t *testing.T) {
+	// Two updates to the same primary key in one transaction (abc -> beta -> gamma):
+	// split --max-statements-per-file 1 must match unsplit undo order so file 1
+	// restores gamma -> beta and file 2 restores beta -> abc.
+	events := []model.NormalizedEvent{
+		{Timestamp: splitBase, EventType: "GTID", GTID: "uuid:11", TxnKey: "k1", BinlogPath: "mysql-bin.000001", PositionStart: 100},
+		{Timestamp: splitBase, EventType: "BEGIN", TxnKey: "k1", BinlogPath: "mysql-bin.000001", PositionStart: 110},
+		{Timestamp: splitBase, EventType: "ROWS", Operation: "UPDATE", Schema: "shop", Table: "items", TxnKey: "k1", TxnGTID: "uuid:11", BinlogPath: "mysql-bin.000001", PositionStart: 120, FlashRows: []model.FlashRow{
+			{Schema: "shop", Table: "items", Op: "UPDATE", Columns: []string{"id", "v"}, Before: []string{"1", "'abc'"}, After: []string{"1", "'beta'"}, PK: []int{0}},
+			{Schema: "shop", Table: "items", Op: "UPDATE", Columns: []string{"id", "v"}, Before: []string{"1", "'beta'"}, After: []string{"1", "'gamma'"}, PK: []int{0}},
+		}},
+		{Timestamp: splitBase, EventType: "XID", TxnKey: "k1", BinlogPath: "mysql-bin.000001", PositionStart: 130},
+	}
+	_, names, files := splitPlan(t, splitout.Spec{MaxStatements: 1}, events...)
+	if len(files) != 2 || names[0] != "part-000001.sql" || names[1] != "part-000002.sql" {
+		t.Fatalf("files = %d names = %v", len(files), names)
+	}
+	if !scriptHas(files[0], "SET `id` = 1, `v` = 'beta'") {
+		t.Fatalf("file 1 must restore gamma -> beta first:\n%s", files[0])
+	}
+	if !scriptHas(files[1], "SET `id` = 1, `v` = 'abc'") {
+		t.Fatalf("file 2 must restore beta -> abc second:\n%s", files[1])
+	}
+}
+
+func TestSplitPerTableMaxInt64DoesNotOverflow(t *testing.T) {
+	events := []model.NormalizedEvent{
+		{Timestamp: splitBase, EventType: "GTID", GTID: "uuid:1", TxnKey: "k1", BinlogPath: "mysql-bin.000001", PositionStart: 100},
+		{Timestamp: splitBase, EventType: "BEGIN", TxnKey: "k1", BinlogPath: "mysql-bin.000001", PositionStart: 110},
+		{Timestamp: splitBase, EventType: "ROWS", Operation: "DELETE", Schema: "shop", Table: "wide", TxnKey: "k1", TxnGTID: "uuid:1", BinlogPath: "mysql-bin.000001", PositionStart: 120, FlashRows: []model.FlashRow{
+			{Schema: "shop", Table: "wide", Op: "DELETE", Columns: []string{"id"}, Before: []string{"1"}, PK: []int{0}},
+			{Schema: "shop", Table: "wide", Op: "DELETE", Columns: []string{"id"}, Before: []string{"2"}, PK: []int{0}},
+		}},
+		{Timestamp: splitBase, EventType: "XID", TxnKey: "k1", BinlogPath: "mysql-bin.000001", PositionStart: 130},
+	}
+	_, names, files := splitPlan(t, splitout.Spec{PerTable: true, MaxStatements: 9223372036854775807}, events...)
+	if len(files) != 1 || names[0] != "shop.wide-000001.sql" {
+		t.Fatalf("files = %d names = %v", len(files), names)
+	}
+	sealed(t, files[0])
+	if !scriptHas(files[0], "VALUES (2)") || !scriptHas(files[0], "VALUES (1)") {
+		t.Fatalf("missing undo statements:\n%s", files[0])
+	}
+}

@@ -5,9 +5,102 @@ import (
 	"runtime"
 	"strings"
 
+	"binlogviz/internal/clierr"
 	"binlogviz/internal/model"
 	"binlogviz/internal/mysqlexpr"
 )
+
+func (a *Planner) appendReviewDropped(ev model.NormalizedEvent, rows []model.FlashRow, bind flashBind, xaID int64) {
+	if len(rows) == 0 || a.flashErr != nil {
+		return
+	}
+	copied := append([]model.FlashRow(nil), rows...)
+	binds, seqs := a.makeRowBinds(copied, bind)
+	if a.reviewDropSpill == nil {
+		spill, err := newFlashSpill()
+		if err != nil {
+			a.flashErr = clierr.Wrap(clierr.KindOutput, fmt.Errorf("flashback: cannot create temp file: %w", err))
+			return
+		}
+		a.reviewDropSpill = spill
+	}
+	g := &flashGroup{
+		xaID:  xaID,
+		key:   ev.TxnKey,
+		gtid:  ev.TxnGTID,
+		path:  ev.BinlogPath,
+		pos:   ev.PositionStart,
+		rows:  copied,
+		binds: binds,
+		seqs:  seqs,
+	}
+	if err := a.reviewDropSpill.append(g); err != nil {
+		a.flashErr = clierr.Wrap(clierr.KindOutput, fmt.Errorf("flashback: cannot write temp file: %w", err))
+		return
+	}
+	if err := a.overBudget(0); err != nil {
+		a.flashErr = err
+		return
+	}
+	if err := a.checkMemory(); err != nil {
+		a.flashErr = err
+	}
+}
+
+func (a *Planner) eachReviewGroup(fn func(g *flashGroup, selected bool) error) error {
+	if err := a.eachFlashGroup(false, func(g *flashGroup) error {
+		return fn(g, true)
+	}); err != nil {
+		return err
+	}
+	return a.reviewDropSpill.forward(func(g *flashGroup) error {
+		if len(g.rows) == 0 || a.isGroupXARolledBack(g) {
+			return nil
+		}
+		a.settleBinds(g)
+		return fn(g, false)
+	})
+}
+
+func (a *Planner) finishSchema() error {
+	if !a.flashChecked {
+		err := a.eachReviewGroup(func(group *flashGroup, _ bool) error {
+			for i := range group.binds {
+				if !group.binds[i].deferCheck {
+					continue
+				}
+				if err := a.acceptSchema(a.refusalTable(group.rows[i].Schema, group.rows[i].Table), group.rows[i], group.binds[i].cols); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		a.flashChecked = true
+	}
+	return a.reviewGenerated()
+}
+
+func generatedSig(cols []mysqlexpr.SchemaCol) string {
+	var b strings.Builder
+	found := false
+	for _, col := range cols {
+		if !col.Generated {
+			continue
+		}
+		found = true
+		b.WriteString(strings.ToLower(col.Name))
+		b.WriteByte(0)
+		b.WriteString(col.Expr)
+		b.WriteByte(0)
+	}
+	if !found {
+		return ""
+	}
+	return b.String()
+}
 
 // reviewGenerated checks schema-file generated columns against every logged image.
 // A contradiction refuses the script. An expression that cannot be checked exactly
@@ -38,7 +131,8 @@ func (a *Planner) collectGeneratedReview() error {
 	}
 	var order []string
 	groups := map[string]*reviewBucket{}
-	err := a.eachFlashGroup(false, func(group *flashGroup) error {
+	selectedBuckets := map[string]bool{}
+	err := a.eachReviewGroup(func(group *flashGroup, selected bool) error {
 		if err := a.checkMemory(); err != nil {
 			return err
 		}
@@ -52,6 +146,9 @@ func (a *Planner) collectGeneratedReview() error {
 				continue
 			}
 			key := strings.ToLower(row.Schema) + "\x00" + strings.ToLower(row.Table) + "\x00" + sig
+			if selected {
+				selectedBuckets[key] = true
+			}
 			b := groups[key]
 			if b == nil {
 				b = &reviewBucket{schema: row.Schema, table: row.Table, rev: mysqlexpr.NewStreamReview(cols)}
@@ -126,7 +223,7 @@ func (a *Planner) collectGeneratedReview() error {
 				mismatches = append(mismatches, mysqlexpr.GeneratedMismatch(label, col, example).Error())
 				continue
 			}
-			if !unknown {
+			if !unknown || !selectedBuckets[key] {
 				continue
 			}
 			notes = append(notes, genNote{schema: b.schema, table: b.table, text: mysqlexpr.UnverifiedGeneratedComment(table, col)})
@@ -159,7 +256,7 @@ func (a *Planner) spillClashes(order []string, groups map[string]*reviewBucket) 
 		index[key] = uint32(i)
 	}
 	seqs := map[string]uint64{}
-	err := a.eachFlashGroup(false, func(group *flashGroup) error {
+	err := a.eachReviewGroup(func(group *flashGroup, _ bool) error {
 		if err := a.checkMemory(); err != nil {
 			return err
 		}
@@ -234,7 +331,7 @@ func (a *Planner) spillClashes(order []string, groups map[string]*reviewBucket) 
 		return nil
 	}
 	seqs = map[string]uint64{}
-	return a.eachFlashGroup(false, func(group *flashGroup) error {
+	return a.eachReviewGroup(func(group *flashGroup, _ bool) error {
 		for i, row := range group.rows {
 			if i >= len(group.binds) {
 				continue
@@ -269,7 +366,7 @@ func (a *Planner) spillClashes(order []string, groups map[string]*reviewBucket) 
 }
 
 func (a *Planner) eachImage(bucketKey string, groups map[string]*reviewBucket, fn func(mysqlexpr.LoggedImage, bool) error) error {
-	return a.eachFlashGroup(false, func(group *flashGroup) error {
+	return a.eachReviewGroup(func(group *flashGroup, _ bool) error {
 		for i, row := range group.rows {
 			if i >= len(group.binds) {
 				continue

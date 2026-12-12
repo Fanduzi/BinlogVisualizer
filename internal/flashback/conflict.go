@@ -124,84 +124,384 @@ func rowKeyLabel(row *model.FlashRow, image []string) string {
 	return strings.Join(parts, ",")
 }
 
-// conflictRef is one later change to a selected key, from transaction txn.
-type conflictRef struct{ txn, key uint64 }
+const (
+	keyOwnerNonXA uint8 = 1 << iota
+	keyOwnerXA
+)
 
-// pendingConflict is a candidate until the run ends: if the same transaction's
-// change to the key is selected too, the script undoes it and it is dropped (#267).
+func lowerTableKey(schema, table string) tableKey {
+	return tableKey{schema: strings.ToLower(schema), table: strings.ToLower(table)}
+}
+
+// changeRef uniquely identifies one logical row change in the scanned binlog
+// stream so selecting one row of a transaction resolves only that row's
+// conflict candidate and leaves excluded touches of the same key intact.
+type changeRef struct {
+	path    string
+	pos     int64
+	rowIdx  int
+	rowHash uint64
+}
+
+func makeChangeRef(ev model.NormalizedEvent, rowIdx int, row *model.FlashRow) changeRef {
+	h := fnv.New64a()
+	if row != nil {
+		h.Write([]byte(strings.ToLower(row.Schema)))
+		h.Write([]byte{0})
+		h.Write([]byte(strings.ToLower(row.Table)))
+		h.Write([]byte{0})
+		h.Write([]byte(row.Op))
+		for _, img := range [][]string{row.Before, row.After} {
+			h.Write([]byte{1})
+			if img == nil {
+				h.Write([]byte{0})
+				continue
+			}
+			h.Write([]byte{2})
+			for _, v := range img {
+				h.Write([]byte{0})
+				h.Write([]byte(v))
+			}
+		}
+	}
+	return changeRef{path: ev.BinlogPath, pos: ev.PositionStart, rowIdx: rowIdx, rowHash: h.Sum64()}
+}
+
+// conflictRef deduplicates settled conflicts per transaction and key.
+type conflictRef struct {
+	txn uint64
+	pos string
+	key uint64
+}
+
+// pendingConflict is a candidate until the run ends: selecting the exact row
+// change drops only that change's candidate; rolled-back XA drops its entries.
 type pendingConflict struct {
 	seq    int64
+	txn    uint64
+	key    uint64
+	xaID   int64
 	detail FlashbackConflict
 }
 
-// noteSelectedKeys remembers the row keys an undo will write, and resolves
-// candidates from this same transaction: a selected change is undone by
-// this script, so it is not a later change the script would overwrite.
-func (a *Planner) noteSelectedKeys(txnKey string, rows []model.FlashRow) {
+// conflictUncertainty records a later row event on a selected table whose
+// identity cells could not be checked for conflicts (e.g. a no-PK MINIMAL
+// image or missing metadata). Default generation refuses instead of declaring
+// no conflict.
+type conflictUncertainty struct {
+	seq     int64
+	txn     uint64
+	table   string
+	tk      tableKey
+	op      string
+	pos     string
+	problem string
+	xaID    int64
+}
+
+func (a *Planner) isTableSelected(tk tableKey) bool {
+	return a.flashSelectedTables[tk] != 0
+}
+
+func (a *Planner) addSelectedRowKeys(ev model.NormalizedEvent, rowIdx int, row *model.FlashRow, xaID int64) {
 	if a.flashKeys == nil {
-		a.flashKeys = map[uint64]uint64{}
+		a.flashKeys = map[uint64]uint8{}
 	}
-	txn := txnHash(txnKey)
-	for i := range rows {
-		for _, image := range [][]string{rows[i].Before, rows[i].After} {
-			if k, ok := rowKeyHash(&rows[i], image); ok {
-				a.flashKeys[k] = txn
-				delete(a.flashPending, conflictRef{txn: txn, key: k})
+	if a.flashSelectedTables == nil {
+		a.flashSelectedTables = map[tableKey]uint8{}
+	}
+	tk := lowerTableKey(row.Schema, row.Table)
+	bit := keyOwnerNonXA
+	if xaID != 0 {
+		bit = keyOwnerXA
+		if a.flashXATables == nil {
+			a.flashXATables = map[int64]map[tableKey]struct{}{}
+		}
+		if a.flashXATables[xaID] == nil {
+			a.flashXATables[xaID] = map[tableKey]struct{}{}
+		}
+		a.flashXATables[xaID][tk] = struct{}{}
+	}
+	if xaID == 0 && a.flashSelectedTables[tk]&keyOwnerNonXA == 0 {
+		a.trackOpenTxnNewTable(ev.TxnKey, tk)
+	}
+	a.flashSelectedTables[tk] |= bit
+	for _, image := range [][]string{row.Before, row.After} {
+		k, ok := rowKeyHash(row, image)
+		if !ok {
+			continue
+		}
+		if xaID == 0 && a.flashKeys[k]&keyOwnerNonXA == 0 {
+			a.trackOpenTxnNewKey(ev.TxnKey, k)
+		}
+		a.flashKeys[k] |= bit
+		if xaID != 0 {
+			if a.flashXAKeys == nil {
+				a.flashXAKeys = map[int64]map[uint64]struct{}{}
 			}
+			if a.flashXAKeys[xaID] == nil {
+				a.flashXAKeys[xaID] = map[uint64]struct{}{}
+			}
+			a.flashXAKeys[xaID][k] = struct{}{}
+		}
+	}
+	ref := makeChangeRef(ev, rowIdx, row)
+	delete(a.flashPending, ref)
+	delete(a.flashUnchecked, ref)
+}
+
+// noteSelectionConflicts updates selected keys and conflict evidence in exact
+// event row order: kept rows register their keys and clear only their own
+// change candidate, while dropped rows (e.g. excluded by --where) are checked
+// against already-selected keys so excluded later touches inside the same
+// transaction or event are never lost.
+func (a *Planner) noteSelectionConflicts(ev model.NormalizedEvent, sel flashSelection, xaID int64) {
+	ki, di := 0, 0
+	txn := txnHash(ev.TxnKey)
+	gtid := ev.TxnGTID
+	for ki < len(sel.kept) || di < len(sel.dropped) {
+		takeKept := di >= len(sel.dropped) || (ki < len(sel.kept) && sel.keptIdx[ki] < sel.droppedIdx[di])
+		if takeKept {
+			a.addSelectedRowKeys(ev, sel.keptIdx[ki], &sel.kept[ki], xaID)
+			ki++
+			continue
+		}
+		row := &sel.dropped[di]
+		a.recordRowConflicts(ev, sel.droppedIdx[di], row, [][]string{row.Before, row.After}, txn, gtid, xaID)
+		di++
+	}
+}
+
+func (a *Planner) recordRowConflicts(ev model.NormalizedEvent, rowIdx int, row *model.FlashRow, images [][]string, txn uint64, gtid string, xaID int64) {
+	if len(a.flashKeys) == 0 {
+		return
+	}
+	ref := makeChangeRef(ev, rowIdx, row)
+	if _, exists := a.flashPending[ref]; exists {
+		return
+	}
+	if gtid == "" {
+		gtid = "GTID unavailable"
+	}
+	pos := fmt.Sprintf("%s:%d", filepath.Base(ev.BinlogPath), ev.PositionStart)
+	var hits []pendingConflict
+	seenKey := map[uint64]struct{}{}
+	for _, image := range images {
+		k, ok := rowKeyHash(row, image)
+		if !ok || a.flashKeys[k] == 0 {
+			continue
+		}
+		if _, dup := seenKey[k]; dup {
+			continue
+		}
+		seenKey[k] = struct{}{}
+		a.flashPendingSeq++
+		hits = append(hits, pendingConflict{
+			seq:  a.flashPendingSeq,
+			txn:  txn,
+			key:  k,
+			xaID: xaID,
+			detail: FlashbackConflict{
+				Table:         flashTable(row.Schema, row.Table),
+				Key:           rowKeyLabel(row, image),
+				LaterGTID:     gtid,
+				LaterPosition: pos,
+				LaterOp:       row.Op,
+			},
+		})
+	}
+	if len(hits) == 0 {
+		return
+	}
+	if a.flashPending == nil {
+		a.flashPending = map[changeRef][]pendingConflict{}
+	}
+	a.flashPending[ref] = hits
+}
+
+func (a *Planner) recordConflictUncertainty(ev model.NormalizedEvent, rowIdx int, row *model.FlashRow, problem string, txn uint64, xaID int64) {
+	ref := makeChangeRef(ev, rowIdx, row)
+	if _, exists := a.flashUnchecked[ref]; exists {
+		return
+	}
+	if a.flashUnchecked == nil {
+		a.flashUnchecked = map[changeRef]conflictUncertainty{}
+	}
+	op := ev.Operation
+	schema, table := ev.Schema, ev.Table
+	if row != nil {
+		if row.Op != "" {
+			op = row.Op
+		}
+		if row.Schema != "" {
+			schema = row.Schema
+		}
+		if row.Table != "" {
+			table = row.Table
+		}
+	}
+	a.flashPendingSeq++
+	a.flashUnchecked[ref] = conflictUncertainty{
+		seq:     a.flashPendingSeq,
+		txn:     txn,
+		table:   flashTable(schema, table),
+		tk:      lowerTableKey(schema, table),
+		op:      op,
+		pos:     fmt.Sprintf("%s:%d", filepath.Base(ev.BinlogPath), ev.PositionStart),
+		problem: problem,
+		xaID:    xaID,
+	}
+}
+
+func hasCompletePK(row *model.FlashRow, image []string) bool {
+	if image == nil || row.NoPK || len(row.PK) == 0 {
+		return false
+	}
+	for _, idx := range row.PK {
+		if idx < 0 || idx >= len(image) || image[idx] == "" {
+			return false
+		}
+	}
+	return true
+}
+
+func partialRowKeyImages(row *model.FlashRow) ([][]string, bool) {
+	if row.ProblemKind != model.FlashProblemImage || row.NoPK || len(row.PK) == 0 {
+		return nil, false
+	}
+	switch row.Op {
+	case "DELETE":
+		if hasCompletePK(row, row.Before) {
+			return [][]string{row.Before}, true
+		}
+	case "INSERT":
+		if hasCompletePK(row, row.After) {
+			return [][]string{row.After}, true
+		}
+	case "UPDATE":
+		if hasCompletePK(row, row.Before) && hasCompletePK(row, row.After) {
+			return [][]string{row.Before, row.After}, true
+		}
+	}
+	return nil, false
+}
+
+// checkFlashConflict runs on every row event before any filter. A selected
+// key touched by a later unselected change is a conflict; a later incomplete
+// or uncapturable event on a selected table checks available PK cells or
+// records conflict uncertainty instead of silently declaring no conflict.
+func (a *Planner) checkFlashConflict(ev model.NormalizedEvent) {
+	if ev.EventType != "ROWS" || (len(a.flashKeys) == 0 && len(a.flashSelectedTables) == 0) {
+		return
+	}
+	tk := lowerTableKey(ev.Schema, ev.Table)
+	if !a.isTableSelected(tk) {
+		return
+	}
+	xaID := a.xaBranchForTxn(a.conflictTxn)
+	if xaID == 0 && a.xa != nil && a.xa.pendingStartID != 0 {
+		xaID = a.xa.pendingStartID
+	}
+	var txn uint64
+	if a.conflictTxn != "" {
+		txn = txnHash(a.conflictTxn)
+	}
+	if len(ev.FlashRows) == 0 {
+		a.recordConflictUncertainty(ev, -1, nil, model.FlashProblemCapture, txn, xaID)
+		return
+	}
+	for i := range ev.FlashRows {
+		row := &ev.FlashRows[i]
+		if row.ProblemKind != "" {
+			if imgs, ok := partialRowKeyImages(row); ok {
+				a.recordRowConflicts(ev, i, row, imgs, txn, a.conflictGTID, xaID)
+			} else {
+				a.recordConflictUncertainty(ev, i, row, row.ProblemKind, txn, xaID)
+			}
+			continue
+		}
+		a.recordRowConflicts(ev, i, row, [][]string{row.Before, row.After}, txn, a.conflictGTID, xaID)
+	}
+}
+
+// discardXAConflicts removes conflict candidates and selected-key claims that
+// belonged exclusively to a rolled-back source XA branch.
+func (a *Planner) discardXAConflicts(xaID int64, txnKeys []string) {
+	if xaID == 0 {
+		return
+	}
+	xaTxns := map[uint64]bool{}
+	for _, k := range txnKeys {
+		if k != "" {
+			xaTxns[txnHash(k)] = true
+		}
+	}
+	droppedKeys := map[uint64]struct{}{}
+	if keys := a.flashXAKeys[xaID]; len(keys) > 0 {
+		delete(a.flashXAKeys, xaID)
+		for k := range keys {
+			if a.flashKeys[k]&keyOwnerNonXA != 0 || a.anyXAOwnsKey(k) {
+				continue
+			}
+			delete(a.flashKeys, k)
+			droppedKeys[k] = struct{}{}
+		}
+	}
+	droppedTables := map[tableKey]struct{}{}
+	if tbls := a.flashXATables[xaID]; len(tbls) > 0 {
+		delete(a.flashXATables, xaID)
+		for tk := range tbls {
+			if a.flashSelectedTables[tk]&keyOwnerNonXA != 0 || a.anyXAOwnsTable(tk) {
+				continue
+			}
+			delete(a.flashSelectedTables, tk)
+			droppedTables[tk] = struct{}{}
+		}
+	}
+	for ref, items := range a.flashPending {
+		kept := items[:0]
+		for _, p := range items {
+			if p.xaID == xaID || xaTxns[p.txn] {
+				continue
+			}
+			if _, gone := droppedKeys[p.key]; gone {
+				continue
+			}
+			kept = append(kept, p)
+		}
+		if len(kept) == 0 {
+			delete(a.flashPending, ref)
+		} else {
+			a.flashPending[ref] = kept
+		}
+	}
+	for ref, u := range a.flashUnchecked {
+		if u.xaID == xaID || xaTxns[u.txn] {
+			delete(a.flashUnchecked, ref)
+			continue
+		}
+		if _, gone := droppedTables[u.tk]; gone {
+			delete(a.flashUnchecked, ref)
 		}
 	}
 }
 
-// checkFlashConflict runs on every row event before any filter. A selected
-// key touched by another, later transaction is a conflict.
-func (a *Planner) checkFlashConflict(ev model.NormalizedEvent) {
-	if len(a.flashKeys) == 0 || ev.EventType != "ROWS" || len(ev.FlashRows) == 0 {
-		return
-	}
-	txn := uint64(0)
-	haveTxn := false
-	for i := range ev.FlashRows {
-		row := &ev.FlashRows[i]
-		if row.ProblemKind != "" {
-			continue
-		}
-		for _, image := range [][]string{row.Before, row.After} {
-			k, ok := rowKeyHash(row, image)
-			if !ok {
-				continue
-			}
-			owner, hit := a.flashKeys[k]
-			if !hit {
-				continue
-			}
-			if !haveTxn {
-				txn, haveTxn = txnHash(a.conflictTxn), true
-			}
-			if owner == txn {
-				continue
-			}
-			ref := conflictRef{txn: txn, key: k}
-			if _, seen := a.flashPending[ref]; seen {
-				break
-			}
-			if a.flashPending == nil {
-				a.flashPending = map[conflictRef]pendingConflict{}
-			}
-			gtid := a.conflictGTID
-			if gtid == "" {
-				gtid = "GTID unavailable"
-			}
-			a.flashPendingSeq++
-			a.flashPending[ref] = pendingConflict{seq: a.flashPendingSeq, detail: FlashbackConflict{
-				Table:         flashTable(row.Schema, row.Table),
-				Key:           rowKeyLabel(row, image),
-				LaterGTID:     gtid,
-				LaterPosition: fmt.Sprintf("%s:%d", filepath.Base(ev.BinlogPath), ev.PositionStart),
-				LaterOp:       row.Op,
-			}}
-			break
+func (a *Planner) anyXAOwnsKey(k uint64) bool {
+	for _, set := range a.flashXAKeys {
+		if _, ok := set[k]; ok {
+			return true
 		}
 	}
+	return false
+}
+
+func (a *Planner) anyXAOwnsTable(tk tableKey) bool {
+	for _, set := range a.flashXATables {
+		if _, ok := set[tk]; ok {
+			return true
+		}
+	}
+	return false
 }
 
 // settleConflicts turns the candidates left after the run into the
@@ -211,11 +511,24 @@ func (a *Planner) settleConflicts() {
 		return
 	}
 	a.flashConflictsSettled = true
-	left := make([]pendingConflict, 0, len(a.flashPending))
-	for _, p := range a.flashPending {
+	var all []pendingConflict
+	for _, items := range a.flashPending {
+		all = append(all, items...)
+	}
+	sort.Slice(all, func(i, j int) bool { return all[i].seq < all[j].seq })
+	seen := map[conflictRef]struct{}{}
+	left := make([]pendingConflict, 0, len(all))
+	for _, p := range all {
+		cr := conflictRef{txn: p.txn, key: p.key}
+		if p.txn == 0 {
+			cr.pos = p.detail.LaterPosition
+		}
+		if _, dup := seen[cr]; dup {
+			continue
+		}
+		seen[cr] = struct{}{}
 		left = append(left, p)
 	}
-	sort.Slice(left, func(i, j int) bool { return left[i].seq < left[j].seq })
 	a.flashConflicts = len(left)
 	a.flashConflictList = nil
 	limit := a.conflictLimit()
@@ -226,10 +539,24 @@ func (a *Planner) settleConflicts() {
 
 func (a *Planner) conflictError() error {
 	a.settleConflicts()
-	if a.flashConflicts == 0 || a.postImageGuard() {
+	if a.postImageGuard() {
 		return nil
 	}
-	return &FlashbackConflictError{Count: a.flashConflicts, Listed: append([]FlashbackConflict(nil), a.flashConflictList...)}
+	if a.flashConflicts > 0 {
+		return &FlashbackConflictError{Count: a.flashConflicts, Listed: append([]FlashbackConflict(nil), a.flashConflictList...)}
+	}
+	if len(a.flashUnchecked) > 0 {
+		var first conflictUncertainty
+		have := false
+		for _, u := range a.flashUnchecked {
+			if !have || u.seq < first.seq {
+				first = u
+				have = true
+			}
+		}
+		return refuse("conflict_check", first.table, fmt.Errorf("flashback refused: cannot verify later %s on %s at %s for conflicts (%s); rerun with --conflict guard", first.op, first.table, first.pos, first.problem))
+	}
+	return nil
 }
 
 // FlashbackPlanVersion is the --plan schema version. It changes only when a

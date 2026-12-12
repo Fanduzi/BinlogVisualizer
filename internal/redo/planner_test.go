@@ -158,7 +158,7 @@ func TestDeleteWithoutPrimaryKeyLimitsOneRow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(sql, "DELETE FROM `shop`.`orders` WHERE `id` <=> 1 AND `note` <=> 'a' LIMIT 1;") {
+	if !strings.Contains(sql, "DELETE FROM `shop`.`orders` WHERE `id` <=> 1 AND CAST(`note` AS BINARY) <=> CAST('a' AS BINARY) LIMIT 1;") {
 		t.Fatalf("no-PK delete:\n%s", sql)
 	}
 	if !strings.Contains(sql, "no primary key") {
@@ -362,5 +362,106 @@ func TestGTIDCommentCarriesBinlogPosition(t *testing.T) {
 	}
 	if !strings.Contains(sql, "-- gtid: uuid:9") || !strings.Contains(sql, "-- binlog: mysql-bin.000007:1234") {
 		t.Fatalf("comments:\n%s", sql)
+	}
+}
+
+func TestRedoHeadEnablesNoAutoValueOnZero(t *testing.T) {
+	_, sql, err := plan(t, Options{},
+		ev("BEGIN", "k1", ""),
+		ev("ROWS", "k1", "", insertRow()),
+		ev("XID", "k1", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(sql, "NO_AUTO_VALUE_ON_ZERO") {
+		t.Fatalf("redo preamble missing NO_AUTO_VALUE_ON_ZERO:\n%s", sql)
+	}
+}
+
+func TestRedoInStreamCreateSuppliesMinimalMetadata(t *testing.T) {
+	p := New(Options{})
+	t.Cleanup(p.Close)
+	ddl := model.NormalizedEvent{
+		EventType:   "DDL",
+		Schema:      "s",
+		QuerySchema: "s",
+		QuerySQL:    "CREATE TABLE s.b (id INT PRIMARY KEY, n INT)",
+	}
+	p.Observe(ddl, "", "")
+	p.Note(ddl)
+	row := model.RedoRow{
+		Schema:  "s",
+		Table:   "b",
+		Op:      "INSERT",
+		Columns: []string{"@1", "@2"},
+		Names:   model.RowNamesPositional,
+		Cols: []model.FlashCol{
+			{Typ: mysql.MYSQL_TYPE_LONG},
+			{Typ: mysql.MYSQL_TYPE_LONG},
+		},
+		After: []any{int64(2), int64(11)},
+		NoPK:  true,
+	}
+	rowsEv := model.NormalizedEvent{
+		EventType: "ROWS",
+		Schema:    "s",
+		Table:     "b",
+		TxnKey:    "k1",
+		RedoRows:  []model.RedoRow{row},
+	}
+	p.Observe(rowsEv, "k1", "")
+	p.Note(ev("BEGIN", "k1", ""))
+	p.Note(rowsEv)
+	p.Note(ev("XID", "k1", ""))
+	var out strings.Builder
+	if _, err := p.WriteTo(&out); err != nil {
+		t.Fatalf("in-stream CREATE with MINIMAL metadata failed: %v", err)
+	}
+	if !strings.Contains(out.String(), "INSERT INTO `s`.`b` (`id`, `n`) VALUES (2, 11);") {
+		t.Fatalf("missing resolved insert:\n%s", out.String())
+	}
+}
+
+func TestRedoConditionalCreateDoesNotDropStoredColumn(t *testing.T) {
+	p := New(Options{})
+	t.Cleanup(p.Close)
+	ddl := model.NormalizedEvent{
+		EventType:   "DDL",
+		Schema:      "s",
+		QuerySchema: "s",
+		QuerySQL:    "CREATE TABLE IF NOT EXISTS s.t (id INT PRIMARY KEY, v INT GENERATED ALWAYS AS (id+1) STORED)",
+	}
+	p.Observe(ddl, "", "")
+	p.Note(ddl)
+	row := model.RedoRow{
+		Schema:  "s",
+		Table:   "t",
+		Op:      "INSERT",
+		Columns: []string{"id", "v"},
+		Names:   model.RowNamesFull,
+		Cols:    []model.FlashCol{intCol(), intCol()},
+		After:   []any{int64(1), int64(99)},
+		PK:      []int{0},
+	}
+	rowsEv := model.NormalizedEvent{EventType: "ROWS", Schema: "s", Table: "t", TxnKey: "k1", RedoRows: []model.RedoRow{row}}
+	p.Observe(rowsEv, "k1", "")
+	p.Note(rowsEv)
+	_, err := p.Prepare()
+	if reason, _, ok := RefusalDetails(err); !ok || reason != "generated_unknown" {
+		t.Fatalf("want generated_unknown refusal, got err=%v", err)
+	}
+
+	known := New(Options{SchemaSQL: "CREATE TABLE s.t (id INT PRIMARY KEY, v INT DEFAULT 0);"})
+	t.Cleanup(known.Close)
+	known.Observe(ddl, "", "")
+	known.Note(ddl)
+	known.Observe(rowsEv, "k1", "")
+	known.Note(rowsEv)
+	var out strings.Builder
+	if _, err := known.WriteTo(&out); err != nil {
+		t.Fatalf("known table with conditional CREATE failed: %v", err)
+	}
+	if !strings.Contains(out.String(), "INSERT INTO `s`.`t` (`id`, `v`) VALUES (1, 99);") {
+		t.Fatalf("known table omitted stored column:\n%s", out.String())
 	}
 }

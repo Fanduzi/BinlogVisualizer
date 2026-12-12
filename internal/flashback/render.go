@@ -59,7 +59,9 @@ func renderFlashbackTo(emit func(guard.Piece) error, backward func(func(*flashGr
 		// Saved here, before CREATE PROCEDURE, and restored after the finish.
 		// PAD_CHAR_TO_FULL_LENGTH makes CHAR equality pad under NO PAD
 		// collations, so a keyed undo matches 0 rows and still commits (#347).
-		"SET @binlogviz_saved_mode = @@SESSION.sql_mode, SESSION sql_mode = REPLACE(REPLACE(@@SESSION.sql_mode, 'PAD_CHAR_TO_FULL_LENGTH', ''), 'NO_BACKSLASH_ESCAPES', '')",
+		// NO_AUTO_VALUE_ON_ZERO keeps explicit 0 values in AUTO_INCREMENT
+		// columns from allocating 1 on replay.
+		"SET @binlogviz_saved_mode = @@SESSION.sql_mode, SESSION sql_mode = CONCAT_WS(',', NULLIF(TRIM(BOTH ',' FROM REPLACE(REPLACE(@@SESSION.sql_mode, 'PAD_CHAR_TO_FULL_LENGTH', ''), 'NO_BACKSLASH_ESCAPES', '')), ''), 'NO_AUTO_VALUE_ON_ZERO')",
 		"SET NAMES utf8mb4",
 		"SET time_zone = '+00:00'",
 		"SET @binlogviz_bad = NULL",
@@ -236,7 +238,7 @@ func renderUndo(row model.FlashRow, gen map[string]struct{}, cond string, postIm
 			// apply finds the row and skips, instead of inserting it again.
 			match := keyMatch(row, row.Before)
 			if row.NoPK || len(row.PK) == 0 {
-				match = insertedImageMatch(cols, vals)
+				match = insertedImageMatch(row, gen, cols, vals)
 			}
 			if match != "" {
 				conds = append(conds, "NOT EXISTS (SELECT 1 FROM "+table+" WHERE "+match+")")
@@ -353,14 +355,30 @@ func generatedRowError(row model.FlashRow) error {
 }
 
 // insertedImageMatch is every column the INSERT writes. A no-PK guard undo
-// uses it so a re-run matches the row it already put back.
-func insertedImageMatch(cols, vals []string) string {
+// uses it so a re-run matches the row it already put back without collation
+// folding across distinct text rows.
+func insertedImageMatch(row model.FlashRow, gen map[string]struct{}, cols, vals []string) string {
+	metas := make([]model.FlashCol, 0, len(cols))
+	for i, column := range row.Columns {
+		if sqlemit.IsGenerated(gen, column) {
+			continue
+		}
+		var meta model.FlashCol
+		if i < len(row.Cols) {
+			meta = row.Cols[i]
+		}
+		metas = append(metas, meta)
+	}
 	parts := make([]string, 0, len(cols))
 	for i := range cols {
 		if i >= len(vals) {
 			break
 		}
-		parts = append(parts, sqlemit.QuoteIdent(cols[i])+" <=> "+vals[i])
+		var meta model.FlashCol
+		if i < len(metas) {
+			meta = metas[i]
+		}
+		parts = append(parts, sqlemit.ExactMatchExpr(cols[i], vals[i], meta))
 	}
 	return strings.Join(parts, " AND ")
 }

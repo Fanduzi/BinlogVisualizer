@@ -24,25 +24,49 @@ import (
 // foreign record implicitly closed, and commentBuf holds comment lines
 // until the next statement's boundary decision lands them in its file.
 type emitState struct {
-	w          io.Writer
-	split      *fileSplit
-	open       map[string]bool
-	closed     map[string]bool
-	xa         map[string]bool
-	gtidByKey  map[string]string
-	begun      map[string]bool
-	pending    map[string]bool
-	pendFlush  []string
-	commentBuf []string
-	order      []string
-	useCtx     string
-	useSet     bool
+	w            io.Writer
+	split        *fileSplit
+	open         map[string]bool
+	closed       map[string]bool
+	xa           map[string]bool
+	xaSynthStart map[string]string
+	xaSynthDone  map[string]bool
+	xaActive     bool
+	xaActiveKey  string
+	gtidByKey    map[string]string
+	begun        map[string]bool
+	pending      map[string]bool
+	pendFlush    []string
+	commentBuf   []string
+	order        []string
+	useCtx       string
+	useSet       bool
 }
 
 // track replays group bookkeeping for one record without emitting. The
 // counting pass calls it for every record; the emit pass calls it for the
 // records it handles.
 func (st *emitState) track(rec *stagedRecord) {
+	switch rec.kind {
+	case recStmt:
+		if rec.xaVerb {
+			switch xaStmtPhase(rec.text) {
+			case xaPhaseStart:
+				st.xaActive = true
+				st.xaActiveKey = rec.key
+			case xaPhasePrepare, xaPhaseClose:
+				st.xaActive = false
+				st.xaActiveKey = ""
+			}
+		}
+	case recXAPair:
+		st.xaActive = false
+		st.xaActiveKey = ""
+	case recBegin:
+		if st.xaActive && st.xaActiveKey == "" {
+			st.xaActive = false
+		}
+	}
 	if rec.key == "" {
 		return
 	}
@@ -62,8 +86,8 @@ func (st *emitState) track(rec *stagedRecord) {
 	case recStmt:
 		// A QUERY statement is implicit-commit work (DDL, ADMIN,
 		// unclassified): it is never wrapped in BEGIN/COMMIT in the source,
-		// so it opens nothing in the output. An XA verb only marks the
-		// group as XA-managed.
+		// so it opens nothing in the output. An XA verb marks the group as
+		// XA-managed.
 		if rec.xaVerb {
 			st.xa[rec.key] = true
 		}
@@ -86,6 +110,10 @@ func (st *emitState) track(rec *stagedRecord) {
 func (st *emitState) closeForeign(key string) {
 	if key == "" {
 		return
+	}
+	if st.xaActive && st.xaActiveKey != "" && st.xaActiveKey != key {
+		st.xaActive = false
+		st.xaActiveKey = ""
 	}
 	for k := range st.open {
 		if k == key {
@@ -130,7 +158,7 @@ func (st *emitState) stillOpen() []string {
 
 func writeScriptHead(w io.Writer) error {
 	for _, line := range []string{
-		"SET SESSION sql_mode = REPLACE(REPLACE(@@SESSION.sql_mode, 'PAD_CHAR_TO_FULL_LENGTH',''), 'NO_BACKSLASH_ESCAPES','');",
+		"SET SESSION sql_mode = CONCAT_WS(',', NULLIF(TRIM(BOTH ',' FROM REPLACE(REPLACE(@@SESSION.sql_mode, 'PAD_CHAR_TO_FULL_LENGTH', ''), 'NO_BACKSLASH_ESCAPES', '')), ''), 'NO_AUTO_VALUE_ON_ZERO');",
 		"SET NAMES utf8mb4;",
 		"SET time_zone = '+00:00';",
 	} {
@@ -296,6 +324,11 @@ func (a *Planner) emitAll(st *emitState) error {
 		if err := st.flushComments(); err != nil {
 			return err
 		}
+		if rec.kind != recGTID && rec.kind != recComment {
+			if err := st.flushSynthXAStart(rec.key); err != nil {
+				return err
+			}
+		}
 		if err := st.flushPending(rec.key); err != nil {
 			return err
 		}
@@ -336,6 +369,37 @@ func (st *emitState) flushComments() error {
 	return nil
 }
 
+// flushSynthXAStart emits XA START <xid> before the first statement of an XA
+// branch whose server (such as MariaDB) logged XA START inside its GTID event
+// rather than as a separate QUERY event, keeping DML inside the XA branch.
+func (st *emitState) flushSynthXAStart(key string) error {
+	if !st.needsSynthXAStart(key) {
+		return nil
+	}
+	xid := st.xaSynthStart[key]
+	if st.xaSynthDone == nil {
+		st.xaSynthDone = map[string]bool{}
+	}
+	st.xaSynthDone[key] = true
+	st.xa[key] = true
+	st.xaActive = true
+	st.xaActiveKey = key
+	if err := st.statement("XA START " + xid); err != nil {
+		return err
+	}
+	if st.split != nil {
+		st.split.count++
+	}
+	return nil
+}
+
+func (st *emitState) needsSynthXAStart(key string) bool {
+	if key == "" || len(st.xaSynthStart) == 0 {
+		return false
+	}
+	return st.xaSynthStart[key] != "" && !st.xaSynthDone[key]
+}
+
 // flushPending emits the deferred BEGIN of key's group, if any — the group
 // begins in whichever file holds its first emitted statement.
 func (st *emitState) flushPending(key string) error {
@@ -366,13 +430,64 @@ func recStatementCount(rec *stagedRecord) int64 {
 
 // splitNeedsRotate reports whether rec belongs in the next file. A group
 // close always lands with its last statement (a file may exceed max by one
-// COMMIT), and a record bigger than max stays whole.
-func (st *emitState) splitNeedsRotate(max, count int64, rec *stagedRecord) bool {
+// COMMIT), a record bigger than max stays whole, and an active XA branch
+// (XA START through prepare or one-phase close) never splits across files.
+func (st *emitState) splitNeedsRotate(max, count, extra int64, rec *stagedRecord) bool {
+	if st.xaActive && rec.kind != recBegin {
+		return false
+	}
 	n := recStatementCount(rec)
-	if n == 0 || count == 0 || count+n <= max {
+	if n == 0 || count == 0 || count+extra+n <= max {
 		return false
 	}
 	return rec.kind != recClose || !st.open[rec.key]
+}
+
+const (
+	xaPhaseOther = iota
+	xaPhaseStart
+	xaPhaseEnd
+	xaPhasePrepare
+	xaPhaseClose
+)
+
+// xaStmtPhase classifies an XA QUERY verb for session-boundary tracking.
+// XA START/BEGIN opens an active branch that owns subsequent DML; XA PREPARE,
+// XA COMMIT, and XA ROLLBACK end that session-bound branch.
+func xaStmtPhase(sql string) int {
+	fields := strings.Fields(strings.TrimSuffix(strings.TrimSpace(sql), ";"))
+	if len(fields) < 2 || !strings.EqualFold(fields[0], "XA") {
+		return xaPhaseOther
+	}
+	switch strings.ToUpper(fields[1]) {
+	case "START", "BEGIN":
+		return xaPhaseStart
+	case "END":
+		return xaPhaseEnd
+	case "PREPARE":
+		return xaPhasePrepare
+	case "COMMIT", "ROLLBACK":
+		return xaPhaseClose
+	default:
+		return xaPhaseOther
+	}
+}
+
+func xaStmtXID(sql string) string {
+	s := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(sql), ";"))
+	if len(s) < 2 || !strings.EqualFold(s[:2], "XA") {
+		return ""
+	}
+	rest := strings.TrimSpace(s[2:])
+	for _, verb := range []string{"START", "BEGIN", "END", "PREPARE", "COMMIT", "ROLLBACK"} {
+		if len(rest) > len(verb) && strings.EqualFold(rest[:len(verb)], verb) {
+			next := rest[len(verb)]
+			if next == ' ' || next == '\t' || next == '\n' || next == '\r' {
+				return strings.TrimSpace(rest[len(verb):])
+			}
+		}
+	}
+	return ""
 }
 
 // rotateFor closes the file boundary decision for one record — after the
@@ -386,10 +501,10 @@ func (st *emitState) rotateFor(rec *stagedRecord) error {
 	}
 	st.closeForeign(rec.key)
 	extra := int64(0)
-	if st.pending[rec.key] {
+	if st.pending[rec.key] || st.needsSynthXAStart(rec.key) {
 		extra = 1
 	}
-	if !st.splitNeedsRotate(sp.max, sp.count+extra, rec) {
+	if !st.splitNeedsRotate(sp.max, sp.count, extra, rec) {
 		return nil
 	}
 	return st.rotate(rec)
@@ -503,6 +618,7 @@ func (a *Planner) emitRow(st *emitState, row model.RedoRow, bind redoBind) error
 		Table:     row.Table,
 		Op:        row.Op,
 		Columns:   columns,
+		Cols:      metas,
 		Before:    before,
 		After:     after,
 		PK:        row.PK,
@@ -539,7 +655,7 @@ func (a *Planner) emitRow(st *emitState, row model.RedoRow, bind redoBind) error
 			return rowMatchError(row)
 		}
 	}
-	if drops := relaxedModes(row, after, gen); len(drops) > 0 {
+	if drops := relaxedModes(row, columns, after, gen); len(drops) > 0 {
 		return st.write(modeWrap(statement, drops))
 	}
 	return st.line(statement)
@@ -571,7 +687,7 @@ func rowLiterals(row model.RedoRow, metas []model.FlashCol, image []any, docs []
 // relaxedModes lists the sql_mode flags that would reject a value this row
 // stored legally. The redo half of sqlemit.RelaxedModes: the after-image is
 // what INSERT and UPDATE write, so its generated-NULL check reads that one.
-func relaxedModes(row model.RedoRow, after []string, gen map[string]struct{}) []string {
+func relaxedModes(row model.RedoRow, columns, after []string, gen map[string]struct{}) []string {
 	var drops []string
 	if row.NonStrict {
 		drops = append(drops, "STRICT_ALL_TABLES", "STRICT_TRANS_TABLES")
@@ -579,7 +695,7 @@ func relaxedModes(row model.RedoRow, after []string, gen map[string]struct{}) []
 	if row.ZeroDate {
 		drops = append(drops, "NO_ZERO_DATE", "NO_ZERO_IN_DATE")
 	}
-	if row.Op != "DELETE" && sqlemit.OmittedGeneratedNull(row.Columns, after, gen) {
+	if row.Op != "DELETE" && sqlemit.OmittedGeneratedNull(columns, after, gen) {
 		drops = append(drops, "ERROR_FOR_DIVISION_BY_ZERO")
 	}
 	if len(drops) > 0 {

@@ -173,6 +173,47 @@ func TestFlashbackVerifyMatchesGeneratedScript(t *testing.T) {
 	if code != 0 || !strings.Contains(jout, `"ok": true`) || !strings.Contains(jout, `"statements":`) {
 		t.Fatalf("json exit %d\n%s\n%s", code, jout, errOut)
 	}
+
+	// Mutating a mode-0 CALL token or dropping a payload semicolon must fail
+	// identically in both JSON and SQL verify modes with exit 6 and empty stdout.
+	tok := strings.TrimPrefix(fileCall, "binlogviz.binlogviz_fb_end_")
+	callLine := "CALL " + fileCall + "();"
+	trailerAt := strings.Index(stdout, "-- binlogviz-trailer")
+	lastCall := strings.LastIndex(stdout[:trailerAt], callLine)
+	if lastCall < 0 || len(tok) != 16 {
+		t.Fatalf("missing call line %q in script", callLine)
+	}
+	badToken := stdout[:lastCall] + "CALL binlogviz.binlogviz_fb_end_0000000000000000();" + stdout[lastCall+len(callLine):]
+
+	lastPayload := strings.LastIndex(stdout[:trailerAt], "SET @binlogviz_sql = ")
+	lineEnd := strings.IndexByte(stdout[lastPayload:], '\n')
+	if lastPayload < 0 || lineEnd < 0 {
+		t.Fatal("missing final payload line")
+	}
+	origLine := stdout[lastPayload : lastPayload+lineEnd]
+	noSemi := stdout[:lastPayload] + strings.TrimSuffix(origLine, ";") + stdout[lastPayload+lineEnd:]
+
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{"mismatched_call_token", badToken},
+		{"missing_payload_semicolon", noSemi},
+	} {
+		badPath := filepath.Join(t.TempDir(), tc.name+".sql")
+		if err := os.WriteFile(badPath, []byte(tc.body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		for _, args := range [][]string{
+			{"--error-format", "json", "flashback", "verify", badPath, "--format", "json"},
+			{"--error-format", "json", "flashback", "verify", badPath},
+		} {
+			code, out, errOut := runRoot(t, args...)
+			if code != 6 || out != "" {
+				t.Fatalf("%s (%v): exit=%d stdout_bytes=%d stderr=%s", tc.name, args, code, len(out), errOut)
+			}
+		}
+	}
 }
 
 func TestFlashbackVerifyMemoryCeiling(t *testing.T) {

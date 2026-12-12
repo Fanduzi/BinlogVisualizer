@@ -82,6 +82,8 @@ func (s *flashSpill) internCols(cols []model.FlashCol) uint64 {
 			e.bool(c.HasPrec)
 			e.int(int64(c.FSP))
 			e.bool(c.HasFSP)
+			e.uint(uint64(c.Typ))
+			e.bool(c.Binary)
 		}
 	}
 	key := string(e.b)
@@ -101,6 +103,7 @@ func (s *flashSpill) append(g *flashGroup) error {
 	e.str(g.path)
 	e.int(g.pos)
 	e.int(g.id)
+	e.int(g.xaID)
 	e.uint(uint64(g.chunk))
 	e.uint(uint64(len(g.rows)))
 	for i := range g.rows {
@@ -209,7 +212,7 @@ func (s *flashSpill) backward(fn func(*flashGroup) error) error {
 
 func (s *flashSpill) decode(b []byte) (*flashGroup, error) {
 	d := spillDec{b: b}
-	g := &flashGroup{key: d.str(), gtid: d.str(), path: d.str(), pos: d.int(), id: d.int(), chunk: int(d.uint())}
+	g := &flashGroup{key: d.str(), gtid: d.str(), path: d.str(), pos: d.int(), id: d.int(), xaID: d.int(), chunk: int(d.uint())}
 	n := int(d.uint())
 	if d.err != nil || n < 0 || n > len(b) {
 		return nil, errSpillCorrupt

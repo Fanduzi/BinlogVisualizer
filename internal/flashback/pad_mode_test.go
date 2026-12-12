@@ -18,9 +18,9 @@ func TestFlashbackStripsPadAndMarksKeyedUndos(t *testing.T) {
 		flashRow("DELETE", false, []int{0}),
 		flashRow("INSERT", false, []int{0}),
 	)
-	const strip = "SET @binlogviz_saved_mode = @@SESSION.sql_mode, SESSION sql_mode = REPLACE(REPLACE(@@SESSION.sql_mode, 'PAD_CHAR_TO_FULL_LENGTH', ''), 'NO_BACKSLASH_ESCAPES', '')"
+	const strip = "SET @binlogviz_saved_mode = @@SESSION.sql_mode, SESSION sql_mode = CONCAT_WS(',', NULLIF(TRIM(BOTH ',' FROM REPLACE(REPLACE(@@SESSION.sql_mode, 'PAD_CHAR_TO_FULL_LENGTH', ''), 'NO_BACKSLASH_ESCAPES', '')), ''), 'NO_AUTO_VALUE_ON_ZERO')"
 	if !strings.Contains(sql, strip) {
-		t.Fatalf("header does not strip PAD_CHAR_TO_FULL_LENGTH:\n%s", sql)
+		t.Fatalf("header does not configure PAD_CHAR_TO_FULL_LENGTH/NO_BACKSLASH_ESCAPES/NO_AUTO_VALUE_ON_ZERO:\n%s", sql)
 	}
 	if strings.Contains(sql, "binlogviz: undo committed") || !strings.Contains(sql, `'undo committed, '`) {
 		t.Fatal("commit marker must be assembled from pieces")
