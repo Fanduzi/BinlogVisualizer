@@ -281,3 +281,56 @@ func TestReadEventsReusesOnlyMatchingTableMaps(t *testing.T) {
 		t.Fatal("replacing a table map must preserve existing references to it")
 	}
 }
+
+func TestParseFilesRequiresInitialFormatDescriptionPerFile(t *testing.T) {
+	const valid = "testdata/mysql-8.0.46-committed-duration.binlog"
+	data, err := os.ReadFile(valid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	magicOnly := filepath.Join(dir, "magic-only.binlog")
+	if err := os.WriteFile(magicOnly, data[:binlogMagicSize], 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Magic followed directly by the fixture's GTID frame [197,276) with no FDE.
+	noFDE := filepath.Join(dir, "no-fde-gtid.binlog")
+	if err := os.WriteFile(noFDE, append(append([]byte{}, data[:binlogMagicSize]...), data[197:276]...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Valid file containing only an FDE must still parse cleanly.
+	fdeLen := int(binary.LittleEndian.Uint32(data[binlogMagicSize+eventSizeOffset:]))
+	fdeOnly := filepath.Join(dir, "fde-only.binlog")
+	if err := os.WriteFile(fdeOnly, data[:binlogMagicSize+fdeLen], 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, bad := range []struct {
+		name string
+		path string
+	}{
+		{"magic-only after valid", magicOnly},
+		{"non-FDE first event after valid", noFDE},
+	} {
+		t.Run(bad.name, func(t *testing.T) {
+			err := NewParser().ParseFiles([]string{valid, bad.path}, func(RawEvent) error { return nil })
+			if !errors.Is(err, ErrNoFormatDescription) {
+				t.Fatalf("err = %v, want ErrNoFormatDescription", err)
+			}
+		})
+	}
+
+	var fdeEvents int
+	if err := NewParser().ParseFiles([]string{fdeOnly}, func(raw RawEvent) error {
+		if raw.EventType != kindFormatDescription {
+			t.Fatalf("unexpected event %q in FDE-only file", raw.EventType)
+		}
+		fdeEvents++
+		return nil
+	}); err != nil {
+		t.Fatalf("FDE-only file failed: %v", err)
+	}
+	if fdeEvents != 1 {
+		t.Fatalf("FDE-only events = %d, want 1", fdeEvents)
+	}
+}

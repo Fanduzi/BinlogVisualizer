@@ -184,3 +184,73 @@ func bytesRepeat(b byte, n int) []byte {
 	}
 	return out
 }
+
+func TestCaptureRowImagesDetectsChangesPastByte64(t *testing.T) {
+	prefix := strings.Repeat("a", model.MaxRowValueBytes)
+	table := &replication.TableMapEvent{
+		ColumnCount: 3,
+		ColumnName:  [][]byte{[]byte("id"), []byte("sku"), []byte("payload")},
+		ColumnType:  []byte{mysql.MYSQL_TYPE_LONG, mysql.MYSQL_TYPE_VARCHAR, mysql.MYSQL_TYPE_BLOB},
+	}
+	blobBefore := append(bytesRepeat('x', model.MaxRowValueBytes), '1')
+	blobAfter := append(bytesRepeat('x', model.MaxRowValueBytes), '2')
+
+	imgs, omitted := captureRowImages(&replication.RowsEvent{
+		ColumnCount: 3,
+		Table:       table,
+		Rows: [][]any{
+			{int32(1), prefix + "b", blobBefore},
+			{int32(1), prefix + "c", blobAfter},
+		},
+	}, kindUpdateRows, "shop", "inventory", nil)
+	if omitted != 0 || len(imgs) != 1 {
+		t.Fatalf("imgs=%d omitted=%d", len(imgs), omitted)
+	}
+	if got := strings.Join(imgs[0].Changed, ","); got != "sku,payload" {
+		t.Fatalf("Changed = %q, want sku,payload", got)
+	}
+	if imgs[0].Before[1].Text != imgs[0].After[1].Text {
+		t.Fatalf("expected display cells to stay bounded at 64 bytes: before=%q after=%q", imgs[0].Before[1].Text, imgs[0].After[1].Text)
+	}
+
+	// Identical >64-byte values stay unchanged, and skipped after-image columns
+	// still preserve the before-image fallback without marking a change.
+	unchanged, _ := captureRowImages(&replication.RowsEvent{
+		ColumnCount: 3,
+		Table:       table,
+		Rows: [][]any{
+			{int32(1), prefix + "b", blobBefore},
+			{int32(1), prefix + "b", nil},
+		},
+		SkippedColumns: [][]int{nil, {2}},
+	}, kindUpdateRows, "shop", "inventory", nil)
+	if len(unchanged) != 1 || len(unchanged[0].Changed) != 0 {
+		t.Fatalf("expected no changed columns, got %+v", unchanged[0].Changed)
+	}
+}
+
+func TestPrimaryKeyValuesPreserveFullLongTextIdentity(t *testing.T) {
+	prefix := strings.Repeat("a", model.MaxRowValueBytes)
+	table := &replication.TableMapEvent{
+		ColumnCount: 2,
+		ColumnName:  [][]byte{[]byte("wh"), []byte("sku")},
+		ColumnType:  []byte{mysql.MYSQL_TYPE_LONG, mysql.MYSQL_TYPE_VARCHAR},
+		PrimaryKey:  []uint64{0, 1},
+	}
+	keys := primaryKeyValues(&replication.RowsEvent{
+		ColumnCount: 2,
+		Table:       table,
+		Rows: [][]any{
+			{int32(1), prefix + "b"},
+			{int32(1), prefix + "b"},
+			{int32(1), prefix + "d"},
+			{int32(1), prefix + "d"},
+		},
+	}, kindUpdateRows, pkMetaFrom(table))
+	if len(keys) != 2 || keys[0] == keys[1] {
+		t.Fatalf("distinct long primary keys collapsed: %v", keys)
+	}
+	if keys[0] != "wh=1, sku="+prefix+"b" || keys[1] != "wh=1, sku="+prefix+"d" {
+		t.Fatalf("unexpected primary keys: %v", keys)
+	}
+}

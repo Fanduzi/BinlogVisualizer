@@ -37,6 +37,7 @@ type RawEvent struct {
 	XID                      string // Decimal transaction XID; empty means unavailable.
 	XIDUint                  uint64
 	XAXID                    string // SQL-form XA identifier; empty means unavailable.
+	XAOnePhase               bool   // True when XA_PREPARE_LOG_EVENT carries the one-phase flag.
 	ActorUser                string
 	ActorHost                string
 	RowCount                 int

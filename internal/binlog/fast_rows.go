@@ -1,6 +1,7 @@
 package binlog
 
 import (
+	"bytes"
 	"encoding/binary"
 	"fmt"
 	"strconv"
@@ -430,13 +431,29 @@ func formatScannedKey(dst []byte, key []scanKeyPart, parts [][]byte) []byte {
 		case data == nil:
 			dst = append(dst, "NULL"...)
 		case part.textPrefix > 0:
-			cell := model.RowCell{Text: boundText(string(data[part.textPrefix:]))}
-			dst = append(dst, formatPKText(cell)...)
+			dst = appendPKTextBytes(dst, data[part.textPrefix:])
 		default:
 			dst = appendScannedInteger(dst, data, part.unsigned)
 		}
 	}
 	return dst
+}
+
+func appendPKTextBytes(dst, raw []byte) []byte {
+	if needsPKQuote(raw) {
+		return strconv.AppendQuote(dst, string(raw))
+	}
+	return append(dst, raw...)
+}
+
+func needsPKQuote(raw []byte) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	if len(bytes.TrimSpace(raw)) != len(raw) {
+		return true
+	}
+	return bytes.ContainsAny(raw, ",=\"")
 }
 
 func countFixedRows(data []byte, nullLen, rowSize int) (int, bool) {

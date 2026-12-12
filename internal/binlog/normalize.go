@@ -102,6 +102,7 @@ func fillNormalizedEvent(dst *model.NormalizedEvent, raw *RawEvent) {
 		XID:               raw.XID,
 		XIDUint:           raw.XIDUint,
 		XAXID:             raw.XAXID,
+		XAOnePhase:        raw.XAOnePhase,
 		ActorUser:         raw.ActorUser,
 		ActorHost:         raw.ActorHost,
 		Schema:            raw.Schema,

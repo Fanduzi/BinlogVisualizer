@@ -746,8 +746,8 @@ func TestAnalyzeMapReducePositionErrors(t *testing.T) {
 	}{
 		{"not-boundary", paths[0], int64Pointer(gtids[9] + 1), nil, 3, "not an exact event boundary"},
 		{"past-eof", paths[0], nil, int64Pointer(int64(len(image)) + 1), 3, "out of range"},
-		{"start-below-header", paths[0], int64Pointer(2), nil, 5, "before the first binlog event boundary"},
-		{"stop-below-header", paths[0], nil, int64Pointer(3), 5, "before the first binlog event boundary"},
+		{"start-below-header", paths[0], int64Pointer(2), nil, 1, "before the first binlog event boundary"},
+		{"stop-below-header", paths[0], nil, int64Pointer(3), 1, "before the first binlog event boundary"},
 		{"crc-outside", corruptFilteredJSONRow(t, image, false), &gtids[9], nil, 5, "CRC32"},
 		{"json-outside", corruptFilteredJSONRow(t, image, true), &gtids[9], nil, 5, "JSON"},
 		{"corruption-before-boundary-check", corruptFilteredJSONRow(t, image, false), int64Pointer(gtids[9] + 1), nil, 5, "CRC32"},

@@ -2,7 +2,6 @@
 package binlogviz
 
 import (
-	"os"
 	"runtime"
 	"time"
 
@@ -88,53 +87,6 @@ func defaultAnalyzeProbeWorkers(pathCount int) int {
 		workers = pathCount
 	}
 	return workers
-}
-
-func coarseFilterPathsByModTime(paths []string, startTime, endTime time.Time) ([]string, error) {
-	if len(paths) == 0 || (startTime.IsZero() && endTime.IsZero()) {
-		return append([]string(nil), paths...), nil
-	}
-
-	modTimes := make([]time.Time, len(paths))
-	for index, path := range paths {
-		info, err := os.Stat(path)
-		if err != nil {
-			return nil, err
-		}
-		modTimes[index] = info.ModTime().UTC()
-	}
-
-	startIndex := 0
-	if !startTime.IsZero() {
-		startIndex = len(paths) - 1
-		for index, modTime := range modTimes {
-			if !modTime.Before(startTime) {
-				startIndex = index
-				break
-			}
-		}
-		if startIndex > 0 {
-			startIndex--
-		}
-	}
-
-	endIndex := len(paths) - 1
-	if !endTime.IsZero() {
-		for index, modTime := range modTimes {
-			if !modTime.Before(endTime) {
-				endIndex = index
-				break
-			}
-		}
-		if endIndex+1 < len(paths) {
-			endIndex++
-		}
-	}
-	if endIndex < startIndex {
-		endIndex = startIndex
-	}
-
-	return append([]string(nil), paths[startIndex:endIndex+1]...), nil
 }
 
 func probeOverlapsWindow(probe binlog.FileProbe, start, end time.Time) bool {

@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"binlogviz/internal/model"
 )
@@ -354,12 +355,25 @@ func (a *hotRowAggregator) Snapshot() model.HotRowReport {
 	if a == nil {
 		return model.HotRowReport{TrackLimit: HotRowTrackLimit}
 	}
-	rows := make([]model.HotRow, 0, len(a.byKey))
+	accs := make([]*hotAcc, 0, len(a.byKey))
 	for _, acc := range a.byKey {
+		accs = append(accs, acc)
+	}
+	sort.Slice(accs, func(i, j int) bool {
+		if accs[i].touches != accs[j].touches {
+			return accs[i].touches > accs[j].touches
+		}
+		if accs[i].txns != accs[j].txns {
+			return accs[i].txns > accs[j].txns
+		}
+		return hotKeyLess(accs[i].key, accs[j].key)
+	})
+	rows := make([]model.HotRow, 0, len(accs))
+	for _, acc := range accs {
 		rows = append(rows, model.HotRow{
 			Schema:       acc.key.schema,
 			Table:        acc.key.table,
-			PrimaryKey:   acc.key.text(),
+			PrimaryKey:   formatHotRowDisplayKey(acc.key),
 			Touches:      acc.touches,
 			Transactions: acc.txns,
 			FirstTime:    acc.firstAt,
@@ -374,21 +388,6 @@ func (a *hotRowAggregator) Snapshot() model.HotRowReport {
 			KeySource:    hotRowSource(acc),
 		})
 	}
-	sort.Slice(rows, func(i, j int) bool {
-		if rows[i].Touches != rows[j].Touches {
-			return rows[i].Touches > rows[j].Touches
-		}
-		if rows[i].Transactions != rows[j].Transactions {
-			return rows[i].Transactions > rows[j].Transactions
-		}
-		if rows[i].Schema != rows[j].Schema {
-			return rows[i].Schema < rows[j].Schema
-		}
-		if rows[i].Table != rows[j].Table {
-			return rows[i].Table < rows[j].Table
-		}
-		return rows[i].PrimaryKey < rows[j].PrimaryKey
-	})
 	gaps := make([]model.HotRowGap, 0, len(a.unavailable))
 	for _, gap := range a.unavailable {
 		gaps = append(gaps, gap)
@@ -418,4 +417,148 @@ func (a *hotRowAggregator) Snapshot() model.HotRowReport {
 		Overflow:    a.overflow,
 		KeySource:   keySource,
 	}
+}
+
+// formatHotRowDisplayKey applies the 64-byte display bound only when rendering
+// retained keys in Finalize(), after aggregation used the complete identity.
+func formatHotRowDisplayKey(k hotKey) string {
+	text := k.text()
+	if len(text) <= model.MaxRowValueBytes {
+		return text
+	}
+	return boundHotRowPK(text)
+}
+
+func boundHotRowPK(pk string) string {
+	var b strings.Builder
+	rest := pk
+	changed := false
+	for i := 0; len(rest) > 0; i++ {
+		sepLen := 0
+		if i > 0 {
+			if !strings.HasPrefix(rest, ", ") {
+				return pk
+			}
+			sepLen = 2
+			rest = rest[2:]
+		}
+		eq := strings.IndexByte(rest, '=')
+		if eq < 0 {
+			return pk
+		}
+		name := rest[:eq+1]
+		valRest := rest[eq+1:]
+		rawVal, quoted, next, ok := scanPKPartValue(valRest)
+		if !ok {
+			return pk
+		}
+		token := valRest[:len(valRest)-len(next)]
+		bounded, partChanged := boundHotRowValue(rawVal, token, quoted)
+		if partChanged && !changed {
+			changed = true
+			b.Grow(len(pk))
+			prefixEnd := len(pk) - len(rest) - sepLen
+			b.WriteString(pk[:prefixEnd])
+		}
+		if changed {
+			if i > 0 {
+				b.WriteString(", ")
+			}
+			b.WriteString(name)
+			b.WriteString(bounded)
+		}
+		rest = next
+	}
+	if !changed {
+		return pk
+	}
+	return b.String()
+}
+
+func scanPKPartValue(s string) (rawVal string, quoted bool, rest string, ok bool) {
+	if len(s) > 0 && s[0] == '"' {
+		end := 1
+		for end < len(s) {
+			if s[end] == '\\' {
+				end += 2
+				continue
+			}
+			if s[end] == '"' {
+				end++
+				break
+			}
+			end++
+		}
+		if end > len(s) || s[end-1] != '"' {
+			return "", false, "", false
+		}
+		unquoted, err := strconv.Unquote(s[:end])
+		if err != nil {
+			return "", false, "", false
+		}
+		return unquoted, true, s[end:], true
+	}
+	if idx := strings.Index(s, ", "); idx >= 0 {
+		return s[:idx], false, s[idx:], true
+	}
+	return s, false, "", true
+}
+
+func boundHotRowValue(raw, token string, quoted bool) (string, bool) {
+	if !quoted {
+		if bounded, isBlob, changed := boundHotRowBlob(raw); isBlob {
+			if !changed {
+				return token, false
+			}
+			return formatHotRowPKToken(bounded), true
+		}
+	}
+	if len(raw) <= model.MaxRowValueBytes {
+		return token, false
+	}
+	cut := model.MaxRowValueBytes
+	for cut > 0 && !utf8.RuneStart(raw[cut]) {
+		cut--
+	}
+	truncated := raw[:cut] + model.TruncationMarker(cut, len(raw))
+	return formatHotRowPKToken(truncated), true
+}
+
+// formatHotRowPKToken matches binlog.formatPKText quoting so composite keys
+// remain unambiguously delimited after display truncation.
+func formatHotRowPKToken(text string) string {
+	if strings.ContainsAny(text, ",=\"") || strings.TrimSpace(text) != text {
+		return strconv.Quote(text)
+	}
+	return text
+}
+
+func boundHotRowBlob(raw string) (bounded string, isBlob, changed bool) {
+	const suffix = " bytes)"
+	if !strings.HasPrefix(raw, "0x") || !strings.HasSuffix(raw, suffix) {
+		return "", false, false
+	}
+	open := strings.LastIndex(raw, " (")
+	if open < 2 {
+		return "", false, false
+	}
+	sizeText := raw[open+2 : len(raw)-len(suffix)]
+	n, err := strconv.Atoi(sizeText)
+	if err != nil || n < 0 || strconv.Itoa(n) != sizeText {
+		return "", false, false
+	}
+	hexPart := raw[2:open]
+	if len(hexPart) != 2*n {
+		return "", false, false
+	}
+	for i := 0; i < len(hexPart); i++ {
+		c := hexPart[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return "", false, false
+		}
+	}
+	if n <= model.MaxRowValueBytes {
+		return "", true, false
+	}
+	return "0x" + hexPart[:2*model.MaxRowValueBytes] + model.TruncationMarker(model.MaxRowValueBytes, n), true, true
 }

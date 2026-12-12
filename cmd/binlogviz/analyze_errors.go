@@ -45,6 +45,16 @@ func wrapParseError(err error) error {
 		msg := i18n.Tf("error.corruptEvent", map[string]any{"Path": corrupt.Path, "Offset": corrupt.Offset, "Cause": corrupt.Cause})
 		return clierr.WithDetails(clierr.KindCorrupt, clierr.Errorf(clierr.KindCorrupt, "%s", msg), map[string]any{"path": corrupt.Path, "offset": corrupt.Offset, "cause": corrupt.Cause})
 	}
+	if errors.Is(err, binlog.ErrNoFormatDescription) {
+		return clierr.Errorf(clierr.KindCorrupt, "%s", i18n.T("error.noFormatDescription"))
+	}
+	// Preserve a typed consumer or analyzer error that crossed the parser callback
+	// boundary (for example a wrong-flavor GTID selector mismatch) instead of
+	// overwriting its kind with corrupt.
+	var typed *clierr.Error
+	if errors.As(err, &typed) {
+		return &localizedCause{msg: i18n.Tf("error.parseError", map[string]any{"Error": err.Error()}), cause: err}
+	}
 	if mapped := mapBinlogParseError(err.Error()); mapped != "" {
 		return clierr.Errorf(clierr.KindCorrupt, "%s", mapped)
 	}

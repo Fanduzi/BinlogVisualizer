@@ -406,3 +406,29 @@ func TestQuerySummariesFollowRankedTransactionsAndPersistedDetails(t *testing.T)
 		t.Fatalf("persisted details = %+v", stored)
 	}
 }
+
+func TestMappedSQLFingerprintsBoundedStoredPrefix(t *testing.T) {
+	// Comment extends past MaxStoredSQLBytes so the stored 4,096-byte prefix
+	// ends inside the comment and fingerprints as "insert", matching the string path.
+	longSQL := "INSERT /*" + strings.Repeat("x", 4500) + "*/ INTO users VALUES (123)"
+	var memo fingerprintMemo
+	gotMapped := memo.mappedSQL([]byte(longSQL))
+	gotString := FingerprintSQL(longSQL[:model.MaxStoredSQLBytes])
+	if gotMapped != "insert" || gotMapped != gotString {
+		t.Fatalf("mapped=%q string=%q, want both %q", gotMapped, gotString, "insert")
+	}
+	summary := (stmtSource{raw: []byte(longSQL)}).summary()
+	if !strings.Contains(summary, strconv.Itoa(len(longSQL))) {
+		t.Fatalf("summary lost original byte length %d: %q", len(longSQL), summary)
+	}
+
+	// A multi-byte rune straddling byte 4096 must trim cleanly to the rune boundary.
+	utf8SQL := "UPDATE t SET note='" + strings.Repeat("a", model.MaxStoredSQLBytes-len("UPDATE t SET note='")-1) + "€' WHERE id=1"
+	trimmed := string(boundMappedSQLBytes([]byte(utf8SQL)))
+	if len(trimmed) != model.MaxStoredSQLBytes-1 {
+		t.Fatalf("trimmed UTF-8 prefix len = %d, want %d", len(trimmed), model.MaxStoredSQLBytes-1)
+	}
+	if got, want := memo.mappedSQL([]byte(utf8SQL)), FingerprintSQL(trimmed); got != want {
+		t.Fatalf("UTF-8 mapped=%q, want %q", got, want)
+	}
+}

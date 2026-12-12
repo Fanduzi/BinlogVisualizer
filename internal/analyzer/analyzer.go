@@ -326,6 +326,11 @@ func (a *Analyzer) consume(ev *model.NormalizedEvent, relation windowRelation) e
 	a.withTxnLocation(ev)
 	if a.opts.HasGTIDSelectors() || a.opts.HasThreadIDSelector() {
 		if relation != insideWindow || ev.TxnKey == "" {
+			if a.opts.HasThreadIDSelector() && ev.TxnKey != "" {
+				if err := a.resolvePendingThreadGroup(ev.TxnKey); err != nil {
+					return err
+				}
+			}
 			return a.persistCompletedTransactions()
 		}
 		// An event of a group it just closed (XID, COMMIT, a GTID-started
@@ -651,6 +656,9 @@ func (a *Analyzer) persistCompletedTransactions() error {
 		if a.opts.HasThreadIDSelector() {
 			tGroup = a.threadGroups[txn.TxnKey]
 			delete(a.threadGroups, txn.TxnKey)
+			if err := a.resolveFinalizedPendingThread(txn, tGroup); err != nil {
+				return err
+			}
 		}
 		if a.opts.HasGTIDSelectors() {
 			group := a.gtidGroups[txn.TxnKey]
@@ -703,6 +711,12 @@ func (a *Analyzer) persistCompletedTransactions() error {
 			}
 			if !keep {
 				continue
+			}
+		}
+		if d := &b.pending[i]; d.openExplicit {
+			b.openExplicitGroups++
+			if d.openDML != nil {
+				b.openDML = append(b.openDML, *d.openDML)
 			}
 		}
 		if retainCompletedTransaction(txn) {
