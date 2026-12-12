@@ -250,7 +250,7 @@ DDL 时间线在 binlog 有 GTID 时给出持有该 DDL 的事务（MySQL `uuid:
 
 ### 保存快照时的行为
 
-`analyze` 可以选择把写到 `stdout` 的同一份 JSON 载荷持久化到快照目录。
+`analyze` 可以在向 `stdout` 输出报告的同时，将一份 JSON 快照持久化到快照目录。`--snapshot-name` 始终以 UTC 保存完整的 diagnostics，而 `--diagnostics` 和 `--tz` 只作用于 `stdout`。
 
 ```bash
 binlogviz analyze --from-dir /var/lib/mysql --prefix mysql-bin. \
@@ -561,21 +561,21 @@ binlogviz analyze mysql-bin.000123 \
 命令会拒绝以下非法组合：
 
 - 位置参数文件与 `--from-dir`、`--prefix` 或 `--index-file` 同时出现
-- 位置参数文件与 `--host` 同时出现
-- `--host` 与 `--from-dir`、`--prefix`、`--index-file`、`--start-position` 或 `--stop-position` 同时出现
-- `--defaults-file` 或 `--defaults-group-suffix` 与位置参数文件、`-`、`--from-dir`、`--prefix`、`--index-file`、`--start-position` 或 `--stop-position` 同时出现
+- 位置参数文件或 `-` 与 `--host`、`--socket`、`--defaults-file` 或 `--defaults-group-suffix` 同时出现
+- `--host`、`--socket`、`--defaults-file` 或 `--defaults-group-suffix` 与 `--from-dir`、`--prefix`、`--index-file`、`--start-position` 或 `--stop-position` 同时出现
+- 空的 `--socket` 路径、`--socket` 与 `--host` 或 `--port` 同时出现、从 `--defaults-file` 选中 Unix 套接字时显式传入 `--port`，或在 Unix 套接字上使用 `--ssl-mode verify_identity`
 - `--defaults-group-suffix` 没有搭配 `--defaults-file`，或 `--defaults-file` 为空
 - 只提供 `--from-dir`，却没有 `--prefix` 或 `--index-file` 其中之一
 - 只提供 `--prefix` 或 `--index-file`，不提供 `--from-dir`
-- 提供了 `--port`、`--user`、`--password`、`--server-id`、`--start-file`、`--start-pos`、`--start-gtid`、`--ssl-mode`、`--ssl-ca`、`--ssl-cert` 或 `--ssl-key`，却既没有 `--host`，`--defaults-file` 里也没有 `host`
-- 既没有 `--host`，`--defaults-file` 里也没有 `host`
+- 提供了 `--port`、`--user`、`--password`、`--server-id`、`--start-file`、`--start-pos`、`--start-gtid`、`--ssl-mode`、`--ssl-ca`、`--ssl-cert` 或 `--ssl-key`，却没有 `--host`、`--socket`，或 `--defaults-file` 里的 `host`/`socket`
+- 使用 `--defaults-file` 且未传 `--host` 或 `--socket` 时，文件里既没有非空的 `host` 也没有非空的 `socket`
 - `--defaults-file` 不存在或无法读取（退出码 4，`details.reason` 为 `"defaults_file"`），或文件里有语法错误、未知的 `[binlogviz]` 选项、`!include`/`!includedir`、无效值（退出码 3）
 - `--ssl-cert` 与 `--ssl-key` 只提供其中之一，或在 `--ssl-mode disabled` 下提供 `--ssl-ca`/`--ssl-cert`/`--ssl-key`
 - `--start-gtid` 与 `--start-file` 或显式 `--start-pos` 同时出现
 - `--start-pos` 没有搭配 `--start-file`（单独使用 `--start-file` 是允许的，`--start-pos` 默认 `4`）
 - `--host` 的 host 部分为空（`:3306`）或 port 部分为空（`db:`）
 - `--start-pos` 小于 `4`、`--port 0` 或端口超过 `65535`、空的 `--start-gtid`，或 `--ssl-mode` 不是 `disabled`/`preferred`/`required`/`verify_ca`/`verify_identity`
-- 既没有位置参数文件，也没有完整的 discovery 参数对，也没有 `--host` 和 `--defaults-file`
+- 既没有位置参数文件，也没有完整的 discovery 参数对，也没有远程连接端点（`--host`、`--socket` 或 `--defaults-file`）
 - 使用 `--snapshot-name` 但没有同时设置 `--format json`
 
 代表性的失败案例：

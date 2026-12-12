@@ -119,7 +119,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          VERSION="${GITHUB_REF_NAME#v}"
+          if [[ "${GITHUB_REF_TYPE:-}" == "tag" ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="ci-${GITHUB_SHA}"
+          fi
           COMMIT_TIME="$(TZ=UTC0 git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ "${GITHUB_SHA}")"
           mkdir -p dist
           for attempt in 1 2 3; do
@@ -144,7 +148,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          VERSION="${GITHUB_REF_NAME#v}"
+          if [[ "${GITHUB_REF_TYPE:-}" == "tag" ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="ci-${GITHUB_SHA}"
+          fi
           GO_VERSION="$(go env GOVERSION | sed 's/^go//')"
           # git cannot read the bind-mounted checkout inside the container
           # (exit 128, hence -buildvcs=false), so the commit is resolved here.
@@ -214,7 +222,7 @@ jobs:
   release:
     name: github-release
     needs: [build, validate-homebrew]
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -368,7 +376,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          VERSION="${GITHUB_REF_NAME#v}"
+          if [[ "${GITHUB_REF_TYPE:-}" == "tag" ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="ci-${GITHUB_SHA}"
+          fi
           ctx="${RUNNER_TEMP}/container-ctx"
           rm -rf "${ctx}"
           mkdir -p "${ctx}/amd64" "${ctx}/arm64"
@@ -404,7 +416,7 @@ jobs:
           BINLOGVIZ_SMOKE_EXPECT_COMMIT: ${{ github.sha }}
         run: bash scripts/container_smoke.sh binlogviz:release-smoke
       - name: Log in to GitHub Container Registry
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         uses: docker/login-action@v4
         with:
           registry: ghcr.io
@@ -412,7 +424,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Compute container tags and labels
         id: meta
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         uses: docker/metadata-action@v6
         with:
           images: ghcr.io/fanduzi/binlogviz
@@ -422,7 +434,7 @@ jobs:
             type=semver,pattern=v{{version}}
             type=semver,pattern=v{{major}}.{{minor}}
       - name: Build and push multi-arch container image to GHCR
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         uses: docker/build-push-action@v7
         with:
           context: ${{ env.CONTAINER_CTX }}
