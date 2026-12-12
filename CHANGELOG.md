@@ -4,6 +4,28 @@ This file records user-visible changes for tagged releases.
 
 ## [Unreleased]
 
+## v0.48.1
+
+Release date: 2026-12-12
+
+Highlights:
+
+- Fixed two P0 split-output data-integrity bugs: preserved reverse-order undo across `--output-dir` flashback chunk boundaries (with overflow-safe per-table ceiling division) and kept active XA branches (including MariaDB GTID-embedded `XA START`) intact inside one split redo file.
+- Added source XA outcome tracking in `flashback` (discarding rolled-back XA rows/conflicts, keeping committed two-phase and `XA COMMIT ... ONE PHASE` transactions, refusing unresolved prepares at EOF) and fixed `redo` to stop duplicating `XA END` (`ERROR 1399`) while preserving `XA COMMIT <xid> ONE PHASE;`.
+- Eliminated four P1 `--where` false-positive evaluation bugs under ADR 0024 across exact division / approximate `DOUBLE` comparisons, unknown truth propagation through `NOT` / `IS [NOT] TRUE/FALSE`, unknown-collation text ordering, and temporal `DATE`/`DATETIME`/`TIMESTAMP`/`TIME` comparisons, verified against live MySQL 8.0, MySQL 8.4, and MariaDB 11.8 differential suites.
+
+Fixes:
+
+- Hardened flashback conflict detection, SQL fidelity, and redo safety: per-row conflict evidence under partial `--where`, later `MINIMAL` partial-PK extraction and uncertainty refusal, exact binary text matching in `--conflict guard` and no-PK predicates, `NO_AUTO_VALUE_ON_ZERO` replay setup, `CREATE TABLE IF NOT EXISTS` catalog retention, pre-filter generated-column checks, `flashback verify` JSON/SQL grammar parity, in-stream `CREATE TABLE` metadata for `MINIMAL` redo, and redo staged SQL spill accounting.
+- Fixed discovery, parser, and analyzer parity bugs: removed mtime pre-pruning in `--from-dir`, decoded zstd payload inner `TIMESTAMP` cells in UTC, required initial FDE on offset-0 local files, resolved pending GTID-only `--thread-id` slots, aggregated Hot Rows on complete primary keys with `Finalize`-only 64-byte display truncation and blob PK quoting, bounded mapped `ROWS_QUERY` to 4,096 UTF-8-safe bytes before fingerprinting, gated open-group evidence on selectors, computed `--show-rows` diffs pre-truncation, fixed relative `--index-file` joins, preserved typed `clierr.Error` across `wrapParseError`, and aliased stdin spool paths across all report sections.
+- Fixed remote 6-to-7-digit binlog rollover (`999999` → `1000000`), live remote probe socket deadlines, async `1236` mapping, auth-DDL redaction gaps, `remote://` replay availability, compare DDL identity, `snapshot rename` null-root rejection, workflow locking/validation/resume/snapshot safety, stdout `KindOutput` (exit 8) wrapping, and early `--lang` initialization.
+- Gated `release.yml` publication on `github.event_name == 'push'` so manual tag dispatches never republish, made non-tag archive versions slash-safe, fixed `scripts/compare-analyze-formats.sh` Bash 3.2 portability, and updated bilingual README, CLI, agent, readiness, and landing docs.
+
+Related notes:
+
+- [v0.48.1 release notes](docs/releases/release-notes-v0.48.1.md)
+- [v0.48.1 中文发行说明](docs/releases/release-notes-v0.48.1.zh-CN.md)
+
 ## v0.48.0
 
 Release date: 2026-12-10
