@@ -130,16 +130,15 @@ func (a *Planner) PrepareSplit(spec splitout.Spec) error {
 		if st.needsSynthXAStart(rec.key) {
 			st.xaSynthDone[rec.key] = true
 			st.xa[rec.key] = true
-			st.xaActive = true
-			st.xaActiveKey = rec.key
+			st.startXA(rec.key)
 			count++
 		}
 		if st.pending[rec.key] {
 			delete(st.pending, rec.key)
 			count++
 		}
+		count += st.recStatementCount(rec)
 		st.track(rec)
-		count += recStatementCount(rec)
 		return nil
 	})
 }

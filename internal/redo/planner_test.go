@@ -1,6 +1,7 @@
 package redo
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -8,6 +9,7 @@ import (
 	"github.com/go-mysql-org/go-mysql/mysql"
 
 	"binlogviz/internal/model"
+	"binlogviz/internal/splitout"
 )
 
 // intCol/varcharCol are the minimal column facts EmitLiteral needs for the
@@ -74,6 +76,92 @@ func sqlLines(t *testing.T, sql string) []string {
 		}
 	}
 	return lines
+}
+
+func TestRedoXAPrepareMarkerReplay(t *testing.T) {
+	const (
+		queryXID  = "'x'"
+		markerXID = "X'78',X'',1"
+		insert    = "INSERT INTO `shop`.`orders` (`id`, `note`) VALUES (1, 'a');"
+	)
+	for _, tc := range []struct {
+		name        string
+		loggedStart bool
+		loggedEnd   bool
+		onePhase    bool
+		unkeyed     bool
+	}{
+		{name: "mysql two phase", loggedStart: true, loggedEnd: true},
+		{name: "mysql one phase", loggedStart: true, loggedEnd: true, onePhase: true},
+		{name: "unkeyed one phase", loggedStart: true, loggedEnd: true, onePhase: true, unkeyed: true},
+		{name: "mariadb two phase"},
+		{name: "embedded start one phase", onePhase: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			key := "branch"
+			if tc.unkeyed {
+				key = ""
+			}
+			row := ev("ROWS", key, "uuid:1", insertRow())
+			marker := ev("XA_PREPARE", key, "uuid:1")
+			marker.XAXID, marker.XAOnePhase = markerXID, tc.onePhase
+			events := []model.NormalizedEvent{ev("GTID", key, "uuid:1")}
+			start := "XA START " + markerXID
+			if tc.loggedStart {
+				start = "XA START " + queryXID
+				events = append(events, model.NormalizedEvent{EventType: "XA_START", TxnKey: key, QuerySQL: start})
+			}
+			events = append(events, row)
+			end := "XA END " + markerXID
+			if tc.loggedEnd {
+				end = "XA END " + queryXID
+				events = append(events, model.NormalizedEvent{EventType: "XA_END", TxnKey: key, QuerySQL: end})
+			}
+			events = append(events, marker)
+			terminal := "XA PREPARE " + markerXID
+			if tc.onePhase {
+				terminal = "XA COMMIT " + markerXID + " ONE PHASE"
+			}
+			wantBranch := []string{start + ";", insert, end + ";", terminal + ";"}
+			want := slices.Clone(wantBranch)
+			if !tc.onePhase {
+				commit := "XA COMMIT " + markerXID
+				events = append(events, model.NormalizedEvent{EventType: "XA_COMMIT", TxnKey: "commit", QuerySQL: commit})
+				want = append(want, commit+";")
+			}
+			p, sql, err := plan(t, Options{}, events...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := statements(sql); !slices.Equal(got, want) || p.Statements() != int64(len(want)) {
+				t.Fatalf("redo emitted %q (planner counted %d), want %q", got, p.Statements(), want)
+			}
+			_, parts := runSplit(t, splitout.Spec{MaxStatements: 1}, events...)
+			if len(parts) != len(want)-len(wantBranch)+1 || !slices.Equal(statements(parts[0]), wantBranch) {
+				t.Fatalf("split redo did not keep the XA branch together: %q", parts)
+			}
+			if !tc.onePhase && !slices.Equal(statements(parts[1]), want[len(wantBranch):]) {
+				t.Fatalf("split redo commit part: %q", parts[1])
+			}
+		})
+	}
+}
+
+func TestRedoXAPrepareMarkerWithoutXID(t *testing.T) {
+	for _, tc := range []struct {
+		onePhase bool
+		want     string
+	}{
+		{false, "-- XA PREPARE marker (xid unavailable)"},
+		{true, "-- XA COMMIT ONE PHASE marker (xid unavailable)"},
+	} {
+		marker := ev("XA_PREPARE", "branch", "")
+		marker.XAOnePhase = tc.onePhase
+		_, sql, err := plan(t, Options{}, marker)
+		if err != nil || !slices.Equal(sqlLines(t, sql), []string{tc.want}) {
+			t.Fatalf("marker without XID: %q, err = %v, want %q", sql, err, tc.want)
+		}
+	}
 }
 
 func TestInsertRowsEmitInsideLoggedGroup(t *testing.T) {

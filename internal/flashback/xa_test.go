@@ -125,6 +125,23 @@ func TestFlashbackXAReusedXIDAndRolledBackConflictCleanup(t *testing.T) {
 	}
 }
 
+func TestFlashbackKeepsXAOnePhase(t *testing.T) {
+	plan := feedXA(t, analyzer.Options{}, flashback.Options{},
+		model.NormalizedEvent{EventType: "GTID", GTID: conflictUUID + ":1"},
+		model.NormalizedEvent{EventType: "XA_START", XAXID: "'x'", QuerySQL: "XA START 'x'"},
+		model.NormalizedEvent{EventType: "ROWS", Operation: "DELETE", Schema: "s", Table: "heap", RowCount: 1, FlashRows: []model.FlashRow{heapDelete("'kept'")}},
+		model.NormalizedEvent{EventType: "XA_END", XAXID: "'x'", QuerySQL: "XA END 'x'"},
+		model.NormalizedEvent{EventType: "XA_PREPARE", XAXID: "X'78',X'',1", XAOnePhase: true},
+	)
+	sql, err := plan.SQL()
+	if err != nil {
+		t.Fatalf("one-phase XA failed: %v", err)
+	}
+	if !scriptHas(sql, "INSERT INTO `s`.`heap` (`v`) VALUES ('kept')") {
+		t.Fatalf("one-phase XA missing undo:\n%s", sql)
+	}
+}
+
 func TestFlashbackMariaDBXAWithoutXAStart(t *testing.T) {
 	// MariaDB embeds XA START in MARIADB_GTID_EVENT, so ROWS arrive before
 	// XA_PREPARE/XA_END. Rolled-back branches must still be discarded,

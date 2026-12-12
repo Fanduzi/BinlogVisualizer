@@ -128,8 +128,13 @@ func (a *Planner) observeXA(ev model.NormalizedEvent, txnKey string) {
 			t.bindTxn(id, txnKey)
 		}
 		a.promoteOpenTxnToXA(txnKey, id)
-		if br := t.branches[id]; br != nil && br.status == xaOpen {
-			br.status = xaPrepared
+		if br := t.branches[id]; br != nil {
+			if ev.XAOnePhase {
+				br.status = xaCommitted
+				delete(t.activeByXID, br.xid)
+			} else if br.status == xaOpen {
+				br.status = xaPrepared
+			}
 		}
 		t.pendingStartID = 0
 	case "XA_COMMIT":
