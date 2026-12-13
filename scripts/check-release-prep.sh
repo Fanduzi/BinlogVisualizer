@@ -13,7 +13,7 @@ Checks that the release surfaces are ready for vX.Y.Z:
   2. CHANGELOG.md has a non-empty section for the version (outside code
      fences and HTML comments)
   3. README.md and README_ZH.md install pins name the version (and no other)
-  4. no file under docs/landing/ names a release version, so a release never
+  4. no text under docs/landing/ names a release version, so a release never
      edits the landing page. Only release-shaped tokens count (vX.Y, vX.Y.Z
      or bare X.Y.Z — not 1.5 GB, MySQL 8.0 or 10.0.0.1), minus the contexts
      in scripts/landing-allowed-numbers.txt, which the Go landing guard
@@ -234,9 +234,12 @@ landing_versions() {
       (my $t = $1) =~ s/[ \t]+//g; print "$t\n";
     }'
 }
-landing_files="$(list_landing || true)"
-if [[ -z "$landing_files" ]]; then
-  fail "landing page missing: no files under $LANDING_DIR/"
+# Only the demo files checked by TestLandingDemoAssets are binary. Keep other
+# files under media/ in the version scan, including files read from a tag.
+landing_media="^$LANDING_DIR/media/binlogviz-(en|zh-CN)(\.jpg|(-720p)?\.mp4)$"
+landing_files="$(list_landing | grep -Ev "$landing_media" || true)"
+if ! has_file "$LANDING_DIR/index.html" || [[ -z "$landing_files" ]]; then
+  fail "landing page missing: expected $LANDING_DIR/index.html"
 else
   while IFS= read -r path; do
     body="$(read_file "$path")"
