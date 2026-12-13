@@ -122,6 +122,19 @@ landing_case "landing listing two releases names both" "names release version v1
 landing_case "a second landing file naming a release fails" "docs/landing/releases.html names release version v1.0.0;" '<p>v1.0.0</p>' releases.html
 reset_complete; mkdir -p docs/landing/js; printf "const v = 'v1.0.0';\n" > docs/landing/js/r.js
 expect 1 "a nested landing file naming a release fails" "docs/landing/js/r.js names release version v1.0.0;"
+reset_complete; mkdir -p docs/landing/media
+for lang in en zh-CN; do
+  for ext in .jpg .mp4 -720p.mp4; do
+    printf '\0v1.0.0\0' > "docs/landing/media/binlogviz-$lang$ext"
+  done
+done
+expect pass "demo binaries are not page text" "docs/landing/index.html names no release version"
+git_q add -A && git_q commit -qm "demo assets"
+expect pass "demo binaries are skipped at a ref too" "ready for v1.1.0 at HEAD" v1.1.0 HEAD
+printf 'v1.0.0\n' > docs/landing/media/binlogviz-other.mp4
+expect 1 "other files in media still get scanned" "media/binlogviz-other.mp4 names release version"
+rm docs/landing/index.html
+expect 1 "demo files cannot replace the landing page" "landing page missing"
 reset_complete; printf '<!-- v1.1.0\n v1.0.0 -->\n' >> docs/landing/index.html
 expect 1 "a version inside an HTML comment fails, like the Go guard" "names release version v1.0.0 v1.1.0;"
 reset_complete; rm -rf docs/landing

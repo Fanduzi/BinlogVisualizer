@@ -1,4 +1,20 @@
-# ADR 0029: The landing page stays one self-contained file, with no image asset
+# ADR 0029: Landing page asset policy
+
+## Amendment (2026-12-13)
+
+The 25-second incident demo uses the `landingAssets` option below. Cloudflare Pages serves
+`docs/landing/`, so the page ships its English and Chinese posters and MP4s under
+`docs/landing/media/`. Visitors download one localized poster up front. Playback is opt-in,
+with a 720p source for viewports up to 720 CSS pixels wide and a 1080p source for larger screens.
+Without JavaScript, direct links to both videos remain available.
+
+This accepts one extra image request and about 42 MiB of stored media to show how an operator
+traces a spike from an activity chart to a specific transaction. The HTML keeps its 104 KiB limit.
+`TestLandingDemoAssets` checks the six exact paths, media types and per-file limits. The release
+scan excludes only those paths. Other files, links, CSS resources and scripts retain their
+existing checks. Keep the film version-free so a CLI release needs no edit to this page.
+
+## Original decision
 
 Status: accepted (2026-11-01). A docs review called the landing page's missing screenshot a defect,
 because the product's main artifact is a visual HTML report. The page is deliberately text-only, so

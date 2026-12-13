@@ -44,6 +44,6 @@ written, so paths quoted inside a dated record can predate the move into that fo
 
 - Release notes are `docs/releases/release-notes-vX.Y.Z.md` plus `.zh-CN.md`; `CHANGELOG.md`
   holds one section per version, newest first.
-- Anything under `docs/landing/` is the public landing page and names no version.
+- The [public landing page](landing/index.html) and its bilingual [demo files](landing/media/) name no release version.
 - Reference pages define contracts and are checked by tests; recipe pages are task-oriented and
   may link to them but never redefine a contract.

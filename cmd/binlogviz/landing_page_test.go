@@ -19,10 +19,9 @@ import (
 // Releases.
 const (
 	landingDir = "docs/landing"
-	// index.html is 91 KiB today, inline CSS and JS included. The v0.35.2
-	// page with 59 release cards was 230 KiB.
-	landingPageMaxBytes = 104 << 10 // any one file
-	landingMaxBytes     = 112 << 10 // everything under docs/landing
+	// The demo has its own byte limits so it cannot inflate the page budget.
+	landingPageMaxBytes = 104 << 10
+	landingMaxBytes     = 112 << 10
 )
 
 var (
@@ -33,7 +32,7 @@ var (
 
 	// Every other element id on the page.
 	landingOtherIDs = []string{
-		"top", "i18n-root", "back-to-top",
+		"top", "i18n-root", "back-to-top", "demo", "play-demo",
 		"tab-text", "tab-json", "tab-markdown", "tab-html",
 		"pane-text", "pane-json", "pane-markdown", "pane-html",
 	}
@@ -59,7 +58,7 @@ var (
 		".back-to-top": "the back-to-top button appears after scrolling",
 	}
 	// Elements that may carry the hidden attribute.
-	landingHiddenAttrIDs = []string{"pane-json", "pane-markdown", "pane-html", "back-to-top"}
+	landingHiddenAttrIDs = []string{"pane-json", "pane-markdown", "pane-html", "back-to-top", "play-demo"}
 
 	// The complete set of <meta> tags, whitespace collapsed. Meta content is
 	// not shown on the page, so nothing a reader is meant to see goes there.
@@ -213,7 +212,7 @@ func landingIssues(files map[string]string, allowed []allowedNumber) []string {
 			add("size", "%s/%s is %d bytes, over the %d-byte page bound; release history belongs in docs/releases and GitHub Releases", landingDir, name, len(body), landingPageMaxBytes)
 		}
 		if !slices.Contains(landingFiles, name) {
-			add("file", "%s/%s is not a listed landing file; the landing page is one self-contained index.html (landingFiles)", landingDir, name)
+			add("file", "%s/%s is not a listed landing file; only index.html and the listed demo assets may ship", landingDir, name)
 		}
 	}
 	sort.Strings(names)
@@ -264,7 +263,7 @@ func landingIssues(files map[string]string, allowed []allowedNumber) []string {
 				if !slices.Contains(landingSections, anchor) && !slices.Contains(landingOtherIDs, anchor) {
 					add("link", "%s links to unknown anchor %q; the target id belongs in landingSections or landingOtherIDs", where, link)
 				}
-			} else if !slices.Contains(landingExternalLinks, link) {
+			} else if _, asset := landingAssets[link]; !asset && !slices.Contains(landingExternalLinks, link) {
 				add("link", "%s links to unlisted %q; a legitimate external link goes in landingExternalLinks", where, link)
 			}
 		}
@@ -438,7 +437,7 @@ func readLandingFiles(t *testing.T) map[string]string {
 	return readLandingDir(t, filepath.Join(repoRoot(t), filepath.FromSlash(landingDir)))
 }
 
-// readLandingDir reads every file under root, nested ones included.
+// Keep nested files in the text guard unless TestLandingDemoAssets checks them separately.
 func readLandingDir(t *testing.T, root string) map[string]string {
 	t.Helper()
 	files := map[string]string{}
@@ -446,12 +445,16 @@ func readLandingDir(t *testing.T, root string) map[string]string {
 		if err != nil || d.IsDir() {
 			return err
 		}
-		b, err := os.ReadFile(path)
+		rel, err := filepath.Rel(root, path)
 		if err != nil {
 			return err
 		}
-		rel, err := filepath.Rel(root, path)
-		files[filepath.ToSlash(rel)] = string(b)
+		name := filepath.ToSlash(rel)
+		if _, asset := landingAssets[name]; asset {
+			return nil
+		}
+		b, err := os.ReadFile(path)
+		files[name] = string(b)
 		return err
 	})
 	if err != nil {
@@ -592,6 +595,7 @@ func TestLandingGuardRejectsRegrowth(t *testing.T) {
 		{name: "unlisted external link", want: `links to unlisted "https://github.com/Fanduzi/BinlogVisualizer/releases/tag/latest"`, edit: footer(`<a href="https://github.com/Fanduzi/BinlogVisualizer/releases/tag/latest">latest</a>`)},
 		{name: "single-quoted link", want: `links to unlisted "notes.html"`, edit: footer(`<a href='notes.html'>notes</a>`)},
 		{name: "anchor to a missing id", want: `links to unknown anchor "#changelog"`, edit: footer(`<a href="#changelog">changes</a>`)},
+		{name: "unlisted video", want: `links to unlisted "media/releases.mp4"`, edit: footer(`<video src="media/releases.mp4"></video>`)},
 		// Runtime loads and scripts that change the page.
 		{name: "relative fetch", want: `contains "fetch(": runtime loading`, edit: script("fetch('releases.json');")},
 		{name: "XMLHttpRequest", want: `contains "XMLHttpRequest": runtime loading`, edit: script("const x = new XMLHttpRequest();")},

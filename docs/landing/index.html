@@ -205,7 +205,7 @@
       }
 
       .hero {
-        padding: 152px 0 96px;
+        padding: 112px 0 96px;
         text-align: center;
         position: relative;
       }
@@ -244,11 +244,12 @@
       }
 
       h1 {
-        font-size: clamp(2.9rem, 6vw, 4.8rem);
+        font-size: clamp(2rem, 5.2vw, 4.2rem);
         font-weight: 900;
-        letter-spacing: -0.05em;
-        line-height: 1.04;
-        margin: 0 0 24px;
+        letter-spacing: -0.035em;
+        line-height: 1.1;
+        text-wrap: balance;
+        margin: 0 0 28px;
         background: linear-gradient(135deg, #e6edf3 30%, #79c0ff 100%);
         -webkit-background-clip: text;
         -webkit-text-fill-color: transparent;
@@ -270,7 +271,7 @@
         gap: 12px;
         justify-content: center;
         flex-wrap: wrap;
-        margin-bottom: 42px;
+        margin-bottom: 32px;
       }
 
       .btn-primary,
@@ -304,6 +305,73 @@
       }
 
       .btn-secondary:hover { background: rgba(88,166,255,0.08); border-color: rgba(88,166,255,0.5); }
+
+      .hero-film {
+        position: relative;
+        width: min(100%, 960px);
+        margin: 0 auto 28px;
+        scroll-margin: 88px 0 24px;
+        overflow: hidden;
+        border: 1px solid var(--border);
+        border-radius: 16px;
+        background: #080e19;
+        box-shadow: 0 24px 80px rgba(0, 0, 0, 0.38);
+      }
+
+      .hero-film video {
+        display: block;
+        width: 100%;
+        aspect-ratio: 16 / 9;
+      }
+
+      .hero-film a {
+        display: inline-block;
+        padding: 14px;
+        color: var(--accent-2);
+      }
+
+      .hero-film button {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        border: 0;
+        padding: 0;
+        color: #fff;
+        background: transparent;
+        cursor: pointer;
+      }
+
+      .hero-film svg {
+        width: clamp(42px, 7.2vw, 78px);
+        vertical-align: middle;
+        border: 1px solid rgba(218, 238, 255, 0.55);
+        border-radius: 50%;
+        background: rgba(17, 39, 74, 0.68);
+        backdrop-filter: blur(12px);
+        box-shadow: 0 0 34px rgba(94, 172, 253, 0.19);
+        transition: transform var(--transition), background var(--transition);
+      }
+
+      .hero-film button:hover svg {
+        transform: scale(1.06);
+        background: rgba(32, 75, 134, 0.85);
+      }
+
+      .hero-film :focus-visible {
+        outline: 3px solid var(--accent-2);
+        outline-offset: -5px;
+      }
+
+      .hero-film time {
+        position: absolute;
+        bottom: 4%;
+        right: 3%;
+        padding: 2px 6px;
+        border-radius: 5px;
+        background: rgba(5, 14, 25, 0.85);
+        font-size: clamp(11px, 1.1vw, 15px);
+      }
 
       .code-shell {
         background: var(--surface);
@@ -842,6 +910,9 @@
       .i18n-root.switching { opacity: 0.74; transform: translateY(4px); }
 
       @media (max-width: 980px) {
+        nav { position: sticky; }
+        .hero { padding-top: 44px; }
+
         .hero-highlights,
         .grid-3,
         .grid-4,
@@ -876,7 +947,17 @@
       }
 
       @media (max-width: 640px) {
-        .hero { padding: 120px 0 64px; }
+        .hero { padding: 30px 0 64px; }
+        .hero-badge { margin-bottom: 18px; }
+        .hero .eyebrow { font-size: 10px; }
+        .hero h1 {
+          font-size: clamp(1.55rem, 7.8vw, 2.3rem);
+          line-height: 1.17;
+          margin-bottom: 20px;
+        }
+        .hero .hero-actions { margin-bottom: 24px; }
+        .hero .btn-secondary, .hero .btn-primary { font-size: 14px; padding-inline: 14px; }
+        .hero-film { margin-bottom: 22px; scroll-margin-top: 196px; }
 
         .hero-highlights,
         .grid-3,
@@ -963,12 +1044,24 @@
             </div>
             <h1 data-i18n="hero.title">Turn MySQL ROW binlogs
 into incident-ready reports</h1>
-            <p class="hero-sub" data-i18n="hero.sub">BinlogViz helps DBAs and on-call engineers move from raw binlog events to a clear account of what was written, where, and when.
-Find hot tables, large transactions, and write spikes, then compare the incident window against a baseline. Reads ROW images from MySQL 5.7, 8.0, 8.4 LTS, and 9.x, and MariaDB 10.11 and 11.8.</p>
             <div class="hero-actions">
               <a href="#install" class="btn-primary" data-i18n="hero.primary">Install BinlogViz</a>
               <a href="#outputs" class="btn-secondary" data-i18n="hero.secondary">See output surfaces</a>
             </div>
+            <div class="hero-film" id="demo">
+              <div data-i18n="hero.film">
+                <a href="media/binlogviz-en.mp4">Watch the 25-second demo</a>
+                <a href="media/binlogviz-zh-CN.mp4" lang="zh-CN">观看 25 秒演示</a>
+              </div>
+              <button type="button" id="play-demo" hidden data-i18n-aria-label="hero.play">
+                <svg viewBox="0 0 64 64" aria-hidden="true">
+                  <path fill="currentColor" d="M26 19a2 2 0 0 0-3 2v22a2 2 0 0 0 3 2l20-11a2 2 0 0 0 0-4Z" />
+                </svg>
+                <time datetime="PT25S" class="mono">0:25</time>
+              </button>
+            </div>
+            <p class="hero-sub" data-i18n="hero.sub">BinlogViz helps DBAs and on-call engineers move from raw binlog events to a clear account of what was written, where, and when.
+Find hot tables, large transactions, and write spikes, then compare the incident window against a baseline. Reads ROW images from MySQL 5.7, 8.0, 8.4 LTS, and 9.x, and MariaDB 10.11 and 11.8.</p>
             <div class="code-shell">
               <code data-i18n="hero.code"><span class="token-prompt">$</span> <span class="token-command">binlogviz analyze</span> <span class="token-flag">--from-dir</span> <span class="token-string">/var/lib/mysql</span> <span class="token-flag">--prefix</span> <span class="token-string">mysql-bin.</span> <span class="token-flag">--start</span> <span class="token-string">2026-03-15T10:00:00Z</span> <span class="token-flag">--end</span> <span class="token-string">2026-03-15T10:30:00Z</span> <span class="token-flag">--format</span> <span class="token-string">json</span> <span class="token-flag">--snapshot-name</span> <span class="token-string">incident-current</span> <span class="token-flag">--workload-id</span> <span class="token-string">orders-production</span>
 <span class="token-prompt">$</span> <span class="token-command">binlogviz analyze</span> <span class="token-flag">--from-dir</span> <span class="token-string">/var/lib/mysql</span> <span class="token-flag">--prefix</span> <span class="token-string">mysql-bin.</span> <span class="token-flag">--start</span> <span class="token-string">2026-03-14T10:00:00Z</span> <span class="token-flag">--end</span> <span class="token-string">2026-03-14T10:30:00Z</span> <span class="token-flag">--format</span> <span class="token-string">json</span> <span class="token-flag">--snapshot-name</span> <span class="token-string">incident-previous</span> <span class="token-flag">--workload-id</span> <span class="token-string">orders-production</span>
@@ -1347,6 +1440,8 @@ Built for DBA investigation, incident review, and shareable reporting.</p>
             sub: 'BinlogViz helps DBAs and on-call engineers move from raw binlog events to a clear account of what was written, where, and when.\nFind hot tables, large transactions, and write spikes, then compare the incident window against a baseline. Reads ROW images from MySQL 5.7, 8.0, 8.4 LTS, and 9.x, and MariaDB 10.11 and 11.8.',
             primary: 'Install BinlogViz',
             secondary: 'See output surfaces',
+            play: 'Play the 25-second demo — trace a MySQL write spike to one transaction',
+            film: '<video playsinline preload="none" poster="media/binlogviz-en.jpg" aria-label="BinlogViz traces a write spike at 02:17 to a transaction that updated 12,000 rows in shop.orders."><source media="(max-width: 720px)" src="media/binlogviz-en-720p.mp4" type="video/mp4"><source src="media/binlogviz-en.mp4" type="video/mp4"><a href="media/binlogviz-en.mp4">Open the demo as an MP4</a></video>',
             code: '<span class="token-prompt">$</span> <span class="token-command">binlogviz analyze</span> <span class="token-flag">--from-dir</span> <span class="token-string">/var/lib/mysql</span> <span class="token-flag">--prefix</span> <span class="token-string">mysql-bin.</span> <span class="token-flag">--start</span> <span class="token-string">2026-03-15T10:00:00Z</span> <span class="token-flag">--end</span> <span class="token-string">2026-03-15T10:30:00Z</span> <span class="token-flag">--format</span> <span class="token-string">json</span> <span class="token-flag">--snapshot-name</span> <span class="token-string">incident-current</span> <span class="token-flag">--workload-id</span> <span class="token-string">orders-production</span>\n<span class="token-prompt">$</span> <span class="token-command">binlogviz analyze</span> <span class="token-flag">--from-dir</span> <span class="token-string">/var/lib/mysql</span> <span class="token-flag">--prefix</span> <span class="token-string">mysql-bin.</span> <span class="token-flag">--start</span> <span class="token-string">2026-03-14T10:00:00Z</span> <span class="token-flag">--end</span> <span class="token-string">2026-03-14T10:30:00Z</span> <span class="token-flag">--format</span> <span class="token-string">json</span> <span class="token-flag">--snapshot-name</span> <span class="token-string">incident-previous</span> <span class="token-flag">--workload-id</span> <span class="token-string">orders-production</span>\n<span class="token-prompt">$</span> <span class="token-command">binlogviz analyze</span> <span class="token-flag">--from-dir</span> <span class="token-string">/var/lib/mysql</span> <span class="token-flag">--prefix</span> <span class="token-string">mysql-bin.</span> <span class="token-flag">--start</span> <span class="token-string">2026-03-08T10:00:00Z</span> <span class="token-flag">--end</span> <span class="token-string">2026-03-08T10:30:00Z</span> <span class="token-flag">--format</span> <span class="token-string">json</span> <span class="token-flag">--snapshot-name</span> <span class="token-string">baseline-weekly-orders</span> <span class="token-flag">--workload-id</span> <span class="token-string">orders-production</span>\n<span class="token-prompt">$</span> <span class="token-command">binlogviz trend</span> <span class="token-flag">--from-snapshots</span> <span class="token-string">\'incident-*\'</span> <span class="token-flag">--baseline-snapshot</span> <span class="token-string">baseline-weekly-orders</span> <span class="token-flag">--format</span> <span class="token-string">html</span> &gt; <span class="token-string">trend.html</span>',
             stats: {
               formats: 'Output formats',
@@ -1504,6 +1599,8 @@ Built for DBA investigation, incident review, and shareable reporting.</p>
             sub: 'BinlogViz 帮助 DBA 和值班工程师把原始 binlog 事件整理成一份报告，说清楚什么时候、哪些表、写了多少。\n定位热点表、大事务和写入尖峰，再用基线对比事故窗口。支持读取 MySQL 5.7、8.0、8.4 LTS、9.x 和 MariaDB 10.11、11.8 的 ROW 行镜像。',
             primary: '安装 BinlogViz',
             secondary: '查看输出形式',
+            play: '播放 25 秒演示，从 MySQL 写入尖峰追到具体事务',
+            film: '<video playsinline preload="none" poster="media/binlogviz-zh-CN.jpg" aria-label="BinlogViz 从 02:17 的写入尖峰定位到一笔更新了 shop.orders 表 12,000 行的事务。"><source media="(max-width: 720px)" src="media/binlogviz-zh-CN-720p.mp4" type="video/mp4"><source src="media/binlogviz-zh-CN.mp4" type="video/mp4"><a href="media/binlogviz-zh-CN.mp4">打开 MP4 演示视频</a></video>',
             code: '<span class="token-prompt">$</span> <span class="token-command">binlogviz analyze</span> <span class="token-flag">--from-dir</span> <span class="token-string">/var/lib/mysql</span> <span class="token-flag">--prefix</span> <span class="token-string">mysql-bin.</span> <span class="token-flag">--start</span> <span class="token-string">2026-03-15T10:00:00Z</span> <span class="token-flag">--end</span> <span class="token-string">2026-03-15T10:30:00Z</span> <span class="token-flag">--format</span> <span class="token-string">json</span> <span class="token-flag">--snapshot-name</span> <span class="token-string">incident-current</span> <span class="token-flag">--workload-id</span> <span class="token-string">orders-production</span>\n<span class="token-prompt">$</span> <span class="token-command">binlogviz analyze</span> <span class="token-flag">--from-dir</span> <span class="token-string">/var/lib/mysql</span> <span class="token-flag">--prefix</span> <span class="token-string">mysql-bin.</span> <span class="token-flag">--start</span> <span class="token-string">2026-03-14T10:00:00Z</span> <span class="token-flag">--end</span> <span class="token-string">2026-03-14T10:30:00Z</span> <span class="token-flag">--format</span> <span class="token-string">json</span> <span class="token-flag">--snapshot-name</span> <span class="token-string">incident-previous</span> <span class="token-flag">--workload-id</span> <span class="token-string">orders-production</span>\n<span class="token-prompt">$</span> <span class="token-command">binlogviz analyze</span> <span class="token-flag">--from-dir</span> <span class="token-string">/var/lib/mysql</span> <span class="token-flag">--prefix</span> <span class="token-string">mysql-bin.</span> <span class="token-flag">--start</span> <span class="token-string">2026-03-08T10:00:00Z</span> <span class="token-flag">--end</span> <span class="token-string">2026-03-08T10:30:00Z</span> <span class="token-flag">--format</span> <span class="token-string">json</span> <span class="token-flag">--snapshot-name</span> <span class="token-string">baseline-weekly-orders</span> <span class="token-flag">--workload-id</span> <span class="token-string">orders-production</span>\n<span class="token-prompt">$</span> <span class="token-command">binlogviz trend</span> <span class="token-flag">--from-snapshots</span> <span class="token-string">\'incident-*\'</span> <span class="token-flag">--baseline-snapshot</span> <span class="token-string">baseline-weekly-orders</span> <span class="token-flag">--format</span> <span class="token-string">html</span> &gt; <span class="token-string">trend.html</span>',
             stats: {
               formats: '输出格式',
@@ -1647,6 +1744,39 @@ Built for DBA investigation, incident review, and shareable reporting.</p>
       const backToTop = document.getElementById('back-to-top');
       const tabs = Array.from(document.querySelectorAll('.tab-button'));
       const panes = Array.from(document.querySelectorAll('.tab-pane'));
+      const film = document.getElementById('demo');
+      const playDemo = document.getElementById('play-demo');
+
+      function prepareDemo() {
+        const video = film.querySelector('video');
+        playDemo.hidden = false;
+        playDemo.onclick = () => {
+          playDemo.hidden = true;
+          video.controls = true;
+          film.scrollIntoView({ block: 'nearest' });
+          video.focus({ preventScroll: true });
+          video.play().catch(() => {
+            if (!video.isConnected) return;
+            video.controls = false;
+            playDemo.hidden = false;
+            playDemo.focus({ preventScroll: true });
+          });
+        };
+        video.onended = () => {
+          const focused = video === document.activeElement;
+          video.controls = false;
+          video.load();
+          playDemo.hidden = false;
+          if (focused) playDemo.focus({ preventScroll: true });
+        };
+        const fallback = () => {
+          if (!video.isConnected) return;
+          playDemo.hidden = true;
+          video.replaceWith(video.querySelector('a'));
+        };
+        video.onerror = fallback;
+        video.querySelector('source:last-of-type').onerror = fallback;
+      }
 
       function getValue(obj, path) {
         return path.split('.').reduce((acc, key) => acc?.[key], obj);
@@ -1663,6 +1793,7 @@ Built for DBA investigation, incident review, and shareable reporting.</p>
 
       function applyTranslations(lang) {
         const dict = translations[lang];
+        film.querySelector('video')?.pause();
         document.documentElement.lang = lang;
         document.title = dict.title;
         document.querySelector('meta[name="description"]').setAttribute('content', dict.metaDescription);
@@ -1681,6 +1812,7 @@ Built for DBA investigation, incident review, and shareable reporting.</p>
           }
         });
 
+        prepareDemo();
         langButtons.forEach((button) => {
           const active = button.dataset.lang === lang;
           button.classList.toggle('active', active);
@@ -1698,6 +1830,7 @@ Built for DBA investigation, incident review, and shareable reporting.</p>
       }
 
       function switchLanguage(lang) {
+        if (lang === document.documentElement.lang) return;
         root.classList.add('switching');
         window.setTimeout(() => {
           applyTranslations(lang);
