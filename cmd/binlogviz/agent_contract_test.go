@@ -204,8 +204,12 @@ func runCommandExamples(t *testing.T, c *cobra.Command, dir string) {
 			if err := json.Unmarshal([]byte(stdout), &doc); err != nil {
 				t.Fatalf("%s plan is not JSON: %v\n%s", invocationPath(args), err, stdout)
 			}
-			if doc["plan_version"] != float64(flashbackPlanVersion()) {
-				t.Fatalf("%s plan_version = %v\n%s", invocationPath(args), doc["plan_version"], stdout)
+			wantVersion := float64(flashbackPlanVersion())
+			if len(args) > 0 && args[0] == "redo" {
+				wantVersion = float64(redoPlanVersion())
+			}
+			if doc["plan_version"] != wantVersion {
+				t.Fatalf("%s plan_version = %v, want %v\n%s", invocationPath(args), doc["plan_version"], wantVersion, stdout)
 			}
 			if code == 6 || code == 7 {
 				refusal, _ := doc["refusal"].(map[string]any)
@@ -218,7 +222,9 @@ func runCommandExamples(t *testing.T, c *cobra.Command, dir string) {
 	})
 }
 
-func flashbackPlanVersion() float64 { return 2 }
+func flashbackPlanVersion() float64 { return 3 }
+
+func redoPlanVersion() float64 { return 1 }
 
 func exampleExitOK(args []string, code int) bool {
 	switch code {
@@ -521,7 +527,7 @@ func TestFlashbackPlanRefusalPrintsReasons(t *testing.T) {
 				if err := json.Unmarshal([]byte(stdout), &plan); err != nil {
 					t.Fatalf("plan json: %v\n%s", err, stdout)
 				}
-				if plan.PlanVersion != 2 || !plan.WouldRefuse || plan.Refusal.Kind != "refused" || plan.Refusal.Reason != tc.reason || !strings.Contains(plan.Refusal.Message, tc.msg) {
+				if plan.PlanVersion != 3 || !plan.WouldRefuse || plan.Refusal.Kind != "refused" || plan.Refusal.Reason != tc.reason || !strings.Contains(plan.Refusal.Message, tc.msg) {
 					t.Fatalf("plan: %+v\n%s", plan, stdout)
 				}
 				if !strings.Contains(stderr, tc.msg) {

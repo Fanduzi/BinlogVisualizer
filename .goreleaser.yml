@@ -65,6 +65,8 @@ archives:
         dst: docs/schema/analyze.json
       - src: docs/schema/flashback-plan.json
         dst: docs/schema/flashback-plan.json
+      - src: docs/schema/redo-plan.json
+        dst: docs/schema/redo-plan.json
       - src: docs/schema/compare.json
         dst: docs/schema/compare.json
       - src: docs/schema/trend.json

@@ -17,7 +17,7 @@ import (
 // Called with the other flag checks, before any input is read, so a bad
 // combination or unusable directory is a usage error (exit 3). maxChanged
 // is the flag's Changed bit: an explicit 0 is invalid, not unset.
-func compileSplitFlags(opts *analyzeOptions, forFlashback, maxChanged bool) error {
+func compileSplitFlags(opts *analyzeOptions, maxChanged bool) error {
 	if opts.splitDir == "" && !opts.filePerTable && !maxChanged {
 		return nil
 	}
@@ -30,7 +30,7 @@ func compileSplitFlags(opts *analyzeOptions, forFlashback, maxChanged bool) erro
 	if !opts.filePerTable && opts.maxStmtsPerFile == 0 {
 		return clierr.Errorf(clierr.KindUsage, "%s", i18n.T("error.splitOutputNeedsFlag"))
 	}
-	if forFlashback && opts.plan {
+	if opts.plan {
 		return clierr.Errorf(clierr.KindUsage, "%s", i18n.T("error.splitPlan"))
 	}
 	if err := splitout.CheckDir(opts.splitDir); err != nil {

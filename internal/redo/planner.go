@@ -18,6 +18,8 @@ import (
 type Options struct {
 	SchemaSQL    string
 	SchemaFileDB string
+	// Plan replaces SQL output with a JSON dry-run plan preview (--plan).
+	Plan bool
 	// Where is the compiled --where row predicate (ADR 0024), or nil. Kept
 	// row events still run every check; only rows whose matched image is
 	// provably selected are staged.

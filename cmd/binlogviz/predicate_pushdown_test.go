@@ -39,7 +39,7 @@ func TestPredicatePushdownCLIParity(t *testing.T) {
 		{"guard with where", "flashback", predicateWideFixture,
 			[]string{"--include-table", "shop.heap", "--conflict", "guard", "--where", "id = 1"}, 0, "INSERT INTO `shop`.`heap`"},
 		{"plan with partial transaction selection", "flashback", predicateWideFixture,
-			[]string{"--include-table", "heap", "--plan"}, 0, `"plan_version": 2`},
+			[]string{"--include-table", "heap", "--plan"}, 0, `"plan_version": 3`},
 		{"matching rows outside the GTID selection still conflict", "flashback", "mysql-8.0.46-hot-rows-full.binlog",
 			[]string{"--include-table", "shop.counters", "--include-gtids", "87adba67-c25d-11f1-ba98-822b383dbcd0:8", "--plan"}, 7, `"later_gtid": "87adba67-c25d-11f1-ba98-822b383dbcd0:11"`},
 		{"DDL refers to selected table in later rename pair", "flashback", "mysql-8.4.11-ddlfilter-rename-swap-later.binlog",

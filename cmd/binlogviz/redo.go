@@ -2,6 +2,8 @@
 package binlogviz
 
 import (
+	"bufio"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -86,7 +88,7 @@ func newRedoCommand() *cobra.Command {
 			if err := compileWhereFlag(opts); err != nil {
 				return err
 			}
-			if err := compileSplitFlags(opts, false, cmd.Flags().Changed("max-statements-per-file")); err != nil {
+			if err := compileSplitFlags(opts, cmd.Flags().Changed("max-statements-per-file")); err != nil {
 				return err
 			}
 			gtidSelector, err := buildGTIDSelector(opts)
@@ -150,6 +152,7 @@ func newRedoCommand() *cobra.Command {
 			planner := redo.New(redo.Options{
 				SchemaSQL:    opts.schemaSQL,
 				SchemaFileDB: opts.schemaFileDB,
+				Plan:         opts.plan,
 				Where:        opts.whereExpr,
 			})
 			defer planner.Close()
@@ -189,6 +192,7 @@ func registerRedoFlags(cmd *cobra.Command, opts *analyzeOptions) {
 	cmd.Flags().StringVar(&opts.schemaFileDB, "schema-file-db", "", i18n.T("cmd.redo.flag.schemaFileDB"))
 	cmd.Flags().StringSliceVar(&opts.dml, "dml", nil, i18n.T("cmd.redo.flag.dml"))
 	cmd.Flags().StringVar(&opts.where, "where", "", i18n.T("cmd.redo.flag.where"))
+	cmd.Flags().BoolVar(&opts.plan, "plan", false, i18n.T("cmd.redo.flag.plan"))
 	cmd.Flags().StringVar(&opts.splitDir, "output-dir", "", i18n.T("cmd.redo.flag.outputDir"))
 	cmd.Flags().Int64Var(&opts.maxStmtsPerFile, "max-statements-per-file", 0, i18n.T("cmd.redo.flag.maxStatementsPerFile"))
 	registerRemoteFlags(cmd, opts)
@@ -222,7 +226,30 @@ func redoExit(err error) error {
 // success, the same contract flashback.Publish gives undo (ADR 0022).
 func writeRedoSQL(plan *redo.Planner, observer binlog.FormatObserver, spec *splitout.Spec) error {
 	if observer.QueryDMLEvents > 0 {
-		return clierr.WithDetails(clierr.KindUnsupported, clierr.Errorf(clierr.KindUnsupported, "%s", i18n.T("error.redoStatementFormat")), map[string]any{"reason": "statement_format"})
+		msg := i18n.T("error.redoStatementFormat")
+		err := clierr.WithDetails(clierr.KindUnsupported, clierr.Errorf(clierr.KindUnsupported, "%s", msg), map[string]any{"reason": "statement_format"})
+		if !plan.PlanMode() {
+			return err
+		}
+		body, jerr := json.MarshalIndent(redo.StatementFormatPlan(msg), "", "  ")
+		if jerr != nil {
+			return jerr
+		}
+		if _, werr := os.Stdout.Write(append(body, '\n')); werr != nil {
+			return clierr.Wrap(clierr.KindOutput, werr)
+		}
+		return err
+	}
+	if plan.PlanMode() {
+		if _, err := plan.Prepare(); err == nil && plan.Statements() == 0 {
+			return &ExitError{Code: 2, Msg: i18n.T("error.noAnalyzableEvents")}
+		}
+		out := bufio.NewWriter(os.Stdout)
+		err := plan.WritePlan(out)
+		if ferr := out.Flush(); err == nil && ferr != nil {
+			return clierr.Wrap(clierr.KindOutput, ferr)
+		}
+		return redoExit(err)
 	}
 	if _, err := plan.Prepare(); err != nil {
 		return redoExit(err)

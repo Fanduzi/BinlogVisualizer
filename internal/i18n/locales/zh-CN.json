@@ -65,15 +65,15 @@
   },
   "cmd.analyze.flag.top": {
     "description": "默认排序项数量标志描述",
-    "other": "默认显示的排行项数量（0 表示默认的 10，不是不限制）"
+    "other": "为 --top-tables、--top-transactions、--top-threads、--top-rows、--top-fingerprints 和文本明细章节设置默认排行项数量（0 表示默认的 10，不是不限制）"
   },
   "cmd.analyze.flag.topTables": {
     "description": "top tables 标志描述",
-    "other": "显示的表数量"
+    "other": "人类可读报告中显示的表数量（0 表示不限制；JSON 始终保留全部表）。未显式指定时继承 --top"
   },
   "cmd.analyze.flag.topTransactions": {
     "description": "top transactions 标志描述",
-    "other": "显示的事务数量（0 表示不限制）"
+    "other": "显示的事务数量（0 表示不限制）。未显式指定时继承 --top"
   },
   "cmd.analyze.flag.topThreads": {
     "description": "top threads 标志描述",
@@ -473,7 +473,7 @@
   },
   "cmd.flashback.flag.plan": {
     "description": "Flashback --plan 帮助",
-    "other": "输出 JSON 计划（plan_version 2：事务数、每张表的行数、冲突、guard、拒绝原因、警告代码）而不是 SQL；退出码与真正执行时一致，被拒绝时（退出码 6 或 7）也输出计划；资源上限（退出码 10）不输出任何内容"
+    "other": "输出 JSON 计划（plan_version 3：事务数、每张表的行数、冲突、guard、拒绝原因、警告代码）而不是 SQL；退出码与真正执行时一致，被拒绝时（退出码 6 或 7）也输出计划；资源上限（退出码 10）不输出任何内容"
   },
   "cmd.flashback.flag.conflictLimit": {
     "description": "Flashback --conflict-limit 帮助",
@@ -522,10 +522,6 @@
   "warning.flashbackLine": {
     "description": "stderr 上 flashback 警告的前缀",
     "other": "警告：{{.Message}}"
-  },
-  "warning.flashbackExperimental": {
-    "description": "每次 flashback 运行都在 stderr 打印的实验功能提示",
-    "other": "flashback 是实验功能；执行生成的 SQL 之前必须先审阅"
   },
   "warning.flashbackGenerated": {
     "description": "binlog 和 schema 文件都没有这张表的 CREATE 时警告",
@@ -2097,7 +2093,7 @@
   },
   "cmd.redo.example": {
     "description": "redo 命令示例",
-    "other": "  # 重放一张表在一个时间窗内的变更，先检查再应用。\n  binlogviz redo mysql-bin.000001 --start 2026-10-19T06:00:00Z --end 2026-10-19T06:10:00Z --include-table app.orders\n  # 文件里所有选中的变更，输出为可重放的 SQL。\n  binlogviz redo mysql-bin.000001 --include-table testdb.users"
+    "other": "  # 生成 SQL 前先预览 redo 将重放的内容。\n  binlogviz redo mysql-bin.000001 --plan\n  # 重放一张表在一个时间窗内的变更，先检查再应用。\n  binlogviz redo mysql-bin.000001 --start 2026-10-19T06:00:00Z --end 2026-10-19T06:10:00Z --include-table app.orders\n  # 文件里所有选中的变更，输出为可重放的 SQL。\n  binlogviz redo mysql-bin.000001 --include-table testdb.users"
   },
   "cmd.redo.flag.startPosition": {
     "description": "redo start-position 参数",
@@ -2150,6 +2146,10 @@
   "cmd.redo.flag.where": {
     "description": "redo 的行谓词说明",
     "other": "只重放满足该谓词的行（INSERT 比较后镜像，DELETE/UPDATE 比较前镜像；与其他筛选条件是 AND 关系）"
+  },
+  "cmd.redo.flag.plan": {
+    "description": "Redo --plan 帮助",
+    "other": "输出 JSON 计划（plan_version 1：事务数、语句数、透传语句数、每张表的行数、拒绝原因、警告代码）而不是 SQL；退出码与真正执行时一致，被拒绝时（退出码 6 或 9）也输出计划；资源上限（退出码 10）不输出任何内容"
   },
   "cmd.redo.flag.outputDir": {
     "description": "Redo --output-dir 帮助",

@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -24,7 +23,6 @@ import (
 
 func newFlashbackCommand() *cobra.Command {
 	opts := &analyzeOptions{}
-	warn := experimentalWarnOnce()
 	cmd := &cobra.Command{
 		Use:   i18n.T("cmd.flashback.use"),
 		Short: i18n.T("cmd.flashback.short"),
@@ -35,7 +33,6 @@ func newFlashbackCommand() *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		Args: func(cmd *cobra.Command, args []string) error {
-			warn()
 			hasArgs, hasFromDir, hasPrefix, hasIndex := len(args) > 0, opts.fromDir != "", opts.prefix != "", opts.indexFile != ""
 			if hasArgs && (hasFromDir || hasPrefix || hasIndex) {
 				return clierr.Errorf(clierr.KindUsage, "%s", i18n.T("error.combineArgsWithDir"))
@@ -52,7 +49,6 @@ func newFlashbackCommand() *cobra.Command {
 			return clierr.Errorf(clierr.KindUsage, "%s", i18n.T("error.requiresBinlogOrDir"))
 		},
 		RunE: func(cmd *cobra.Command, args []string) (err error) {
-			warn()
 			stage := clierr.KindUsage
 			defer func() { err = clierr.Wrap(stage, err) }()
 			if err := flashback.ValidateResourceEnv(); err != nil {
@@ -116,7 +112,7 @@ func newFlashbackCommand() *cobra.Command {
 			if err := compileWhereFlag(opts); err != nil {
 				return err
 			}
-			if err := compileSplitFlags(opts, true, cmd.Flags().Changed("max-statements-per-file")); err != nil {
+			if err := compileSplitFlags(opts, cmd.Flags().Changed("max-statements-per-file")); err != nil {
 				return err
 			}
 			gtidSelector, err := buildGTIDSelector(opts)
@@ -145,12 +141,6 @@ func newFlashbackCommand() *cobra.Command {
 		},
 	}
 	registerFlashbackFlags(cmd, opts)
-	// A usage error still runs the warning once: flag parse errors never
-	// reach Args or RunE (ADR 0020's "every run").
-	cmd.SetFlagErrorFunc(func(c *cobra.Command, err error) error {
-		warn()
-		return err
-	})
 	help := cmd.HelpFunc()
 	cmd.SetHelpFunc(func(c *cobra.Command, args []string) {
 		if langFlag != "" {
@@ -264,41 +254,10 @@ func registerFlashbackFlags(cmd *cobra.Command, opts *analyzeOptions) {
 	registerRemoteFlags(cmd, opts)
 }
 
-const experimentalMark = "[experimental] "
-
-func markExperimental(s string) string {
-	if strings.HasPrefix(s, experimentalMark) {
-		return s
-	}
-	return experimentalMark + s
-}
-
-// experimentalWarnOnce returns the one-time stderr warning for one command
-// execution. Cobra reaches Args, the flag-error hook, or RunE first, so all
-// three call it and only the first prints (ADR 0020's "every run").
-func experimentalWarnOnce() func() {
-	warned := false
-	return func() {
-		if warned {
-			return
-		}
-		warned = true
-		warnFlashbackExperimental()
-	}
-}
-
-// warnFlashbackExperimental is the one stderr line every flashback run prints
-// (ADR 0020). --quiet does not hide it. Help is not a run and does not print it.
-func warnFlashbackExperimental() {
-	fmt.Fprintf(os.Stderr, "%s\n", i18n.Tf("warning.flashbackLine", map[string]any{
-		"Message": i18n.T("warning.flashbackExperimental"),
-	}))
-}
-
 func refreshFlashbackHelp(cmd *cobra.Command) {
 	cmd.Use = i18n.T("cmd.flashback.use")
-	cmd.Short = markExperimental(i18n.T("cmd.flashback.short"))
-	cmd.Long = markExperimental(i18n.T("cmd.flashback.long"))
+	cmd.Short = i18n.T("cmd.flashback.short")
+	cmd.Long = i18n.T("cmd.flashback.long")
 	cmd.SetUsageTemplate(flashbackUsageTemplate())
 	usage := map[string]string{
 		"start":                   "cmd.analyze.flag.start",
@@ -307,6 +266,7 @@ func refreshFlashbackHelp(cmd *cobra.Command) {
 		"stop-position":           "cmd.flashback.flag.stopPosition",
 		"include-gtids":           "cmd.flashback.flag.includeGtids",
 		"exclude-gtids":           "cmd.flashback.flag.excludeGtids",
+		"thread-id":               "cmd.flashback.flag.threadID",
 		"from-dir":                "cmd.analyze.flag.fromDir",
 		"prefix":                  "cmd.analyze.flag.prefix",
 		"index-file":              "cmd.analyze.flag.indexFile",
@@ -343,7 +303,7 @@ func refreshFlashbackHelp(cmd *cobra.Command) {
 	}
 	for name, key := range usage {
 		if flag := cmd.Flags().Lookup(name); flag != nil {
-			flag.Usage = markExperimental(i18n.T(key))
+			flag.Usage = i18n.T(key)
 		}
 	}
 	for _, child := range cmd.Commands() {
@@ -372,10 +332,10 @@ func refreshFlashbackChildHelp(cmd *cobra.Command) {
 	switch cmd.Name() {
 	case "verify":
 		cmd.Use = i18n.T("cmd.flashback.verify.use")
-		cmd.Short = markExperimental(i18n.T("cmd.flashback.verify.short"))
-		cmd.Long = markExperimental(i18n.T("cmd.flashback.verify.long"))
+		cmd.Short = i18n.T("cmd.flashback.verify.short")
+		cmd.Long = i18n.T("cmd.flashback.verify.long")
 		if flag := cmd.Flags().Lookup("format"); flag != nil {
-			flag.Usage = markExperimental(i18n.T("cmd.flashback.verify.flag.format"))
+			flag.Usage = i18n.T("cmd.flashback.verify.flag.format")
 		}
 	}
 	refreshInheritedFlashbackFlags(cmd)
