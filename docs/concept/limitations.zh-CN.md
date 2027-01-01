@@ -10,16 +10,18 @@ BinlogViz 面向 MySQL 与 MariaDB `ROW` 格式 binlog，可从本地文件、st
 
 MIXED 文件会少计：只统计 ROW image，没有行镜像的 Query-DML 会被忽略。不要把 MIXED / STATEMENT 报告当成全量写入。分析会在 stderr 警告 `binlog appears STATEMENT or MIXED; only ROW images are counted`；文件完全没有 row image 时以非 0 退出。
 
+MySQL 8.0+ 启用静态加密的 binlog（`binlog_encryption=ON`，4 字节文件头 `0xfd 'b' 'i' 'n'`，无论是原始文件还是 `.gz`/`.zst` 压缩归档内）在没有服务器 keyring 的情况下无法离线解码。BinlogViz 会显式识别该加密文件头并以退出码 9（`unsupported`，`details.reason: "encrypted_binlog"`）拒绝，提示改用 `--host`、`--socket` 或 `--defaults-file` 从在线服务器读取已解密的事件流。
+
 换句话说，当你的输入是 `ROW` 格式 binlog 序列，并且目标是做负载分析而不是逻辑回放时，BinlogViz 才是合适的工具。
 
 ## 输入范围
 
 BinlogViz 可以从本地文件集、stdin 管道，或通过复制协议从存活的 MySQL/MariaDB 服务器读取 binlog。命令接受以下输入方式：
 
-- 显式位置参数 binlog 路径
-- 使用 `--from-dir` 加 `--prefix` 的 discovery 模式：扫描单个目录，按前缀加纯数字后缀过滤
-- 使用 `--from-dir` 加 `--index-file` 的 discovery 模式：按服务器 `binlog.index` 清单列出的顺序读取
-- 通过 stdin `-` 读取：把管道复制到临时文件，命令结束时删除
+- 显式位置参数 binlog 路径（支持原始 binlog 及按魔数自动识别的 `.gz` gzip / `.zst` zstd 压缩归档）
+- 使用 `--from-dir` 加 `--prefix` 的 discovery 模式：扫描单个目录，按前缀加纯数字后缀过滤（同时发现 `.gz`/`.zst` 压缩归档并按数字序号排序；同一序号同时存在多份文件时以退出码 4 拒绝）
+- 使用 `--from-dir` 加 `--index-file` 的 discovery 模式：按服务器 `binlog.index` 清单列出的顺序读取（支持清单中列出的 `.gz`/`.zst` 归档）
+- 通过 stdin `-` 读取：把管道（原始、gzip 或 zstd）复制到临时文件，命令结束时删除
 - 通过 `--host` 读取存活服务器：执行只读复制转储（类似 `mysqlbinlog -R`），范围以连接时 `SHOW BINARY LOGS` 的清单为界
 
 远程读取绝不向服务器写入。账号需要 `REPLICATION SLAVE` 和 `REPLICATION CLIENT`，密码来自 `--password` 或 `BINLOGVIZ_MYSQL_PASSWORD`。默认的 `preferred` 模式在服务器支持时使用 TLS，但不校验证书。`--ssl-mode verify_identity` 校验证书链和服务器名称，`--ssl-mode verify_ca` 仅校验证书链。需要自定义 CA 时用 `--ssl-ca`。账号需要客户端证书（mTLS）时，请同时提供 `--ssl-cert` 和 `--ssl-key`。BinlogViz 仍然不管理复制位点、不推进副本位点，也不作为持续 tail binlog 的守护进程；远程连接中途断开属于 `input` 失败，不会产出截短的报告。远程参数契约见 [CLI 参考](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/reference/cli.zh-CN.md)。
@@ -40,7 +42,7 @@ resolve -> Stage 0 事务边界索引 -> 并行分片 Worker -> 有序归约 -> 
 
 单遍流式路径（`parse -> normalize -> consume -> finalize -> render`）处理：
 
-- stdin 管道、`--host` 远程流，以及低于并行阈值的本地输入
+- stdin 管道、`--host` 远程流、`.gz`/`.zst` 压缩 binlog 归档，以及低于并行阈值的本地输入
 - 本地位点选择（`--start-position` 与 `--stop-position`）
 - `--show-rows`，需要保留行镜像交给 `go-mysql` 解码
 

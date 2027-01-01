@@ -323,6 +323,10 @@
     "description": "未找到匹配的 binlog 文件错误",
     "other": "在 {{.Dir}} 下未找到前缀为 \"{{.Prefix}}\" 的 binlog 文件"
   },
+  "error.duplicateBinlogSequence": {
+    "description": "--from-dir 发现同一 binlog 序号匹配多个文件",
+    "other": "{{.Dir}} 中存在重复的 binlog 序号 {{.Sequence}}：同时匹配到 {{.First}} 和 {{.Second}}（请移除或隔离重复文件，或改用显式文件路径 / --index-file）"
+  },
   "error.fileNotFound": {
     "description": "文件未找到错误",
     "other": "文件未找到：{{.Path}}"
@@ -382,6 +386,14 @@
   "error.corruptBinlogMagic": {
     "description": "损坏或非 binlog 文件头错误",
     "other": "不是 MySQL binlog：文件头不是 4 字节 magic fe'bin'"
+  },
+  "error.encryptedBinlog": {
+    "description": "MySQL 8.0+ 静态加密 binlog 文件头（binlog_encryption=ON）",
+    "other": "{{.Path}}：binlog 已启用静态加密（binlog_encryption=ON，文件头 0xfd'bin'），无法离线解码；请使用 --host、--socket 或 --defaults-file 从在线服务器读取已解密的事件流"
+  },
+  "error.corruptArchive": {
+    "description": "gzip/zstd 压缩 binlog 归档损坏或截断错误",
+    "other": "{{.Path}}：{{.Format}} 压缩 binlog 归档损坏或被截断（{{.Cause}}）"
   },
   "error.corruptEvent": {
     "description": "事件 CRC32 校验失败或无法解码",

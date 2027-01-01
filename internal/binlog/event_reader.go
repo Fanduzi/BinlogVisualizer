@@ -66,29 +66,13 @@ func (r *eventReader) readFile(offset int64, onEvent replication.OnEventFunc) er
 	if err != nil {
 		return err
 	}
-	r.size = info.Size()
-	var magic [binlogMagicSize]byte
-	head := magic[:]
-	if mapped, unmap, ok := mapBinlog(f, info); ok {
-		defer func() { _ = unmap() }()
-		r.mapped = mapped
-		if len(mapped) < binlogMagicSize {
-			return io.ErrUnexpectedEOF
-		}
-		head = mapped[:binlogMagicSize]
-	} else {
-		r.reader = streamReaders.Get().(*bufio.Reader)
-		r.reader.Reset(f)
-		defer func() {
-			r.reader.Reset(nil)
-			streamReaders.Put(r.reader)
-		}()
-		if _, err := io.ReadFull(r.reader, head); err != nil {
-			return err
-		}
-		if !info.Mode().IsRegular() {
-			r.size = -1
-		}
+	head, cleanup, err := r.openFile(f, info)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	if isEncryptedBinlogMagic(head) {
+		return &EncryptedBinlogError{Path: r.path}
 	}
 	if !bytes.Equal(head, replication.BinLogFileHeader) {
 		return fmt.Errorf("%s is not a valid binlog file, head 4 bytes must fe'bin' ", r.path)
@@ -96,10 +80,27 @@ func (r *eventReader) readFile(offset int64, onEvent replication.OnEventFunc) er
 	if offset > binlogMagicSize {
 		// The Format Description is always read first, as go-mysql does.
 		*r.consumed = binlogMagicSize
-		if _, err := r.next(binlogMagicSize, onEvent); err != nil {
+		n, err := r.next(binlogMagicSize, onEvent)
+		if err != nil {
 			return err
 		}
-		if r.reader != nil {
+		if n == 0 {
+			return nil
+		}
+		if r.compressed {
+			skip := offset - (binlogMagicSize + n)
+			if skip < 0 {
+				return fmt.Errorf("%s: cannot seek backward to offset %d in compressed binlog", r.path, offset)
+			}
+			if skip > 0 {
+				if _, err := io.CopyN(io.Discard, r.reader, skip); err != nil {
+					if err == io.EOF {
+						return nil
+					}
+					return err
+				}
+			}
+		} else if r.reader != nil {
 			if _, err := f.Seek(offset, io.SeekStart); err != nil {
 				return err
 			}
@@ -182,6 +183,7 @@ type eventReader struct {
 	bp          *replication.BinlogParser
 	reader      *bufio.Reader
 	mapped      []byte
+	compressed  bool
 	header      [replication.EventHeaderSize]byte
 	size        int64
 	path        string
@@ -247,8 +249,13 @@ func (r *eventReader) next(pos int64, onEvent replication.OnEventFunc) (int64, e
 func (r *eventReader) readBufferedFrame(eventSize int64) ([]byte, error) {
 	if r.size < 0 {
 		// Grow with the bytes received before trusting the stream's size field.
+		need := eventSize - replication.EventHeaderSize
 		raw := bytes.NewBuffer(bytes.Clone(r.header[:]))
-		if _, err := io.CopyN(raw, r.reader, eventSize-replication.EventHeaderSize); err != nil {
+		got, err := io.CopyN(raw, r.reader, need)
+		if err != nil {
+			if err == io.EOF {
+				return nil, fmt.Errorf("get event err %w, need %d but got %d", err, need, got)
+			}
 			return nil, err
 		}
 		return slices.Clip(raw.Bytes()), nil

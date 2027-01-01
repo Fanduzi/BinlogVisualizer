@@ -78,11 +78,13 @@ Use positional arguments when you already know the exact files to analyze.
 
 ```bash
 binlogviz analyze mysql-bin.000123
-binlogviz analyze mysql-bin.000123 mysql-bin.000124
+binlogviz analyze mysql-bin.000123.gz mysql-bin.000124.zst
 cat mysql-bin.000123 | binlogviz analyze -
 ```
 
-`-` reads one binary binlog from a pipe or other non-seekable input. Parsing needs seek, so the bytes are copied to a temporary file and deleted when the command finishes. `binlogviz analyze -` on a terminal, or an empty pipe, fails with `Error:` before parsing. A named pipe path is treated the same way. `mysqlbinlog` text output is not a binlog and fails the magic-header check.
+Local files and stdin pipes can be raw binlogs or gzip (`.gz`, magic `0x1f 0x8b`) / zstd (`.zst`, magic `0x28 0xb5 0x2f 0xfd`) compressed binlog archives across `analyze`, `flashback`, `redo`, and `workflow`. Compressed inputs are detected by magic bytes, bypass `mmap` Map-Reduce chunking cleanly via the bounded streaming parser, and report damaged or truncated streams as `corrupt` (exit 5, `details.reason: "corrupt_archive"`). At-rest encrypted binlogs (`binlog_encryption=ON`, header magic `0xfd 'b' 'i' 'n'`, raw or inside `.gz`/`.zst`) cannot be decoded offline and exit 9 (`unsupported`, `details.reason: "encrypted_binlog"`) with guidance to stream decrypted events via `--host`, `--socket`, or `--defaults-file`.
+
+`-` reads one binary binlog (raw, gzip, or zstd) from a pipe or other non-seekable input. Parsing needs seek, so the bytes are copied to a temporary file and deleted when the command finishes. `binlogviz analyze -` on a terminal, or an empty pipe, fails with `Error:` before parsing. A named pipe path is treated the same way. `mysqlbinlog` text output is not a binlog and fails the magic-header check.
 
 ### Discovery mode
 
@@ -186,7 +188,7 @@ binlogviz analyze --defaults-file ~/.binlogviz.my.cnf
 | `--exclude-gtids` | none | Exclude matching complete groups after include; exclusion wins. |
 | `--thread-id` | none | Comma-separated binlog connection ids (`thread_id`): keep only transaction groups written under one of them. The id is connection-scoped and the server reuses it — it is not an application identity. Composes AND-style with the other selectors; a group with no thread id never matches. |
 | `--from-dir` | none | Discover binlog files from this directory. Must be used with `--prefix`. |
-| `--prefix` | none | Filename prefix used with `--from-dir`. Must be used with `--from-dir`. Optional `.` before the numeric suffix; a complete filename selects that file; for one file, pass the path. |
+| `--prefix` | none | Filename prefix used with `--from-dir`. Must be used with `--from-dir`. Optional `.` before the numeric suffix, plus optional `.gz` or `.zst` archive extension; duplicate sequence numbers refuse with exit 4 (`duplicate_sequence`). A complete filename selects that file; for one file, pass the path. |
 | `--index-file` | none | Binlog index manifest inside `--from-dir` (for example `binlog.index`). Entries resolve relative to the directory and read in listed order; every entry must be an existing file inside `--from-dir` — `..`, absolute paths to elsewhere, entries whose symlink target escapes, the index listing itself, and a second spelling of one file all refuse rather than clamp or double-read. Mutually exclusive with `--prefix`. |
 | `--host` | none | Read binlog events from a live server: `host` or `host:port`. Its presence selects remote input mode. Mutually exclusive with `--socket`. |
 | `--port` | `3306` | Explicit port for remote input. Takes precedence over the option file and an embedded host port. Mutually exclusive with `--socket` (and with a Unix socket selected from `--defaults-file`). |

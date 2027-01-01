@@ -10,16 +10,18 @@ That boundary matters because the analyzer is designed to consume normalized row
 
 MIXED-format files are undercounted: only ROW images are included, so Query-DML statements without row images are ignored. Do not treat a MIXED or STATEMENT report as a complete write workload. Analyze warns on stderr (`binlog appears STATEMENT or MIXED; only ROW images are counted`) and exits non-zero when the file has zero row images.
 
+MySQL 8.0+ at-rest encrypted binlogs (`binlog_encryption=ON`, 4-byte file header `0xfd 'b' 'i' 'n'`, raw or inside `.gz`/`.zst` archives) cannot be decoded offline without the server keyring. BinlogViz detects the encrypted header and exits 9 (`unsupported`, `details.reason: "encrypted_binlog"`), directing operators to stream decrypted events from a live server via `--host`, `--socket`, or `--defaults-file`.
+
 In practical terms, use BinlogViz when your input is a ROW-format binlog sequence and your goal is workload inspection rather than logical replay.
 
 ## Input Scope
 
 BinlogViz reads binlogs from a local file set, a stdin pipe, or a live MySQL/MariaDB server over the replication protocol. The command accepts input in one of these ways:
 
-- explicit positional binlog paths
-- discovery mode with `--from-dir` plus `--prefix`, which scans one directory and filters by prefix plus numeric suffix
-- discovery mode with `--from-dir` plus `--index-file`, which follows a server `binlog.index` manifest in listed order
-- stdin via `-`, which copies the pipe to a temporary file and removes it when the command finishes
+- explicit positional binlog paths (raw, `.gz` gzip, or `.zst` zstd archives detected by magic bytes)
+- discovery mode with `--from-dir` plus `--prefix`, which scans one directory and filters by prefix plus numeric suffix (including `.gz` and `.zst` archives in exact numeric sequence order, refusing duplicate sequence collisions with exit 4)
+- discovery mode with `--from-dir` plus `--index-file`, which follows a server `binlog.index` manifest in listed order (including listed `.gz` or `.zst` files)
+- stdin via `-`, which copies the pipe (raw, gzip, or zstd) to a temporary file and removes it when the command finishes
 - a live server via `--host`, which reads a read-only replication dump (like `mysqlbinlog -R`) bounded by the `SHOW BINARY LOGS` list taken at connect
 
 A remote read never writes to the server. The account needs `REPLICATION SLAVE` and `REPLICATION CLIENT`, and the password comes from `--password` or `BINLOGVIZ_MYSQL_PASSWORD`. The default `preferred` TLS mode attempts TLS without verifying the server certificate. Use `--ssl-mode verify_identity` to check the chain and the server name, or `--ssl-mode verify_ca` to check the chain alone. Use `--ssl-ca` for a custom CA bundle. Accounts that require mutual TLS (mTLS) use both `--ssl-cert` and `--ssl-key`. BinlogViz still does not manage replication checkpoints, advance a replica's position, or run as a daemon that tails binlogs; a dropped remote connection is an `input` failure, not a short report. See the [CLI Reference](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/reference/cli.md) for the remote flag contract.
@@ -40,7 +42,7 @@ resolve -> Stage 0 transaction-boundary index -> parallel chunk workers -> order
 
 The single-pass streaming path (`parse -> normalize -> consume -> finalize -> render`) handles:
 
-- stdin pipes, remote `--host` streams, and local inputs below the parallel threshold
+- stdin pipes, remote `--host` streams, compressed `.gz`/`.zst` binlog archives, and local inputs below the parallel threshold
 - local position selectors (`--start-position` and `--stop-position`)
 - `--show-rows`, which keeps row images for `go-mysql` to decode
 

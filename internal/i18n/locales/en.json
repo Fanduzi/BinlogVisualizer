@@ -323,6 +323,10 @@
     "description": "Error when no matching binlog files found",
     "other": "no matching binlog files found under {{.Dir}} with prefix \"{{.Prefix}}\""
   },
+  "error.duplicateBinlogSequence": {
+    "description": "Error when --from-dir finds two files with the same binlog sequence number",
+    "other": "duplicate binlog sequence {{.Sequence}} in {{.Dir}}: both {{.First}} and {{.Second}} match (remove or separate the duplicate, or pass explicit file paths or --index-file)"
+  },
   "error.fileNotFound": {
     "description": "File not found error",
     "other": "file not found: {{.Path}}"
@@ -382,6 +386,14 @@
   "error.corruptBinlogMagic": {
     "description": "Corrupt or non-binlog header error",
     "other": "not a MySQL binlog: header is not the 4-byte magic fe'bin'"
+  },
+  "error.encryptedBinlog": {
+    "description": "MySQL 8.0+ at-rest encrypted binlog header (binlog_encryption=ON)",
+    "other": "{{.Path}}: binlog is encrypted at rest (binlog_encryption=ON, header 0xfd'bin') and cannot be decoded offline; stream decrypted events from a live server with --host, --socket, or --defaults-file"
+  },
+  "error.corruptArchive": {
+    "description": "Corrupt or truncated gzip/zstd compressed binlog archive error",
+    "other": "{{.Path}}: corrupt or truncated {{.Format}} binlog archive ({{.Cause}})"
   },
   "error.corruptEvent": {
     "description": "Event failed its CRC32 checksum or could not be decoded",

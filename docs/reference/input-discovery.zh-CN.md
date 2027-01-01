@@ -30,20 +30,22 @@ BinlogViz 只扫描 `DIR` 目录下的直接子项，并对每个条目应用以
 2. 符号链接会被排除。
 3. 文件名必须以 `PREFIX` 开头。
 4. `PREFIX` 若等于完整文件名，则只选择该文件。
-5. 否则 `PREFIX` 之后的后缀必须是非空数字；`PREFIX` 和数字之间允许有一个可选的 `.`。
+5. 否则先去掉末尾单个可选归档扩展名（`.gz` 或 `.zst`），`PREFIX` 之后的后缀必须是非空数字；`PREFIX` 和数字之间允许有一个可选的 `.`。
 
-因此 `--prefix mysql-bin` 和 `--prefix mysql-bin.` 都会匹配 `mysql-bin.000008`（`log_bin_basename` 的常见形式）。`--prefix mysql-bin.000008` 只匹配 `mysql-bin.000008`。单文件请用位置参数传路径。
+因此 `--prefix mysql-bin` 和 `--prefix mysql-bin.` 都会匹配 `mysql-bin.000008`、`mysql-bin.000008.gz` 和 `mysql-bin.000008.zst`（`log_bin_basename` 及压缩归档轮转的常见形式）。`--prefix mysql-bin.000008` 只匹配 `mysql-bin.000008`。单文件请用位置参数传路径。
 
 discovery 会接受这样的文件名：
 
 - `mysql-bin.000123`
-- `mysql-bin.000124`
+- `mysql-bin.000123.gz`
+- `mysql-bin.000124.zst`
 
 也会排除这样的文件名：
 
 - `mysql-bin.`，因为后缀为空
-- `mysql-bin.index`，因为后缀不是纯数字
-- `mysql-bin.000123.tmp`，因为后缀不是纯数字
+- `mysql-bin.gz` / `mysql-bin.zst`，因为没有数字后缀
+- `mysql-bin.index` / `mysql-bin.index.gz`，因为后缀不是纯数字
+- `mysql-bin.000123.tmp` / `mysql-bin.000123.tar.gz` / `mysql-bin.000123.gz.zst`，因为不是纯数字加单个 `.gz`/`.zst` 后缀
 - `relay-bin.000123`，因为前缀不匹配
 
 `--prefix relay-bin` 会像 `mysql-bin` 匹配二进制日志一样匹配 relay log（`relay-bin.000123`），`relay-log.index` 也可以配合 `--index-file` 使用——relay log 在文件存在期间是合法输入，但服务端在应用完成后会立即清理它，所以实际上只有传输途中或已停止的副本上才能读到。
@@ -70,9 +72,9 @@ discovery 会接受这样的文件名：
 
 这样可以避免类似把 `mysql-bin.10` 排到 `mysql-bin.2` 前面的字符串字典序错误。
 
-平手规则：
+重复序号规则：
 
-- 如果两个匹配文件解析出的数字值相同，BinlogViz 会回退到按文件名字典序排序。
+- 如果两个匹配文件解析出相同的数字序号（例如 `mysql-bin.000042` 与 `mysql-bin.000042.gz`、`mysql-bin.000042.gz` 与 `mysql-bin.000042.zst`，或 `mysql-bin.42` 与 `mysql-bin.000042.gz`），discovery 会返回 `input` 错误（退出码 4，`details.reason: "duplicate_sequence"`）并列出两个冲突文件名，而不是重复统计或静默丢弃其中一份。请清理或隔离重复文件，或改用显式文件路径 / `--index-file`。
 
 最终解析出的路径列表会按照这个顺序传入分析管线。
 

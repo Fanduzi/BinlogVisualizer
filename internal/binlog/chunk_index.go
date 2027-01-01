@@ -46,14 +46,23 @@ func OpenMappedFile(path string) (*MappedFile, error) {
 	mf := &MappedFile{path: path, data: data, file: f, unmap: unmap}
 	if err := mf.readFormat(); err != nil {
 		_ = mf.Close()
+		if errors.Is(err, errMappedArchive) {
+			return nil, nil
+		}
 		return nil, err
 	}
 	return mf, nil
 }
 
 func (mf *MappedFile) readFormat() error {
+	if detectArchiveMagic(mf.data) != archiveNone {
+		return errMappedArchive
+	}
 	if len(mf.data) < binlogMagicSize {
 		return io.ErrUnexpectedEOF
+	}
+	if isEncryptedBinlogMagic(mf.data) {
+		return &EncryptedBinlogError{Path: mf.path}
 	}
 	if !bytes.Equal(mf.data[:binlogMagicSize], replication.BinLogFileHeader) {
 		return fmt.Errorf("%s is not a valid binlog file, head 4 bytes must fe'bin' ", mf.path)

@@ -366,6 +366,9 @@ func unreadBinlogTail(path string, consumed int64) error {
 	if err != nil || consumed < 0 || info.Size() <= consumed {
 		return nil
 	}
+	if compressed, _ := IsCompressedFile(path); compressed {
+		return nil
+	}
 	return fmt.Errorf("%s: %d unread bytes after position %d", path, info.Size()-consumed, consumed)
 }
 

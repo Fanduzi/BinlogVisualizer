@@ -15,6 +15,8 @@ type positionBoundaryValidator struct {
 	start         *int64
 	stop          *int64
 	fileSize      int64
+	compressed    bool
+	maxObserved   int64
 	startBoundary bool
 	stopBoundary  bool
 }
@@ -33,16 +35,22 @@ func newPositionBoundaryValidator(paths []string, opts analyzer.Options) (*posit
 	if !info.Mode().IsRegular() {
 		return nil, clierr.Errorf(clierr.KindUsage, "position selectors require exactly one explicit binlog file: %q is not a regular file", paths[0])
 	}
+	compressed, _ := binlog.IsCompressedFile(paths[0])
 	return &positionBoundaryValidator{
-		start:    opts.StartPosition,
-		stop:     opts.StopPosition,
-		fileSize: info.Size(),
+		start:       opts.StartPosition,
+		stop:        opts.StopPosition,
+		fileSize:    info.Size(),
+		compressed:  compressed,
+		maxObserved: binlogHeaderPosition,
 	}, nil
 }
 
 func (v *positionBoundaryValidator) Observe(raw *binlog.RawEvent) {
 	if v == nil {
 		return
+	}
+	if raw.PositionEnd > v.maxObserved {
+		v.maxObserved = raw.PositionEnd
 	}
 	if v.start != nil && (raw.PositionStart == *v.start || raw.PositionEnd == *v.start) {
 		v.startBoundary = true
@@ -71,14 +79,22 @@ func (v *positionBoundaryValidator) Validate() error {
 	return v.validatePosition("--stop-position", v.stop, v.stopBoundary)
 }
 
+func (v *positionBoundaryValidator) effectiveSize() int64 {
+	if v.compressed {
+		return v.maxObserved
+	}
+	return v.fileSize
+}
+
 func (v *positionBoundaryValidator) validatePosition(flag string, value *int64, observedBoundary bool) error {
 	if value == nil {
 		return nil
 	}
-	if *value < binlogHeaderPosition || *value > v.fileSize {
-		return clierr.Errorf(clierr.KindUsage, "%s %d is out of range [%d,%d]", flag, *value, binlogHeaderPosition, v.fileSize)
+	limit := v.effectiveSize()
+	if *value < binlogHeaderPosition || *value > limit {
+		return clierr.Errorf(clierr.KindUsage, "%s %d is out of range [%d,%d]", flag, *value, binlogHeaderPosition, limit)
 	}
-	if observedBoundary || *value == v.fileSize {
+	if observedBoundary || *value == limit {
 		return nil
 	}
 	return clierr.Errorf(clierr.KindUsage, "%s %d is not an exact event boundary", flag, *value)

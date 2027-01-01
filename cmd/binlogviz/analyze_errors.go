@@ -40,6 +40,24 @@ func wrapParseError(err error) error {
 	if resource := analyzerResourceError(err); resource != nil {
 		return resource
 	}
+	var encrypted *binlog.EncryptedBinlogError
+	if errors.As(err, &encrypted) {
+		msg := i18n.Tf("error.encryptedBinlog", map[string]any{"Path": encrypted.Path})
+		return clierr.WithDetails(clierr.KindUnsupported, clierr.Errorf(clierr.KindUnsupported, "%s", msg), map[string]any{
+			"reason": "encrypted_binlog",
+			"path":   encrypted.Path,
+		})
+	}
+	var archive *binlog.CorruptArchiveError
+	if errors.As(err, &archive) {
+		msg := i18n.Tf("error.corruptArchive", map[string]any{"Path": archive.Path, "Format": archive.Format, "Cause": archive.Cause})
+		return clierr.WithDetails(clierr.KindCorrupt, clierr.Errorf(clierr.KindCorrupt, "%s", msg), map[string]any{
+			"reason": "corrupt_archive",
+			"format": archive.Format,
+			"path":   archive.Path,
+			"cause":  archive.Cause,
+		})
+	}
 	var corrupt *binlog.CorruptEventError
 	if errors.As(err, &corrupt) {
 		msg := i18n.Tf("error.corruptEvent", map[string]any{"Path": corrupt.Path, "Offset": corrupt.Offset, "Cause": corrupt.Cause})
@@ -244,7 +262,7 @@ func mapBinlogParseError(msg string) string {
 		return ""
 	case strings.Contains(lower, "fe'bin"):
 		return i18n.T("error.corruptBinlogMagic")
-	case strings.Contains(lower, "get event"), strings.Contains(lower, "unread bytes"):
+	case strings.Contains(lower, "get event"), strings.Contains(lower, "unread bytes"), strings.Contains(lower, "unexpected eof"):
 		return i18n.Tf("error.truncatedBinlog", map[string]any{"Detail": msg})
 	case msg == "EOF" || strings.HasSuffix(msg, ": EOF") || lower == "eof":
 		return i18n.T("error.emptyBinlog")
@@ -325,4 +343,47 @@ func anyNonEmptyFile(paths []string) bool {
 		}
 	}
 	return false
+}
+
+// aliasParseError rewrites temporary stdin spool paths inside structured
+// parser errors so CLI text and JSON errors report "stdin" instead of leaking
+// the temporary file path.
+func aliasParseError(err error, aliases map[string]string) error {
+	if err == nil || len(aliases) == 0 {
+		return err
+	}
+	var encrypted *binlog.EncryptedBinlogError
+	if errors.As(err, &encrypted) {
+		if aliased, ok := aliases[encrypted.Path]; ok {
+			return &binlog.EncryptedBinlogError{Path: aliased}
+		}
+	}
+	var archive *binlog.CorruptArchiveError
+	if errors.As(err, &archive) {
+		if aliased, ok := aliases[archive.Path]; ok {
+			return &binlog.CorruptArchiveError{Path: aliased, Format: archive.Format, Cause: archive.Cause}
+		}
+	}
+	var corrupt *binlog.CorruptEventError
+	if errors.As(err, &corrupt) {
+		if aliased, ok := aliases[corrupt.Path]; ok {
+			return &binlog.CorruptEventError{Path: aliased, Offset: corrupt.Offset, Cause: corrupt.Cause}
+		}
+	}
+	return err
+}
+
+func wrapProbeError(err error) error {
+	if err == nil {
+		return nil
+	}
+	var pathErr *os.PathError
+	if errors.As(err, &pathErr) {
+		return clierr.Wrap(clierr.KindInput, err)
+	}
+	var typed *clierr.Error
+	if errors.As(err, &typed) {
+		return err
+	}
+	return wrapParseError(err)
 }
