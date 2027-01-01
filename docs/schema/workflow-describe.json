@@ -107,6 +107,9 @@
               },
               "start": {
                 "type": "string"
+              },
+              "workload_id": {
+                "type": "string"
               }
             },
             "required": [
@@ -120,6 +123,9 @@
           "type": "array"
         },
         "workflow_name": {
+          "type": "string"
+        },
+        "workload_id": {
           "type": "string"
         }
       },

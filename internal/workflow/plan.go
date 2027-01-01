@@ -5,6 +5,7 @@ package workflow
 import (
 	"binlogviz/internal/clierr"
 	"io"
+	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -35,17 +36,22 @@ type Defaults struct {
 
 // InputDefaults defines shared binlog input defaults.
 type InputDefaults struct {
-	FromDir string `yaml:"from_dir"`
-	Prefix  string `yaml:"prefix"`
+	FromDir   string `yaml:"from_dir"`
+	Prefix    string `yaml:"prefix"`
+	IndexFile string `yaml:"index_file"`
 }
 
 // AnalyzeDefaults holds shared analyze options.
 type AnalyzeDefaults struct {
 	Format           string   `yaml:"format"`
+	WorkloadID       string   `yaml:"workload_id"`
 	SQLContext       string   `yaml:"sql_context"`
 	TopTables        int      `yaml:"top_tables"`
 	TopTransactions  int      `yaml:"top_transactions"`
 	TopMinutes       int      `yaml:"top_minutes"`
+	TopThreads       int      `yaml:"top_threads"`
+	TopRows          int      `yaml:"top_rows"`
+	TopFingerprints  int      `yaml:"top_fingerprints"`
 	DetectSpikes     bool     `yaml:"detect_spikes"`
 	LargeTrxRows     int      `yaml:"large_trx_rows"`
 	LargeTrxDuration string   `yaml:"large_trx_duration"`
@@ -56,6 +62,12 @@ type AnalyzeDefaults struct {
 	ExcludeSchemas   []string `yaml:"exclude_schema"`
 	IncludeTables    []string `yaml:"include_table"`
 	ExcludeTables    []string `yaml:"exclude_table"`
+	SchemaFile       string   `yaml:"schema_file"`
+	SchemaFileDB     string   `yaml:"schema_file_db"`
+	DML              []string `yaml:"dml"`
+	ThreadID         []string `yaml:"thread_id"`
+	IncludeGTIDs     []string `yaml:"include_gtids"`
+	ExcludeGTIDs     []string `yaml:"exclude_gtids"`
 }
 
 // SnapshotConfig controls whether analyze outputs are saved as snapshots.
@@ -65,9 +77,44 @@ type SnapshotConfig struct {
 
 // Window defines one time-bounded analysis window.
 type Window struct {
-	Name  string    `yaml:"name"`
-	Start time.Time `yaml:"start"`
-	End   time.Time `yaml:"end"`
+	Name       string         `yaml:"name"`
+	Start      time.Time      `yaml:"start"`
+	End        time.Time      `yaml:"end"`
+	WorkloadID string         `yaml:"workload_id"`
+	Input      *InputDefaults `yaml:"input"`
+}
+
+// EffectiveWindowInput resolves the input configuration for a window by merging
+// any per-window override over defaults.input.
+func EffectiveWindowInput(defaults InputDefaults, override *InputDefaults) InputDefaults {
+	if override == nil {
+		return defaults
+	}
+	eff := defaults
+	if override.FromDir != "" {
+		eff.FromDir = override.FromDir
+	}
+	switch {
+	case override.IndexFile != "" && override.Prefix != "":
+		eff.Prefix = override.Prefix
+		eff.IndexFile = override.IndexFile
+	case override.IndexFile != "":
+		eff.IndexFile = override.IndexFile
+		eff.Prefix = ""
+	case override.Prefix != "":
+		eff.Prefix = override.Prefix
+		eff.IndexFile = ""
+	}
+	return eff
+}
+
+// EffectiveWindowWorkloadID returns the trimmed workload identity for a window,
+// preferring a per-window override over defaults.analyze.workload_id.
+func EffectiveWindowWorkloadID(plan Plan, w Window) string {
+	if id := strings.TrimSpace(w.WorkloadID); id != "" {
+		return id
+	}
+	return strings.TrimSpace(plan.Defaults.Analyze.WorkloadID)
 }
 
 // CompareJob defines one compare operation referencing named windows.

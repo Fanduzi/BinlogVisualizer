@@ -9,30 +9,7 @@ import (
 	"binlogviz/internal/model"
 )
 
-// NormalizeRawEvent converts a RawEvent into a NormalizedEvent for analysis.
-// Returns nil for events that should be skipped (e.g., FORMAT_DESCRIPTION).
-func NormalizeRawEvent(raw RawEvent) (*model.NormalizedEvent, error) {
-	if raw.EventType == kindQuery && !keepsNormalizedQuery(raw.Query) {
-		return nil, nil
-	}
-
-	var ev model.NormalizedEvent
-	ok, err := NormalizeRawEventInto(raw, &ev)
-	if err != nil {
-		return nil, err
-	}
-	if !ok {
-		return nil, nil
-	}
-	return &ev, nil
-}
-
-// NormalizeRawEventInto converts a RawEvent into dst and reports whether the event should be kept.
-func NormalizeRawEventInto(raw RawEvent, dst *model.NormalizedEvent) (bool, error) {
-	return normalizeRawEventInto(&raw, dst)
-}
-
-// NormalizeRawEventPtrInto is NormalizeRawEventInto for a reused parser event.
+// NormalizeRawEventPtrInto converts a RawEvent into dst and reports whether the event should be kept.
 func NormalizeRawEventPtrInto(raw *RawEvent, dst *model.NormalizedEvent) (bool, error) {
 	return normalizeRawEventInto(raw, dst)
 }
@@ -164,11 +141,6 @@ func normalizeQueryEventInto(raw *RawEvent, dst *model.NormalizedEvent) (bool, e
 		dst.QuerySQL = boundQuerySQL(query)
 		return true, nil
 	}
-}
-
-func keepsNormalizedQuery(query string) bool {
-	query = strings.TrimSpace(query)
-	return query != "" && !isIgnoredQuery(query) && !IsQueryDML(query)
 }
 
 // IsIgnoredQuery reports session-prefix SET that is dropped on purpose.

@@ -15,7 +15,7 @@ func TestDMLFixtureProducesStatementFingerprints(t *testing.T) {
 	p := binlog.NewParser()
 	a := New(DefaultOptions())
 	if err := p.ParseFiles([]string{path}, func(raw binlog.RawEvent) error {
-		ev, err := binlog.NormalizeRawEvent(raw)
+		ev, err := testNormalizeRawEvent(raw)
 		if err != nil {
 			return err
 		}
@@ -70,7 +70,7 @@ func TestCheckTableFixtureHasNoFingerprints(t *testing.T) {
 	p := binlog.NewParser()
 	a := New(DefaultOptions())
 	if err := p.ParseFiles([]string{path}, func(raw binlog.RawEvent) error {
-		ev, err := binlog.NormalizeRawEvent(raw)
+		ev, err := testNormalizeRawEvent(raw)
 		if err != nil {
 			return err
 		}

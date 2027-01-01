@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"strings"
 	"time"
 
 	"binlogviz/internal/displaytz"
@@ -10,6 +11,7 @@ import (
 type Description struct {
 	WorkflowName string               `json:"workflow_name"`
 	OutputDir    string               `json:"output_dir"`
+	WorkloadID   string               `json:"workload_id,omitempty"`
 	SnapshotSave bool                 `json:"snapshot_save"`
 	Windows      []WindowDescription  `json:"windows,omitempty"`
 	Compare      []CompareDescription `json:"compare,omitempty"`
@@ -21,6 +23,7 @@ type WindowDescription struct {
 	Name         string   `json:"name"`
 	Start        string   `json:"start"`
 	End          string   `json:"end"`
+	WorkloadID   string   `json:"workload_id,omitempty"`
 	Artifacts    []string `json:"artifacts"`
 	SnapshotName string   `json:"snapshot_name,omitempty"`
 }
@@ -47,6 +50,7 @@ func BuildDescriptionIn(plan Plan, loc *time.Location) Description {
 	desc := Description{
 		WorkflowName: plan.Workflow.Name,
 		OutputDir:    plan.Workflow.OutputDir,
+		WorkloadID:   strings.TrimSpace(plan.Defaults.Analyze.WorkloadID),
 		SnapshotSave: plan.Defaults.Snapshot.Save,
 		Windows:      make([]WindowDescription, 0, len(plan.Windows)),
 		Compare:      make([]CompareDescription, 0, len(plan.Compare)),
@@ -55,10 +59,11 @@ func BuildDescriptionIn(plan Plan, loc *time.Location) Description {
 
 	for _, window := range plan.Windows {
 		windowDesc := WindowDescription{
-			Name:      window.Name,
-			Start:     displaytz.RFC3339(window.Start, loc),
-			End:       displaytz.RFC3339(window.End, loc),
-			Artifacts: []string{"analyze/" + window.Name + ".json"},
+			Name:       window.Name,
+			Start:      displaytz.RFC3339(window.Start, loc),
+			End:        displaytz.RFC3339(window.End, loc),
+			WorkloadID: EffectiveWindowWorkloadID(plan, window),
+			Artifacts:  []string{"analyze/" + window.Name + ".json"},
 		}
 		if plan.Defaults.Snapshot.Save {
 			windowDesc.SnapshotName = window.Name

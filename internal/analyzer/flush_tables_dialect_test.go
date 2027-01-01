@@ -36,7 +36,7 @@ func TestFlushTablesDialectFixtureAdmitsAdminAndNextBusinessGTID(t *testing.T) {
 			sawFlushSQL = true
 			flushGTID = currentGTID
 		}
-		ev, err := binlog.NormalizeRawEvent(raw)
+		ev, err := testNormalizeRawEvent(raw)
 		if err != nil {
 			return err
 		}

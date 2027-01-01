@@ -32,7 +32,7 @@ func TestQueryEventLeadingCommentDoesNotHideStatement(t *testing.T) {
 			t.Errorf("%q: Query = %q, want %q", c.query, raw.Query, c.want)
 			continue
 		}
-		ev, err := NormalizeRawEvent(raw)
+		ev, err := testNormalizeRawEvent(raw)
 		if err != nil || ev == nil || ev.EventType != c.kind {
 			t.Errorf("%q: normalized %+v err %v, want %s", c.query, ev, err, c.kind)
 		}

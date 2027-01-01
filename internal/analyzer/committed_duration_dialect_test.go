@@ -30,7 +30,7 @@ func TestParseFilesCommittedDurationFixtureRanksAndAlerts(t *testing.T) {
 		if raw.ServerVersion != "" {
 			version = raw.ServerVersion
 		}
-		ev, normErr := binlog.NormalizeRawEvent(raw)
+		ev, normErr := testNormalizeRawEvent(raw)
 		if normErr != nil {
 			return normErr
 		}

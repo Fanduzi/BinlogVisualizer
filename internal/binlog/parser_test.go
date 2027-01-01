@@ -344,7 +344,7 @@ func BenchmarkRealFixtureParseAndNormalize(b *testing.B) {
 		count := 0
 		if err := p.ParseFiles([]string{fixture}, func(raw RawEvent) error {
 			var ev model.NormalizedEvent
-			ok, err := NormalizeRawEventInto(raw, &ev)
+			ok, err := testNormalizeRawEventInto(raw, &ev)
 			if err != nil {
 				return err
 			}

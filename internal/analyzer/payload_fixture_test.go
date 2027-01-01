@@ -82,7 +82,7 @@ func analyzeCompressedPayloadFixture(t *testing.T, opts Options) *model.Analysis
 	path := filepath.Join("..", "binlog", "testdata", "mysql80_transaction_payload.binlog")
 	a := New(opts)
 	if err := binlog.NewParser().ParseFiles([]string{path}, func(raw binlog.RawEvent) error {
-		ev, err := binlog.NormalizeRawEvent(raw)
+		ev, err := testNormalizeRawEvent(raw)
 		if err != nil {
 			return err
 		}

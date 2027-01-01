@@ -1427,6 +1427,46 @@
     "description": "Analyze 写入模式章节标题",
     "other": "写入模式"
   },
+  "report.html.analyze.fingerprint": {
+    "description": "语句指纹表头",
+    "other": "语句指纹"
+  },
+  "report.html.analyze.statements": {
+    "description": "语句数表头",
+    "other": "语句数"
+  },
+  "report.html.analyze.share": {
+    "description": "行占比表头",
+    "other": "占比"
+  },
+  "report.html.analyze.tables": {
+    "description": "涉及表表头",
+    "other": "涉及表"
+  },
+  "report.html.analyze.followupHints": {
+    "description": "后续 CLI 排查命令章节标题",
+    "other": "后续排查命令"
+  },
+  "report.html.analyze.followupHintsNote": {
+    "description": "后续 CLI 排查命令说明",
+    "other": "基于当前分析的本地 binlog 文件生成的可复制排查命令。"
+  },
+  "report.html.analyze.followupAnalyzeTable": {
+    "description": "热点表下钻分析命令标签",
+    "other": "下钻分析（热点表）"
+  },
+  "report.html.analyze.followupAnalyzeWindow": {
+    "description": "峰值分钟下钻分析命令标签",
+    "other": "下钻分析（峰值分钟）"
+  },
+  "report.html.analyze.followupFlashbackPlan": {
+    "description": "闪回预览计划命令标签",
+    "other": "闪回干跑计划"
+  },
+  "report.label.flashbackPlan": {
+    "description": "事务证据中的闪回计划命令标签",
+    "other": "闪回计划"
+  },
   "report.html.analyze.shareOfRowsTitle": {
     "description": "Analyze 模式行占比提示",
     "other": "该模式在分析窗口总行数中的占比"
@@ -2354,6 +2394,10 @@
   "cmd.workflow.describe.header": {
     "description": "workflow describe 头部",
     "other": "工作流：{{.Name}}\n输出根目录：{{.OutputDir}}\n保存快照：{{if .SnapshotSave}}是{{else}}否{{end}}\n\n"
+  },
+  "cmd.workflow.describe.workloadID": {
+    "description": "workflow describe 工作负载标识行",
+    "other": "工作负载标识：{{.WorkloadID}}\n\n"
   },
   "cmd.workflow.describe.analyzeWindows": {
     "description": "分析窗口章节标题",

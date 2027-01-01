@@ -56,12 +56,12 @@ Documented deviations from pt-query-digest: identifier case is preserved (per th
 
 **`--sql-context off`.** A fingerprint is literal-free by construction — it is statement *shape*, closer to the pattern label (table names + ops) that already renders under `off` than to raw query text. Groups render under `off` with `Fingerprint`/`Statements`/`Rows`/`Tables` intact and `Sample` suppressed, matching how pattern `sample_query_summary` is suppressed.
 
-### Rendering surface: text opt-in + JSON + CSV/TSV dataset
+### Rendering surface: text opt-in + JSON + CSV/TSV dataset + Markdown/HTML
 
 - **JSON** (report v4 stays v4 — additive keys, ADR 0010): `statement_fingerprints` array bounded by `--top-fingerprints`, `statement_fingerprints_omitted` for tracked groups beyond the list, `statement_fingerprints_overflow` when the map cap dropped occurrences. Emitted always (empty array when no groups); the existing `sql_context.available` already says whether the binlog carried Rows_query text at all.
 - **Text**: opt-in `=== STATEMENT FINGERPRINTS ===` section via a new `--show-fingerprints` flag, included by `--details` like `--show-minutes`/`--show-patterns`. Never silently empty: when the flag is on and no groups exist, the section prints an explicit note (no Rows_query text captured — the binlog likely lacked `binlog_rows_query_log_events`) versus "no retained statements".
 - **CSV/TSV**: `fingerprints` dataset — same bounded list as JSON.
-- **Markdown/HTML: deferred.** They are the long-form incident narrative; the ranking is bulk tabular data whose machine form is JSON and whose spreadsheet form is CSV. Adding a section later is purely additive.
+- **Markdown/HTML** (completed in v0.49.0): rendered automatically when statement fingerprints are present (and with an explicit absent-state note when `--show-fingerprints` or `--details` is passed on a binlog without `Rows_query` text), honoring `--top-fingerprints`, `--sql-context off` (samples hidden), overflow reporting, escaping/XSS safety, and bilingual labels. HTML places Statement Fingerprints in Diagnostic Evidence alongside Write Shape Patterns with one-click copy buttons and concise copyable follow-up CLI snippets for local files.
 
 ### Flag surface
 
@@ -85,7 +85,7 @@ Documented deviations from pt-query-digest: identifier case is preserved (per th
 - **Per-transaction fingerprint list.** Rejected as v1 surface: the useful aggregation is cross-transaction grouping; per-transaction detail remains in `query_sql`/`query_summary`.
 - **Fingerprint DDL/ADMIN/UNCLASSIFIED text too.** Out of scope: those texts live in the DDL timeline / diagnostics; the roadmap item is row-change statements.
 - **`--output-dir` stats files.** Rejected above; additive later.
-- **Markdown/HTML fingerprint sections.** Deferred above.
+- **Markdown/HTML fingerprint sections.** Originally deferred in the initial ADR; now implemented additively in v0.49.0 (see Rendering surface above).
 - **`statement_fingerprints` unbounded in JSON.** Rejected: the 8192-group cap still permits a multi-MB document; the `--top-fingerprints` + `_omitted` pair matches `transactions`/`hot_rows` bounding.
 
 ## Consequences

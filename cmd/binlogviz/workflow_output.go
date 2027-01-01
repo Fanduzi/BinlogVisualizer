@@ -111,6 +111,13 @@ func writeWorkflowDescribeOutput(out io.Writer, format string, desc workflow.Des
 	})); err != nil {
 		return err
 	}
+	if desc.WorkloadID != "" {
+		if _, err := fmt.Fprint(out, i18n.Tf("cmd.workflow.describe.workloadID", map[string]any{
+			"WorkloadID": desc.WorkloadID,
+		})); err != nil {
+			return err
+		}
+	}
 	if _, err := fmt.Fprintln(out, i18n.T("cmd.workflow.describe.analyzeWindows")); err != nil {
 		return err
 	}

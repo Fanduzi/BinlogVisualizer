@@ -242,7 +242,7 @@ binlog 是 MySQL 8 且 `binlog_row_metadata=FULL` 时，TABLE_MAP 可选元数�
 
 热点行按主键被 UPDATE 和 DELETE 行镜像碰到的次数排序。每一条有次数、不同事务数、第一次和最后一次事件时间，以及最早和最晚那个事务的 GTID 和 file:byte（事务起点，用来打开 `mysqlbinlog` 或 BinlogServer）。身份在 binlog 记录时来自它自己的元数据（MySQL 8 `binlog_row_metadata=FULL` 的 `SIMPLE_PRIMARY_KEY` 或 `PRIMARY_KEY_WITH_PREFIX` 点名的列，不是第 1 列 `@1`）；没有记录时来自 `--schema-file` 声明的主键，该行标 `[--schema-file]`；binlog 也回答过的键不标。两者都没有时，这张表不参与排名，报告说明无法追踪热点行，因为 `binlog_row_metadata` 不是 FULL。`key_status` 与 `no_primary_key` 警告仍只反映 binlog 元数据。没有主键的表不在这一节排名。`--top` 限制条数；`--top-rows` 覆盖它；`0` 保留已追踪的全部键。`--sql-context off` 隐藏键值，次数仍在。过滤与 Top Tables 相同。追踪最多保留 8192 个主键。满了之后，新键替换被碰到次数最少的键，次数从被丢掉的计数加一开始；报告说明达到了上限，并把这一行标成近似。从未被替换的键保持精确。JSON 字段：`hot_rows`、`hot_rows_listed`、`hot_rows_omitted`、`hot_row_track_limit`、`hot_rows_overflow`、`hot_rows_note`、`hot_row_unavailable`、`hot_rows_key_source`（整个排名都来自定义）、`hot_rows[].key_source`。
 
-语句指纹把 MySQL 在每个行块前记录的 `Rows_query` 语句文本（`binlog_rows_query_log_events=ON`）分组：注释被剥离，字符串/数字/十六进制/二进制字面量和占位符变成 `?`，空白折叠，字面量列表折叠成 `(?)`，所以 `DELETE FROM t WHERE id IN (1, 2, 3)` 和 `DELETE FROM t WHERE id IN (7)` 归为同一个形态。每组报告语句发生次数、归因行数、行占比、每表计数和一条有界样例。聚合覆盖整个已选工作负载，包括没有列入 `--top-transactions` 的事务，并遵循同样的过滤条件。组按行数、语句次数、文本排序。追踪最多保留 8192 个不同组；超出的发生次数计入 `statement_fingerprints_overflow` 而不再分组。文本章节由 `--show-fingerprints` 或 `--details` 开启，并在 binlog 没有携带 `Rows_query` 文本时明确说明。`--sql-context off` 隐藏样例，计数仍在。JSON 字段：`statement_fingerprints`、`statement_fingerprints_listed`、`statement_fingerprints_omitted`、`statement_fingerprints_overflow`。`fingerprints` CSV/TSV 数据集输出同一组有界排名。
+语句指纹把 MySQL 在每个行块前记录的 `Rows_query` 语句文本（`binlog_rows_query_log_events=ON`）分组：注释被剥离，字符串/数字/十六进制/二进制字面量和占位符变成 `?`，空白折叠，字面量列表折叠成 `(?)`，所以 `DELETE FROM t WHERE id IN (1, 2, 3)` 和 `DELETE FROM t WHERE id IN (7)` 归为同一个形态。每组报告语句发生次数、归因行数、行占比、每表计数和一条有界样例。聚合覆盖整个已选工作负载，包括没有列入 `--top-transactions` 的事务，并遵循同样的过滤条件。组按行数、语句次数、文本排序。追踪最多保留 8192 个不同组；超出的发生次数计入 `statement_fingerprints_overflow` 而不再分组。文本章节由 `--show-fingerprints` 或 `--details` 开启，并在 binlog 没有携带 `Rows_query` 文本时明确说明。Markdown（`--format markdown`）和 HTML（`--format html`）在捕获到语句指纹时自动渲染语句指纹表（传入 `--show-fingerprints` 或 `--details` 且无数据时也会显式说明原因）；HTML 同时提供一键复制按钮以及面向本地 binlog 文件的精简后续排查命令（`analyze` / `flashback --plan`）。`--sql-context off` 隐藏样例，计数仍在。JSON 字段：`statement_fingerprints`、`statement_fingerprints_listed`、`statement_fingerprints_omitted`、`statement_fingerprints_overflow`。`fingerprints` CSV/TSV 数据集输出同一组有界排名。
 
 position selector 使用 `[start, stop)` 语义；discovery、多显式文件、反向/越界/事件中间位置都会失败。position 与时间条件取交集。GTID selector 在有序 rotation 上完成事务组重建后生效；匿名组不匹配任何 active selector（包括仅 exclude 的 selector）。独立的匿名 DDL 和无键上下文会被丢弃，但不会阻止后续匹配的有键事务组被保留。混合/冲突/无法解析的 flavor 会失败；合法但无保留事件的选择以 exit 2 结束且不输出报告。`--thread-id` 按 binlog `thread_id`（写入方的连接 id，由 query 事件携带）选取完整事务组：id 是连接级的、断开后会复用，标识的是会话而非应用。没有记录 thread id 的事务永不匹配，包括逗号分隔的多 id 列表下。
 
@@ -738,7 +738,7 @@ binlogviz workflow run <plan.yaml> --output-dir ./artifacts
 binlogviz workflow run <plan.yaml> --snapshot-dir /tmp/snapshots
 ```
 
-`workflow run` 执行一份声明式 YAML plan，描述一个或多个分析窗口、可选的 compare 作业和可选的 trend 作业。它会产生一个确定性的 artifact 目录树以及一份 `manifest.json`。Manifest 会始终包含一个规范化后的 `workflow_summary` 对象，其中带有 `findings`、`recommendations` 和 `warnings` 三个数组。这份 summary 只会基于成功 compare/trend 步骤的 JSON artifact 以 best-effort 方式重建，因此 summary warnings 不会改变 workflow 或步骤的状态语义。
+`workflow run` 执行一份声明式 YAML plan，描述一个或多个分析窗口、可选的 compare 作业和可选的 trend 作业。符合条件的本地文件 analyze 窗口会直接复用与 `binlogviz analyze` 相同的并行 Map-Reduce 引擎（不符合条件时自动回退到有序流式解析）。它会产生一个确定性的 artifact 目录树以及一份 `manifest.json`。Manifest 会始终包含一个规范化后的 `workflow_summary` 对象，其中带有 `findings`、`recommendations` 和 `warnings` 三个数组。这份 summary 只会基于成功 compare/trend 步骤的 JSON artifact 以 best-effort 方式重建，因此 summary warnings 不会改变 workflow 或步骤的状态语义。
 
 ### Plan 格式
 
@@ -747,7 +747,10 @@ Plan 文件使用 YAML 格式，`version: 1`。根级段落包括：
 - `version` — 必填，必须为 `1`
 - `workflow` — workflow 名称和输出目录
 - `defaults` — 共享输入源、分析选项和快照设置
-- `windows` — 一个或多个命名时间窗口
+  - `defaults.input`：`from_dir` 配合 `prefix` 或 `index_file` 二选一（与 `analyze --from-dir --index-file` 遵循相同的目录边界与排序校验）。远端在线复制输入（`--host`、`--socket`、`--defaults-file`）明确不在 `plan.yaml` 范围内，以确保 workflow manifest、Map-Reduce 并行扫描和 `workflow resume` 保持可复现且不将连接目标/凭据写入归档计划；远端场景请使用 `binlogviz analyze --host/--socket/--defaults-file --snapshot-name ...` 保存快照后再执行 `compare` / `trend`。
+  - `defaults.analyze`：`format`（`json`）、`workload_id`（透传至分析报告与快照元数据，使 `workflow run` 生成的 `compare`/`trend` 达到 `comparable` 可比性结论而不再落入 `unknown` / `missing_workload_identity`）、`sql_context`、`top_tables`、`top_transactions`、`top_minutes`、`top_threads`、`top_rows`、`top_fingerprints`、`detect_spikes`、`large_trx_rows`、`large_trx_duration`、`spike_window`、`spike_factor`、`spike_min_rows`、`include_schema`、`exclude_schema`、`include_table`、`exclude_table`、`schema_file`、`schema_file_db`、`dml`、`thread_id`、`include_gtids`、`exclude_gtids`。
+  - `defaults.snapshot`：`save`（`true`/`false`）。
+- `windows` — 一个或多个命名时间窗口（`name`、`start`、`end`，以及可选的窗口级 `workload_id` 和 `input` 覆盖）
 - `compare` — 可选 compare 作业，引用命名窗口
 - `trend` — 可选 trend 作业，引用命名窗口
 
@@ -764,9 +767,16 @@ defaults:
   input:
     from_dir: /var/lib/mysql
     prefix: mysql-bin.
+    # 或者使用 index_file: mysql-bin.index 代替 prefix
   analyze:
     format: json
+    workload_id: orders-production
     top_tables: 10
+    # 可选过滤与元数据：
+    # schema_file: ./schema.sql
+    # dml: [insert, update, delete]
+    # thread_id: [42]
+    # include_gtids: ["3e11fa47-71ca-11e1-9e33-c80aa9429562:1-100"]
   snapshot:
     save: true
 windows:

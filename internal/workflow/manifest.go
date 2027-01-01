@@ -16,6 +16,7 @@ type Manifest struct {
 	PlanPath            string          `json:"plan_path"`
 	PlanSHA256          string          `json:"plan_sha256,omitempty"`
 	ResolvedInputFiles  []string        `json:"resolved_input_files,omitempty"`
+	ResolvedSchemaFile  string          `json:"resolved_schema_file,omitempty"`
 	SnapshotDir         string          `json:"snapshot_dir,omitempty"`
 	RunID               string          `json:"run_id,omitempty"`
 	RunStartedAt        string          `json:"run_started_at"`
@@ -69,13 +70,14 @@ type WorkflowEvidenceRef struct {
 
 // StepRecord records the outcome of one workflow step.
 type StepRecord struct {
-	Kind         string   `json:"kind"`
-	Name         string   `json:"name"`
-	Status       string   `json:"status"`
-	Execution    string   `json:"execution,omitempty"`
-	Artifacts    []string `json:"artifacts,omitempty"`
-	SnapshotName string   `json:"snapshot_name,omitempty"`
-	Error        string   `json:"error,omitempty"`
+	Kind               string   `json:"kind"`
+	Name               string   `json:"name"`
+	Status             string   `json:"status"`
+	Execution          string   `json:"execution,omitempty"`
+	Artifacts          []string `json:"artifacts,omitempty"`
+	SnapshotName       string   `json:"snapshot_name,omitempty"`
+	ResolvedInputFiles []string `json:"resolved_input_files,omitempty"`
+	Error              string   `json:"error,omitempty"`
 }
 
 // WriteManifest serializes the manifest and writes it to path.

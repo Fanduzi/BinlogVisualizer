@@ -239,7 +239,7 @@ func normalizedEvents(path string) ([]model.NormalizedEvent, error) {
 	var events []model.NormalizedEvent
 	err := binlog.NewParser().ParseFiles([]string{path}, func(raw binlog.RawEvent) error {
 		var ev model.NormalizedEvent
-		ok, err := binlog.NormalizeRawEventInto(raw, &ev)
+		ok, err := testNormalizeRawEventInto(raw, &ev)
 		if err != nil || !ok {
 			return err
 		}

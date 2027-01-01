@@ -49,7 +49,7 @@ func loadCorpusEvents(t *testing.T, scenario string) []model.NormalizedEvent {
 		if err != nil {
 			t.Fatalf("parse corpus %s timestamp %q: %v", scenario, item.Timestamp, err)
 		}
-		normalized, err := binlog.NormalizeRawEvent(binlog.RawEvent{
+		normalized, err := testNormalizeRawEvent(binlog.RawEvent{
 			Timestamp:     ts,
 			BinlogPath:    item.BinlogPath,
 			PositionStart: item.PositionStart,

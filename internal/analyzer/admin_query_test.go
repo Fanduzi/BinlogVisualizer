@@ -406,7 +406,7 @@ func normalizeAndAnalyze(t *testing.T, raws []binlog.RawEvent) (*model.AnalysisR
 	a := New(Options{})
 	var dst model.NormalizedEvent
 	for i, raw := range raws {
-		ok, err := binlog.NormalizeRawEventInto(raw, &dst)
+		ok, err := testNormalizeRawEventInto(raw, &dst)
 		if err != nil {
 			t.Fatalf("NormalizeRawEventInto raw[%d] %s: %v", i, raw.EventType, err)
 		}
@@ -428,7 +428,7 @@ func normalizeRawEvents(t *testing.T, raws []binlog.RawEvent) []model.Normalized
 	events := make([]model.NormalizedEvent, 0, len(raws))
 	var dst model.NormalizedEvent
 	for i, raw := range raws {
-		ok, err := binlog.NormalizeRawEventInto(raw, &dst)
+		ok, err := testNormalizeRawEventInto(raw, &dst)
 		if err != nil {
 			t.Fatalf("NormalizeRawEventInto raw[%d] %s: %v", i, raw.EventType, err)
 		}

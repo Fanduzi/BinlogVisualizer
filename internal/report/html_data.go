@@ -60,6 +60,8 @@ func buildHTMLData(result model.AnalysisResult, opts Options, echartsJS string, 
 	buildHTMLTablesBar(&d, tables)
 	buildHTMLOpsPie(&d, result.Tables)
 	buildHTMLDrilldowns(&d, result, opts)
+	buildHTMLFingerprints(&d, result, opts)
+	buildHTMLFollowupHints(&d, result, opts, built)
 
 	d.ApplyDelayUnavailable, d.ApplyDelaySource, d.ApplyDelayStats, d.ApplyDelayTxns = buildHTMLApplyDelay(result.Diagnostics.ApplyDelay, opts.TopN, opts)
 	return d

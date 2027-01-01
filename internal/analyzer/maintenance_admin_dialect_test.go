@@ -45,7 +45,7 @@ func assertMaintenanceAdminDialect(t *testing.T, file, query, ddlNeedle string) 
 			sawSQL = true
 			adminGTID = currentGTID
 		}
-		ev, err := binlog.NormalizeRawEvent(raw)
+		ev, err := testNormalizeRawEvent(raw)
 		if err != nil {
 			return err
 		}

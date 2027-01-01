@@ -33,7 +33,7 @@ func TestParseFilesOpenBeginDMLNextGTIDNamesEvidence(t *testing.T) {
 		if raw.ServerVersion != "" {
 			version = raw.ServerVersion
 		}
-		ev, normErr := binlog.NormalizeRawEvent(raw)
+		ev, normErr := testNormalizeRawEvent(raw)
 		if normErr != nil {
 			return normErr
 		}
@@ -89,7 +89,7 @@ func TestParseFilesOpenBeginDMLPrefixKeepsGroup(t *testing.T) {
 	p := binlog.NewParser()
 	a := New(DefaultOptions())
 	if err := p.ParseFiles([]string{path}, func(raw binlog.RawEvent) error {
-		ev, normErr := binlog.NormalizeRawEvent(raw)
+		ev, normErr := testNormalizeRawEvent(raw)
 		if normErr != nil {
 			return normErr
 		}
