@@ -16,6 +16,8 @@ jobs:
   verify:
     name: verify
     runs-on: ubuntu-latest
+    env:
+      CGO_ENABLED: "0"
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -35,12 +37,18 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          # Same identity path as the Linux release build: no VCS stamping,
-          # commit and commit time passed as ldflags (ADR 0010, #303).
+          # Same identity path as the release build: pure Go (CGO_ENABLED=0), no
+          # VCS stamping, commit and commit time passed as ldflags (ADR 0010, #303).
           COMMIT_TIME="$(TZ=UTC0 git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ "${GITHUB_SHA}")"
-          go build -buildvcs=false -trimpath \
+          CGO_ENABLED=0 go build -buildvcs=false -trimpath \
             -ldflags "-X binlogviz/internal/version.Commit=${GITHUB_SHA} -X binlogviz/internal/version.CommitTime=${COMMIT_TIME}" \
             -o dist/binlogviz .
+          dyn_info="$(readelf -d dist/binlogviz)"
+          if printf '%s\n' "${dyn_info}" | grep -q '(NEEDED)'; then
+            echo "expected static pure-Go Linux binary, found dynamic dependencies:" >&2
+            printf '%s\n' "${dyn_info}" >&2
+            exit 1
+          fi
           bash scripts/pack_release_archive.sh dist/binlogviz dist/binlogviz_ci_linux_amd64.tar.gz
       - name: Smoke test packaged archive
         env:
@@ -82,6 +90,8 @@ jobs:
     # keep it green so a Linux-only test helper cannot quietly break them.
     runs-on: macos-15
     timeout-minutes: 45
+    env:
+      CGO_ENABLED: "0"
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7

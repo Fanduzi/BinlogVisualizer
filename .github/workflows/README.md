@@ -12,18 +12,18 @@
 
 ## Notes
 
-- The release workflow is intentionally limited to the Phase 2 platform matrix:
+- The release workflow is intentionally limited to the Phase 2 platform matrix, built natively in pure Go (`CGO_ENABLED=0`):
   - `darwin/amd64` on `macos-15-intel`
   - `darwin/arm64` on `macos-15`
-  - `linux/amd64` built in `quay.io/pypa/manylinux2014_x86_64`
-  - `linux/arm64` built in `quay.io/pypa/manylinux2014_aarch64`
-- Release builds give `go mod download` up to three attempts before compiling. The Linux container reuses the runner's Go module cache, which `setup-go` keys on `go.sum` across workflows. The Ubuntu runner retries the Go tarball and checksum downloads because manylinux2014's curl lacks `--retry-all-errors`.
+  - `linux/amd64` on `ubuntu-latest` (static binary verified with `readelf -d`)
+  - `linux/arm64` on `ubuntu-24.04-arm` (static binary verified with `readelf -d`)
+- Release builds give `go mod download` up to three attempts before compiling and reuse the runner's Go module cache, which `setup-go` keys on `go.sum` across workflows.
 - The tag-triggered `release.yml` workflow is the only trusted release path. Local GoReleaser usage is limited to `goreleaser check` and optional single-target validation on the current host.
 - Use manual `release.yml` runs to validate the pipeline before cutting a tag. Manual runs exercise the release-prep self-test and the same Homebrew tap write check as tag runs. Official publishing requires a tag push to `refs/tags/v*` (manual dispatches never publish, even when targeting a `v*` tag).
 - Cloudflare Pages is an external GitHub integration, not a repository workflow. A successful deployment check on the release-preparation commit publishes `docs/landing/`, including the demo media, to `https://binlogviz.pages.dev`.
 - GitHub Release publishing and Homebrew tap synchronization cannot be atomic across repositories. Before publishing, the workflow validates the tap token's real write access by creating and deleting a temporary branch ref; if the later tap push still fails, rerun the failed job instead of moving or recreating the tag.
-- The `container-smoke` job in `ci.yml` builds the default `source` stage in `Dockerfile` (Go 1.26.10 CGO build on `gcr.io/distroless/cc-debian12:nonroot`) with `COMMIT` and `COMMIT_TIME` build args and runs `scripts/container_smoke.sh` under `--read-only` (including stdin piping, `--tz Asia/Shanghai`, and `--detail-store duckdb` with `--tmpfs /tmp`).
-- The `container` job in `release.yml` waits for `build`, extracts the pre-verified `manylinux2014` `linux/amd64` and `linux/arm64` binaries from the build artifacts into a staging context (`amd64/binlogviz`, `arm64/binlogviz`), builds the `Dockerfile` `release` stage for `linux/amd64`, and runs `scripts/container_smoke.sh`. On `push` runs to `refs/tags/v*` only, it logs in to `ghcr.io` with `GITHUB_TOKEN` (scoped via job-level `packages: write`), computes `vX.Y.Z`, `vX.Y`, and `latest` tags with `docker/metadata-action@v6`, and pushes the multi-arch `linux/amd64,linux/arm64` image to `ghcr.io/fanduzi/binlogviz` via `docker/build-push-action@v7`.
+- The `container-smoke` job in `ci.yml` builds the default `source` stage in `Dockerfile` (Go 1.26.10 `CGO_ENABLED=0` build on `gcr.io/distroless/static-debian12:nonroot`) with `COMMIT` and `COMMIT_TIME` build args and runs `scripts/container_smoke.sh` under `--read-only` (including stdin piping with `--tmpfs /tmp`, `--tz Asia/Shanghai`, `--detail-store none`, and exit-3 refusal for removed `--detail-store duckdb`).
+- The `container` job in `release.yml` waits for `build`, extracts the pre-verified static `linux/amd64` and `linux/arm64` binaries from the build artifacts into a staging context (`amd64/binlogviz`, `arm64/binlogviz`), builds the `Dockerfile` `release` stage for `linux/amd64`, and runs `scripts/container_smoke.sh`. On `push` runs to `refs/tags/v*` only, it logs in to `ghcr.io` with `GITHUB_TOKEN` (scoped via job-level `packages: write`), computes `vX.Y.Z`, `vX.Y`, and `latest` tags with `docker/metadata-action@v6`, and pushes the multi-arch `linux/amd64,linux/arm64` image to `ghcr.io/fanduzi/binlogviz` via `docker/build-push-action@v7`.
 - `fuzz-nightly.yml` runs at 03:17 UTC and on manual dispatch. The optional `fuzztime` input defaults to `30s` per target and accepts a whole number followed by `s` or `m`. A crasher stops the run. On failure, the workflow collects files under `testdata/fuzz` across packages in the `fuzz-crashers` artifact and retains it for 14 days.
   - `./cmd/binlogviz`: `FuzzReadIndexFilePaths`
   - `./internal/analyzer`: `FuzzFingerprintLiteralTupleParity`
@@ -55,11 +55,11 @@ Before pushing a new release tag:
   - `ci` and `release-prep` pass
   - `validate-homebrew` passes
   - both darwin build jobs pass
-  - both Linux manylinux2014 build jobs pass
+  - both Linux pure-Go static build jobs pass
   - the `container` job builds and smoke-tests `linux/amd64` without pushing to GHCR
   - the `github-release` job is skipped when running manually
-- Keep Linux release packaging aligned with the CentOS 7 / `glibc 2.17` compatibility target. The manylinux build verifies the Go tarball's SHA256 checksum before unpacking it.
-- Do not remove `-buildvcs=false` from the manylinux `go build` step unless the containerized build has verified access to VCS metadata. The `v0.8.1` release failed because Go VCS stamping could not resolve repository status inside the containerized tag build.
+- Keep Linux release packaging pure Go (`CGO_ENABLED=0`, zero dynamic shared-library dependencies verified with `readelf -d`) so release binaries run across Linux distributions without glibc version coupling.
+- Keep `-buildvcs=false` with explicit `-ldflags` commit identity (`Version`, `Commit`, `CommitTime`) across release and container builds so build stamping stays deterministic.
 - Keep Linux and Darwin archives on the same extra-file set from `scripts/pack_release_archive.sh` (binary, `testdata/minimal.binlog`, `testdata/sample-binlog/mysql-bin.000001`, archive-relative `incident.yaml`).
 - Keep release artifact names in sync across:
   - `release.yml`

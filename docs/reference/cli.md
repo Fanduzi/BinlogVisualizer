@@ -221,7 +221,7 @@ binlogviz analyze --defaults-file ~/.binlogviz.my.cnf
 | `--show-minutes` | `false` | Show minute-level activity in the text report. |
 | `--show-patterns` | `false` | Show write-shape patterns in the text report. |
 | `--show-fingerprints` | `false` | Show the statement fingerprint ranking in the text report. |
-| `--detail-store` | `none` | Optional transaction detail backend: `none` or `duckdb`. |
+| `--detail-store` | `none` | Deprecated transition no-op: only `none` is accepted. Passing `duckdb` fails with exit `3` (`usage`) and migration guidance to use the default bounded streaming and spill engine. |
 | `--detect-spikes` | `false` | Enable write spike detection. |
 | `--large-trx-rows` | `1000` | Row threshold for large transaction alerts. |
 | `--large-trx-duration` | `30s` | Duration threshold for large transaction alerts. |

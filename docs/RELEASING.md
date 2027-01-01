@@ -2,7 +2,7 @@
 
 The full step-by-step procedure is the release skill:
 [.agents/skills/binlogviz-release/SKILL.md](../.agents/skills/binlogviz-release/SKILL.md).
-Workflow details (runners, manylinux2014, `-buildvcs=false`, the Homebrew
+Workflow details (runners, `CGO_ENABLED=0` static builds, `-buildvcs=false`, the Homebrew
 token) are in [.github/workflows/README.md](../.github/workflows/README.md).
 This page is the short checklist. If they disagree, fix them in the same PR.
 

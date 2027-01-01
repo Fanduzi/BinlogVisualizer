@@ -1,4 +1,4 @@
-FROM gcr.io/distroless/cc-debian12:nonroot AS runtime
+FROM gcr.io/distroless/static-debian12:nonroot AS runtime
 
 ARG VERSION=dev
 ARG COMMIT=
@@ -34,8 +34,8 @@ ARG VERSION=dev
 ARG COMMIT=
 ARG COMMIT_TIME=
 
-RUN CGO_ENABLED=1 go build -buildvcs=false -trimpath \
-    -ldflags "-s -w -X binlogviz/internal/version.Version=${VERSION} -X binlogviz/internal/version.Commit=${COMMIT} -X binlogviz/internal/version.CommitTime=${COMMIT_TIME} -linkmode external -extldflags '-static-libstdc++ -static-libgcc'" \
+RUN CGO_ENABLED=0 go build -buildvcs=false -trimpath \
+    -ldflags "-s -w -X binlogviz/internal/version.Version=${VERSION} -X binlogviz/internal/version.Commit=${COMMIT} -X binlogviz/internal/version.CommitTime=${COMMIT_TIME}" \
     -o /out/binlogviz .
 
 FROM runtime AS source

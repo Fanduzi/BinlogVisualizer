@@ -23,7 +23,7 @@ release-check-test:
 # -count=1 because TestRepoWithinBaseline reads the worktree and the git index,
 # neither of which invalidates go test's result cache (#454 QA N1).
 test:
-	go test -count=1 ./...
+	CGO_ENABLED=0 go test -count=1 ./...
 
 .PHONY: lint codehealth codehealth-baseline codehealth-compare codehealth-regen
 LINT_BASE ?= $(shell git merge-base origin/main HEAD)

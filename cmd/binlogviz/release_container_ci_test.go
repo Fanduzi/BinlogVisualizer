@@ -47,7 +47,7 @@ func TestContainerDockerfileRuntimeAndTargets(t *testing.T) {
 	dockerignore := readContainerFile(t, filepath.Join(root, ".dockerignore"))
 
 	for _, want := range []string{
-		"FROM gcr.io/distroless/cc-debian12:nonroot AS runtime",
+		"FROM gcr.io/distroless/static-debian12:nonroot AS runtime",
 		"WORKDIR /work",
 		"USER nonroot:nonroot",
 		`ENTRYPOINT ["/usr/local/bin/binlogviz"]`,
@@ -61,14 +61,18 @@ func TestContainerDockerfileRuntimeAndTargets(t *testing.T) {
 		"ARG TARGETARCH",
 		"${TARGETARCH}/binlogviz /usr/local/bin/binlogviz",
 		"FROM golang:1.26.10-bookworm AS builder",
-		"CGO_ENABLED=1",
+		"CGO_ENABLED=0",
 		"go build -buildvcs=false -trimpath",
-		"-static-libstdc++ -static-libgcc",
 		"FROM runtime AS source",
 		"/out/binlogviz /usr/local/bin/binlogviz",
 	} {
 		if !strings.Contains(dockerfile, want) {
 			t.Errorf("Dockerfile is missing %q", want)
+		}
+	}
+	for _, banned := range []string{"distroless/cc-", "CGO_ENABLED=1", "-static-libstdc++", "-static-libgcc", "-linkmode external"} {
+		if strings.Contains(dockerfile, banned) {
+			t.Errorf("Dockerfile must remain pure Go without %q", banned)
 		}
 	}
 
@@ -88,8 +92,8 @@ func TestContainerDockerfileRuntimeAndTargets(t *testing.T) {
 }
 
 // Every container smoke invocation must run read-only, reject root images,
-// and prove CGO DuckDB works with a bounded /tmp tmpfs.
-func TestContainerSmokeScriptEnforcesReadOnlyAndDuckDB(t *testing.T) {
+// verify --detail-store none succeeds, and verify removed --detail-store duckdb exits 3.
+func TestContainerSmokeScriptEnforcesReadOnlyAndPureGoContract(t *testing.T) {
 	path := filepath.Join(repoRoot(t), "scripts", "container_smoke.sh")
 	info, err := os.Stat(path)
 	if err != nil {
@@ -110,7 +114,9 @@ func TestContainerSmokeScriptEnforcesReadOnlyAndDuckDB(t *testing.T) {
 		"analyze -",
 		"--tz Asia/Shanghai --format json",
 		"+08:00",
+		"--detail-store none",
 		"--detail-store duckdb",
+		"has been removed",
 		"--tmpfs /tmp",
 		"TMPDIR=/tmp",
 	} {
@@ -120,8 +126,8 @@ func TestContainerSmokeScriptEnforcesReadOnlyAndDuckDB(t *testing.T) {
 	}
 
 	runLines := regexp.MustCompile(`(?m)^docker run\b.*$`).FindAllString(script, -1)
-	if len(runLines) < 5 {
-		t.Fatalf("scripts/container_smoke.sh has %d docker run checks, want at least 5", len(runLines))
+	if len(runLines) < 6 {
+		t.Fatalf("scripts/container_smoke.sh has %d docker run checks, want at least 6", len(runLines))
 	}
 	for _, line := range runLines {
 		if !strings.Contains(line, "--rm") || !strings.Contains(line, "--read-only") {
@@ -391,13 +397,13 @@ func TestReleasePublishGateBlocksManualTagDispatch(t *testing.T) {
 // must use a slash-safe version token in every archive and container staging
 // step while preserving GITHUB_REF_NAME#v for real tag runs.
 func TestReleaseBranchArchiveVersionIsSlashSafe(t *testing.T) {
+	raw := readContainerFile(t, filepath.Join(repoRoot(t), ".github", "workflows", "release.yml"))
 	wf := parseContainerWorkflow(t, ".github/workflows/release.yml")
 	targets := []struct {
 		job  string
 		step string
 	}{
 		{job: "build", step: "Build archive"},
-		{job: "build", step: "Build Linux archive in manylinux2014 userspace"},
 		{job: "container", step: "Stage pre-verified Linux binaries"},
 	}
 
@@ -411,6 +417,18 @@ func TestReleaseBranchArchiveVersionIsSlashSafe(t *testing.T) {
 			if !strings.Contains(step.Run, want) {
 				t.Errorf("release.yml %s/%q missing %q", target.job, target.step, want)
 			}
+		}
+	}
+
+	buildStep := findWorkflowStep(t, wf.Jobs["build"].Steps, "Build archive")
+	for _, want := range []string{"CGO_ENABLED=0", "-buildvcs=false -trimpath", "readelf -d dist/binlogviz"} {
+		if !strings.Contains(buildStep.Run, want) {
+			t.Errorf("release.yml build/Build archive missing %q", want)
+		}
+	}
+	for _, banned := range []string{"manylinux2014", "CGO_ENABLED=1", "-static-libstdc++", "-static-libgcc"} {
+		if strings.Contains(raw, banned) {
+			t.Errorf("release.yml must remain pure Go without %q", banned)
 		}
 	}
 }

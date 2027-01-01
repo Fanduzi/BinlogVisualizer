@@ -22,7 +22,7 @@ page is the contract.
 | [Limitations](concept/limitations.md) | What it deliberately does not do |
 | [Analysis Model](concept/analysis-model.md) | What a transaction, a row, and a minute mean here |
 | [Architecture](concept/architecture.md) | The pipeline and the module table |
-| [DuckDB Temp Store](concept/duckdb-temp-store.md) | The opt-in `--detail-store duckdb` path |
+| [DuckDB Temp Store](concept/duckdb-temp-store.md) | Historical note on the removed `--detail-store duckdb` backend |
 | [JSON Schemas](schema/) | One schema per versioned JSON output; `binlogviz schema` prints them |
 | [Release notes](releases/) | What changed in each version |
 | [Example outputs](examples/) | Real text, JSON, and Markdown reports of the sample binlog |

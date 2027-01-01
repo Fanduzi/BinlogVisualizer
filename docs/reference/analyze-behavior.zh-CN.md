@@ -74,7 +74,7 @@ v0.44 双层并行引擎的测试环境为 Apple M4 Pro（12 核，Go 1.26.10）
 | W3 宽表与 JSON | 100 MB | 42.3 ms | 2,363 MB/s |
 | W4 多文件 | 4×50 MB | 49.7 ms | 4,025 MB/s |
 
-数 GB/s 的吞吐以操作系统页缓存已预热或使用高速本地 NVMe 为前提。冷读 EBS gp3 等云块存储时，吞吐受存储带宽限制。`--host` 按顺序读取远程复制流，速率取决于服务器和网络。stdin 管道、`--detail-store duckdb` 和 `--show-rows` 会自动走流式路径。若分片边界存在未闭合的事务，分析也会回退到流式路径重新执行。
+数 GB/s 的吞吐以操作系统页缓存已预热或使用高速本地 NVMe 为前提。冷读 EBS gp3 等云块存储时，吞吐受存储带宽限制。`--host` 按顺序读取远程复制流，速率取决于服务器和网络。stdin 管道和 `--show-rows` 会自动走流式路径。若分片边界存在未闭合的事务，分析也会回退到流式路径重新执行。
 
 融合的并行分片支持时间窗口、`--start-position`/`--stop-position`、schema/table 和 `--dml` 过滤，以及 `--include-gtids`/`--exclude-gtids` 和 `--thread-id` 选择。位置窗口仍要求精确的事件边界。如果窗口切入事务内部，受影响的分片会通过流式分析器重新执行，以报告部分事务的覆盖范围。若事务跨分片边界仍未闭合，则整个分析会通过流式路径重新执行。
 
@@ -90,7 +90,7 @@ v0.44 双层并行引擎的测试环境为 Apple M4 Pro（12 核，Go 1.26.10）
 go test -run='^$' -bench='^BenchmarkRealBytes' -benchmem ./cmd/binlogviz
 ```
 
-面向故障排查，在目标 DBA 环境中分析一个有代表性的 1 GB 本地 binlog，目标耗时为 10 秒。测量时使用默认的 `--detail-store none`，并预热操作系统页缓存。在可比条件下超过 15 秒，视为未通过性能门禁，并用 `pprof` 定位瓶颈。
+面向故障排查，在目标 DBA 环境中分析一个有代表性的 1 GB 本地 binlog，目标耗时为 10 秒。测量时使用默认 analyze 路径，并预热操作系统页缓存。在可比条件下超过 15 秒，视为未通过性能门禁，并用 `pprof` 定位瓶颈。
 
 ```bash
 time binlogviz analyze /path/to/mysql-bin.000044 --format json -q > /dev/null
@@ -98,4 +98,4 @@ time binlogviz analyze /path/to/mysql-bin.000044 --format json -q > /dev/null
 
 ## Release artifact
 
-权威 release artifact 由 GitHub Actions release workflow 产出。macOS 产物在原生 runner 上构建，Linux 产物则在 manylinux2014 用户态中构建，以保持对 CentOS 7 / glibc 2.17 的兼容基线。本地 `goreleaser` 更适合做配置校验和当前宿主机的可选验证，不是主要发布路径。
+权威 release artifact 由 GitHub Actions release workflow 产出，在 macOS 和 Linux 原生 runner 上以纯 Go（`CGO_ENABLED=0`）构建，Linux 产物为静态二进制，不依赖任何 libc / glibc 运行时。本地 `goreleaser` 更适合做配置校验和当前宿主机的可选验证，不是主要发布路径。

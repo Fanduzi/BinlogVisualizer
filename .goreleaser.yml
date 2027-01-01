@@ -12,7 +12,9 @@ builds:
     binary: binlogviz
     main: .
     env:
-      - CGO_ENABLED=1
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
     goos:
       - darwin
       - linux

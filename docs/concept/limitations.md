@@ -43,9 +43,8 @@ The single-pass streaming path (`parse -> normalize -> consume -> finalize -> re
 - stdin pipes, remote `--host` streams, and local inputs below the parallel threshold
 - local position selectors (`--start-position` and `--stop-position`)
 - `--show-rows`, which keeps row images for `go-mysql` to decode
-- `--detail-store duckdb`, which writes a temporary per-command store
 
-Both paths build the final report after parsing completes. Larger inputs may still show noticeable finalization time, and `--detail-store duckdb` adds temporary disk usage. The product is optimized for bounded analysis, not for zero-disk or fully incremental interactive exploration.
+Both paths build the final report after parsing completes. Larger inputs may still show noticeable finalization time and may spill wide `(table, minute)` activity series or apply-delay samples to unlinked temporary files. The product is optimized for bounded analysis, not for zero-disk or fully incremental interactive exploration.
 
 ## SQL Context Boundaries
 

@@ -39,7 +39,7 @@ brew tap Fanduzi/binlogviz
 brew install --cask binlogviz
 ```
 
-这条路径会安装预编译 release artifact，并在安装时移除 macOS quarantine 属性。不需要其他依赖：DuckDB 已经编进二进制，供 `--detail-store duckdb` 使用。
+这条路径会安装预编译 release artifact，并在安装时移除 macOS quarantine 属性。不需要其他依赖：BinlogViz 以自包含纯 Go 二进制分发。
 
 ### Linux：install.sh 或 tarball
 
@@ -281,12 +281,12 @@ binlogviz --lang zh-CN analyze mysql-bin.000123
 - **第一次跑：** [快速开始](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/recipe/quickstart.zh-CN.md)、[分析本地 binlog](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/recipe/analyze-local-binlogs.zh-CN.md)、[常见错误排查](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/recipe/troubleshoot-common-errors.zh-CN.md)
 - **恢复数据：** [找到并撤销误改的行](docs/recipe/flashback.zh-CN.md)、[重放为前滚 SQL](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/reference/cli.zh-CN.md#redo-command-syntax)、[快照、对比、趋势与 workflow](docs/recipe/compare-trend-workflow.zh-CN.md)
 - **精确契约：** [CLI 参考](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/reference/cli.zh-CN.md)、[输出格式](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/reference/output-format.zh-CN.md)、[输入发现](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/reference/input-discovery.zh-CN.md)、[Analyze 行为细节](docs/reference/analyze-behavior.zh-CN.md)
-- **模型与边界：** [产品架构](docs/concept/architecture.zh-CN.md)、[分析模型](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/concept/analysis-model.zh-CN.md)、[限制与边界](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/concept/limitations.zh-CN.md)、[DuckDB 临时存储](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/concept/duckdb-temp-store.zh-CN.md)
+- **模型与边界：** [产品架构](docs/concept/architecture.zh-CN.md)、[分析模型](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/concept/analysis-model.zh-CN.md)、[限制与边界](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/concept/limitations.zh-CN.md)
 - **其它：** [全部文档](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/README.md)、[示例输出](https://github.com/Fanduzi/BinlogVisualizer/tree/main/docs/examples)、[发行说明](https://github.com/Fanduzi/BinlogVisualizer/tree/main/docs/releases)、[变更记录](https://github.com/Fanduzi/BinlogVisualizer/blob/main/CHANGELOG.md)、[安全策略](https://github.com/Fanduzi/BinlogVisualizer/blob/main/SECURITY.md)
 
 ## 架构
 
-本地文件的 `analyze` 走双层并行 `mmap` + 事务边界 Map-Reduce 快速路径；stdin、`--host`、`--show-rows` 和 `--detail-store duckdb` 走有界流式回退。结果交由 report、snapshot、compare、trend 和 workflow 模块输出，详见 [产品架构](docs/concept/architecture.zh-CN.md)。
+本地文件的 `analyze` 走双层并行 `mmap` + 事务边界 Map-Reduce 快速路径；stdin、`--host` 和 `--show-rows` 走有界流式回退。结果交由 report、snapshot、compare、trend 和 workflow 模块输出，详见 [产品架构](docs/concept/architecture.zh-CN.md)。
 
 ## 环境要求
 

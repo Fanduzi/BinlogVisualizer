@@ -4,6 +4,9 @@ This file records user-visible changes for tagged releases.
 
 ## [Unreleased]
 
+- Removed the legacy DuckDB temporary detail store (`internal/detailstore`, `github.com/marcboeker/go-duckdb`, and its transitive CGO dependencies). `--detail-store none` remains accepted as a transition no-op, while `--detail-store duckdb` now exits `3` (`usage`) with migration guidance to the default bounded streaming and spill engine.
+- Switched all repository builds, CI verification, `.goreleaser.yml`, `Dockerfile` (`gcr.io/distroless/static-debian12:nonroot`), and `.github/workflows/release.yml` to pure Go (`CGO_ENABLED=0`), replacing `manylinux2014` CGO cross-containers with static Linux binaries while preserving release archive names, checksums, Homebrew cask sync, and multi-arch GHCR container publishing.
+
 ## v0.48.1
 
 Release date: 2026-12-12
