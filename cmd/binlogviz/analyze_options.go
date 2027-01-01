@@ -64,9 +64,6 @@ func buildAnalyzerOptions(opts *analyzeOptions, startTime, endTime time.Time) an
 	result.IncludeDML = append([]string(nil), opts.dmlKinds...)
 	result.ThreadIDs = append([]uint32(nil), opts.threadIDList...)
 	result.WorkloadID = strings.TrimSpace(opts.workloadID)
-	if mode := analyzer.DetailStoreMode(opts.detailStore); mode != "" {
-		result.DetailStoreMode = mode
-	}
 
 	// Set time window if specified
 	if !startTime.IsZero() {
@@ -141,10 +138,12 @@ func validateAnalyzeOptions(opts *analyzeOptions) error {
 		return err
 	}
 	opts.threadIDList = threadIDs
-	switch analyzer.DetailStoreMode(opts.detailStore) {
-	case analyzer.DetailStoreNone, analyzer.DetailStoreDuckDB:
+	switch {
+	case opts.detailStore == "none":
+	case strings.EqualFold(strings.TrimSpace(opts.detailStore), "duckdb"):
+		return clierr.Errorf(clierr.KindUsage, "--detail-store duckdb has been removed; omit --detail-store (or pass --detail-store none) to use the default bounded streaming and spill engine")
 	default:
-		return clierr.Errorf(clierr.KindUsage, "invalid --detail-store %q: expected none or duckdb", opts.detailStore)
+		return clierr.Errorf(clierr.KindUsage, "invalid --detail-store %q: expected none (duckdb has been removed)", opts.detailStore)
 	}
 	if err := validateNonNegativeCounts(opts); err != nil {
 		return err

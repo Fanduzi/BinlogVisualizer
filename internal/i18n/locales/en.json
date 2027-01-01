@@ -148,8 +148,8 @@
     "other": "Duration threshold for committed large-transaction alerts and open uncommitted DML warnings"
   },
   "cmd.analyze.flag.detailStore": {
-    "description": "Detail store backend flag description",
-    "other": "Detail store backend for optional transaction lookup: none or duckdb"
+    "description": "Deprecated detail store backend flag description",
+    "other": "Deprecated transition no-op: only none is accepted (duckdb has been removed)"
   },
   "cmd.analyze.flag.host": {
     "description": "Remote host flag description",
@@ -362,10 +362,6 @@
   "error.buildParseProgress": {
     "description": "Build parse progress error",
     "other": "build parse progress: {{.Error}}"
-  },
-  "error.createTempStore": {
-    "description": "Create temp DuckDB store error",
-    "other": "create temp DuckDB store: {{.Error}}"
   },
   "error.normalizeError": {
     "description": "Normalize error",

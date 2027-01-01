@@ -17,7 +17,6 @@ import (
 
 	"binlogviz/internal/analyzer"
 	"binlogviz/internal/binlog"
-	"binlogviz/internal/detailstore"
 	"binlogviz/internal/model"
 	"binlogviz/internal/report"
 )
@@ -141,12 +140,12 @@ func measureAnalyzeHeap(t *testing.T, path string, opts analyzer.Options, wantTx
 	}()
 
 	var sa *sampledAnalyzer
-	factory := func(opts analyzer.Options, _ *detailstore.DuckDBStore) commandAnalyzer {
+	factory := func(opts analyzer.Options) commandAnalyzer {
 		sa = &sampledAnalyzer{inner: analyzer.New(opts), every: analyzeMemSampleEvery}
 		return sa
 	}
 	runtime.GC()
-	if err := runAnalysisStreamingWithSnapshotDeps([]string{path}, opts, report.Options{}, "json", binlog.NewParser(), nil, factory, nil, "", nil, model.FileCoverage{}, "", "", outputDestination{}, nil, sqlOutput{}); err != nil {
+	if err := runAnalysisStreamingWithSnapshotDeps([]string{path}, opts, report.Options{}, "json", binlog.NewParser(), nil, factory, nil, model.FileCoverage{}, "", "", outputDestination{}, nil, sqlOutput{}); err != nil {
 		t.Fatalf("analyze %s: %v", filepath.Base(path), err)
 	}
 	if sa == nil || sa.result == nil {

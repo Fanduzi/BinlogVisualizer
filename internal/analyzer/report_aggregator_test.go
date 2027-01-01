@@ -13,7 +13,32 @@ import (
 
 func consumeCompleteTransaction(agg *ReportAggregator, txn model.Transaction) {
 	txn.Completeness = model.TransactionComplete
-	agg.ConsumeTransaction(txn)
+	agg.consumeTransaction(txn, nil, nil)
+}
+
+func TestNilMapTransactionIsConsumerSafe(t *testing.T) {
+	base := time.Date(2026, 3, 16, 12, 0, 0, 0, time.UTC)
+	txns := []model.Transaction{
+		{TxnKey: "empty-txn", StartTime: base, Tables: nil, Operations: nil},
+		{TxnKey: "with-txn", StartTime: base, Tables: map[string]int{"a": 1}, Operations: map[string]int{"INSERT": 1}},
+	}
+
+	// The report aggregator's pattern and diagnostic builders must not panic
+	// on nil maps.
+	agg := NewReportAggregator(DefaultOptions())
+	for _, txn := range txns {
+		consumeCompleteTransaction(agg, txn)
+	}
+	snapshot := agg.Snapshot()
+	if len(snapshot.Patterns) == 0 {
+		t.Fatal("expected at least one pattern")
+	}
+	if len(snapshot.Diagnostics.WidestTransactions) == 0 {
+		t.Fatal("expected at least one widest transaction")
+	}
+	if len(snapshot.Diagnostics.LargestTransactions) == 0 || len(snapshot.Diagnostics.LongestTransactions) == 0 {
+		t.Fatal("expected diagnostic transactions")
+	}
 }
 
 func TestReportAggregatorSkipsMaterializationForUnrankedTransaction(t *testing.T) {
@@ -180,7 +205,7 @@ func TestReportAggregatorKeepsIncompleteEvidenceOutOfRankings(t *testing.T) {
 	opts := DefaultOptions()
 	opts.TopTransactions = 1
 	agg := NewReportAggregator(opts)
-	agg.ConsumeTransaction(model.Transaction{
+	agg.consumeTransaction(model.Transaction{
 		TxnKey:       "txn-partial",
 		Completeness: model.TransactionPartialEnd,
 		TotalRows:    400000,
@@ -192,7 +217,7 @@ func TestReportAggregatorKeepsIncompleteEvidenceOutOfRankings(t *testing.T) {
 			PositionEnd:     131,
 			BinlogBytes:     31,
 		},
-	})
+	}, nil, nil)
 	consumeCompleteTransaction(agg, model.Transaction{TxnKey: "txn-complete", TotalRows: 10, EventCount: 1})
 
 	snapshot := agg.Snapshot()
@@ -210,7 +235,7 @@ func TestReportAggregatorKeepsIncompleteEvidenceOutOfRankings(t *testing.T) {
 func TestReportAggregatorOrdersBoundedIncompleteEvidenceByNumericKey(t *testing.T) {
 	agg := NewReportAggregator(Options{TopTransactions: 4})
 	for _, key := range []string{"txn-10", "txn-2", "txn-1"} {
-		agg.ConsumeTransaction(model.Transaction{TxnKey: key, Completeness: model.TransactionPartialEnd, TotalRows: 1})
+		agg.consumeTransaction(model.Transaction{TxnKey: key, Completeness: model.TransactionPartialEnd, TotalRows: 1}, nil, nil)
 	}
 	consumeCompleteTransaction(agg, model.Transaction{TxnKey: "txn-20", TotalRows: 100})
 
@@ -224,14 +249,14 @@ func TestReportAggregatorOrdersBoundedIncompleteEvidenceByNumericKey(t *testing.
 
 func TestReportAggregatorPreservesIncompleteTransactionMetadata(t *testing.T) {
 	agg := NewReportAggregator(DefaultOptions())
-	agg.ConsumeTransaction(model.Transaction{
+	agg.consumeTransaction(model.Transaction{
 		TxnKey:        "txn-51",
 		Completeness:  model.TransactionPartialStart,
 		ServerID:      7,
 		ServerVersion: "11.8.3-MariaDB-log",
 		ServerFlavor:  "mariadb",
 		QueryContext:  &model.QueryContext{SQL: "UPDATE shop.orders SET status = 'done'", Truncated: true, OriginalBytes: 5000},
-	})
+	}, nil, nil)
 
 	snapshot := agg.Snapshot()
 	if !snapshot.SQLContextAvailable || snapshot.Warnings != 1 {

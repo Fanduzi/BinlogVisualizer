@@ -75,7 +75,6 @@ func deletionSites(fset *token.FileSet, f *ast.File) []string {
 var guardAllowlist = map[string]string{
 	"safefs.go:TrashFile:.Rename":                             "the clean primitive: rename into <root>/.trash inside os.Root",
 	"lock_other.go:releaseLockFile:os.Remove":                 "non-unix lock file, only <root>/.lock",
-	"analyze.go:createDuckDBTempStore:os.RemoveAll":           "removes the os.MkdirTemp dir it just created",
 	"analyze_output.go:writeHTMLAtomically:os.Remove":         "removes its own temp file after a failed write",
 	"analyze_output.go:writeHTMLAtomically:os.Rename":         "atomic replace of the user-named output file",
 	"flashback_verify.go:newFlashbackVerifyCommand:os.Remove": "removes the os.CreateTemp spool file verify just created",

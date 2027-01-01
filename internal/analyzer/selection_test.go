@@ -2,13 +2,10 @@
 package analyzer
 
 import (
-	"errors"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
 
-	"binlogviz/internal/detailstore"
 	"binlogviz/internal/model"
 )
 
@@ -219,44 +216,6 @@ func TestAnalyzerGTIDSelectorRejectsUnprovenTransactionBoundary(t *testing.T) {
 	})
 	if err == nil || !strings.Contains(err.Error(), "unresolved boundaries") {
 		t.Fatalf("error = %v", err)
-	}
-}
-
-func TestAnalyzerGTIDSelectionInMemoryAndDuckDBParity(t *testing.T) {
-	const sid = "24bc7850-2c16-11e6-a073-0242ac110002"
-	selector, err := ParseGTIDSelector([]string{sid + ":7"}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	base := time.Date(2026, 8, 30, 11, 45, 0, 0, time.UTC)
-	events := []model.NormalizedEvent{
-		{Timestamp: base, EventType: "GTID", GTID: sid + ":7", ServerFlavor: "mysql"},
-		{Timestamp: base.Add(time.Second), EventType: "BEGIN", ServerFlavor: "mysql"},
-		{Timestamp: base.Add(2 * time.Second), EventType: "ROWS_QUERY", QuerySQL: "INSERT INTO shop.orders VALUES (7)", QueryOriginalBytes: 39, ServerFlavor: "mysql"},
-		{Timestamp: base.Add(3 * time.Second), EventType: "ROWS", Schema: "shop", Table: "orders", Operation: "INSERT", RowCount: 1, ServerFlavor: "mysql"},
-		{Timestamp: base.Add(4 * time.Second), EventType: "XID", ServerFlavor: "mysql"},
-	}
-	opts := DefaultOptions()
-	opts.DetailStoreMode = DetailStoreDuckDB
-	opts.GTIDSelector = selector
-	want, err := New(opts).Analyze(events)
-	if err != nil {
-		t.Fatal(err)
-	}
-	store, err := detailstore.NewDuckDBStore(t.TempDir()+"/selection.duckdb", 1)
-	if err != nil {
-		if errors.Is(err, detailstore.ErrDuckDBRequiresCGO) {
-			t.Skip(err.Error())
-		}
-		t.Fatal(err)
-	}
-	defer func() { _ = store.Close() }()
-	got, err := NewWithStore(opts, store).Analyze(events)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(got.Summary, want.Summary) || !reflect.DeepEqual(got.Transactions, want.Transactions) || !reflect.DeepEqual(got.Selection, want.Selection) {
-		t.Fatalf("DuckDB parity mismatch\nwant=%+v %+v %+v\ngot=%+v %+v %+v", want.Summary, want.Transactions, want.Selection, got.Summary, got.Transactions, got.Selection)
 	}
 }
 

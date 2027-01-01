@@ -1,161 +1,94 @@
-// Package binlogviz validates analyze detail-store options and DuckDB temp-store lifecycle.
+// Package binlogviz validates the deprecated --detail-store transition flag contract.
 package binlogviz
 
 import (
 	"encoding/json"
-	"errors"
-	"os"
+	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
-	"binlogviz/internal/analyzer"
-	"binlogviz/internal/binlog"
-	"binlogviz/internal/detailstore"
+	"binlogviz/internal/clierr"
 )
-
-func TestCreateDuckDBTempStoreCreatesAndCleansFiles(t *testing.T) {
-	root := t.TempDir()
-
-	store, cleanup, path, err := createDuckDBTempStore(root)
-	if err != nil {
-		if errors.Is(err, detailstore.ErrDuckDBRequiresCGO) {
-			t.Skip(err.Error())
-		}
-		t.Fatalf("createDuckDBTempStore returned error: %v", err)
-	}
-	if store == nil {
-		t.Fatal("expected non-nil store")
-	}
-	if _, err := os.Stat(path); err != nil {
-		t.Fatalf("expected DuckDB file at %s: %v", path, err)
-	}
-	if _, err := os.Stat(path + ".querysql.jsonl"); !os.IsNotExist(err) {
-		t.Fatalf("expected no SQL context sidecar file, got err=%v", err)
-	}
-
-	if err := cleanup(); err != nil {
-		t.Fatalf("cleanup returned error: %v", err)
-	}
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatalf("expected DuckDB file to be removed, got err=%v", err)
-	}
-}
-
-func TestRunAnalysisWithParserCleansDuckDBTempStoreOnFailure(t *testing.T) {
-	root := t.TempDir()
-	var createdPath string
-	opts := analyzer.DefaultOptions()
-	opts.DetailStoreMode = analyzer.DetailStoreDuckDB
-
-	err := testAnalysis{parser: &mockParser{
-		events: []binlog.RawEvent{
-			{Timestamp: time.Date(2026, 3, 14, 10, 0, 0, 0, time.UTC), EventType: "QUERY", Query: "BEGIN"},
-			{Timestamp: time.Date(2026, 3, 14, 10, 0, 1, 0, time.UTC), EventType: "WRITE_ROWS", Schema: "shop", Table: "orders", RowCount: 5},
-			{Timestamp: time.Date(2026, 3, 14, 10, 0, 2, 0, time.UTC), EventType: "QUERY", Query: "BEGIN"},
-		},
-	}, tempRoot: root, onStoreCreated: func(path string) {
-		createdPath = path
-	}}.run([]string{"dummy.binlog"}, opts, "text")
-	if err != nil && (errors.Is(err, detailstore.ErrDuckDBRequiresCGO) || strings.Contains(err.Error(), "requires cgo")) {
-		t.Skip(err.Error())
-	}
-	if err == nil {
-		t.Fatal("expected analysis error")
-	}
-	if createdPath == "" {
-		t.Fatal("expected created DuckDB path to be captured")
-	}
-	if _, statErr := os.Stat(createdPath); !os.IsNotExist(statErr) {
-		t.Fatalf("expected cleanup to remove DuckDB path on failure, got err=%v", statErr)
-	}
-}
 
 func TestAnalyzeAcceptsDetailStoreFlag(t *testing.T) {
 	cmd := newAnalyzeCommand()
-	flags := cmd.Flags()
-	if flags.Lookup("detail-store") == nil {
+	flag := cmd.Flags().Lookup("detail-store")
+	if flag == nil {
 		t.Fatal("expected --detail-store flag")
 	}
-}
-
-func TestBuildAnalyzerOptionsMapsDetailStoreMode(t *testing.T) {
-	cliOpts := &analyzeOptions{detailStore: "duckdb"}
-	got := buildAnalyzerOptions(cliOpts, time.Time{}, time.Time{})
-	if got.DetailStoreMode != analyzer.DetailStoreDuckDB {
-		t.Fatalf("DetailStoreMode = %q, want %q", got.DetailStoreMode, analyzer.DetailStoreDuckDB)
+	if flag.DefValue != "none" {
+		t.Fatalf("default --detail-store = %q, want %q", flag.DefValue, "none")
 	}
 }
 
-func TestBuildAnalyzerOptionsDefaultsToNoDetailStore(t *testing.T) {
-	cliOpts := &analyzeOptions{}
-	got := buildAnalyzerOptions(cliOpts, time.Time{}, time.Time{})
-	if got.DetailStoreMode != analyzer.DetailStoreNone {
-		t.Fatalf("DetailStoreMode = %q, want %q", got.DetailStoreMode, analyzer.DetailStoreNone)
+func TestValidateAnalyzeOptionsAcceptsDetailStoreNone(t *testing.T) {
+	if err := validateAnalyzeOptions(&analyzeOptions{detailStore: "none"}); err != nil {
+		t.Fatalf("validateAnalyzeOptions(none) returned error: %v", err)
+	}
+}
+
+func TestValidateAnalyzeOptionsRejectsRemovedDetailStoreDuckDB(t *testing.T) {
+	for _, value := range []string{"duckdb", "DuckDB", " duckdb "} {
+		t.Run(value, func(t *testing.T) {
+			err := validateAnalyzeOptions(&analyzeOptions{detailStore: value})
+			if err == nil {
+				t.Fatalf("expected error for --detail-store %q", value)
+			}
+			if kind, _ := ErrorKind(err); kind != clierr.KindUsage {
+				t.Fatalf("error kind = %q, want %q (%v)", kind, clierr.KindUsage, err)
+			}
+			msg := err.Error()
+			if !strings.Contains(msg, "--detail-store duckdb has been removed") || !strings.Contains(msg, "--detail-store none") {
+				t.Fatalf("expected actionable migration message, got: %v", err)
+			}
+		})
 	}
 }
 
 func TestValidateAnalyzeOptionsRejectsInvalidDetailStore(t *testing.T) {
-	err := validateAnalyzeOptions(&analyzeOptions{detailStore: "invalid"})
-	if err == nil {
-		t.Fatal("expected error for invalid detail-store mode")
-	}
-	if !strings.Contains(err.Error(), "invalid --detail-store") {
-		t.Fatalf("unexpected error: %v", err)
+	for _, value := range []string{"", "invalid", "sqlite"} {
+		t.Run(value, func(t *testing.T) {
+			err := validateAnalyzeOptions(&analyzeOptions{detailStore: value})
+			if err == nil {
+				t.Fatalf("expected error for --detail-store %q", value)
+			}
+			if kind, _ := ErrorKind(err); kind != clierr.KindUsage {
+				t.Fatalf("error kind = %q, want %q (%v)", kind, clierr.KindUsage, err)
+			}
+			if !strings.Contains(err.Error(), "invalid --detail-store") {
+				t.Fatalf("unexpected error: %v", err)
+			}
+		})
 	}
 }
 
-func TestRunAnalysisDetailStoreNoneDoesNotCreateDuckDBTempStore(t *testing.T) {
-	opts := analyzer.DefaultOptions()
-	var createdPath string
-	mock := &mockParser{
-		events: []binlog.RawEvent{
-			{Timestamp: time.Date(2026, 4, 19, 10, 0, 0, 0, time.UTC), EventType: "QUERY", Query: "BEGIN"},
-			{Timestamp: time.Date(2026, 4, 19, 10, 0, 1, 0, time.UTC), EventType: "WRITE_ROWS", Schema: "shop", Table: "orders", RowCount: 1},
-			{Timestamp: time.Date(2026, 4, 19, 10, 0, 2, 0, time.UTC), EventType: "XID"},
-		},
-	}
+func TestAnalyzeCLIDetailStoreNoneAndDuckDBBehavior(t *testing.T) {
+	fixture := filepath.Join("testdata", "minimal.binlog")
 
 	stdout, _, err := captureStdoutStderrRun(t, func() error {
-		return testAnalysis{parser: mock, tempRoot: t.TempDir(), onStoreCreated: func(path string) {
-			createdPath = path
-		}}.run([]string{"dummy.binlog"}, opts, "json")
+		cmd := NewRootCommand()
+		cmd.SetArgs([]string{"analyze", fixture, "--detail-store", "none", "--format", "json"})
+		return cmd.Execute()
 	})
 	if err != nil {
-		t.Fatalf("runAnalysisWithParserAndTempDir returned error: %v", err)
-	}
-	if createdPath != "" {
-		t.Fatalf("detail-store=none created DuckDB temp store at %s", createdPath)
+		t.Fatalf("analyze --detail-store none failed: %v", err)
 	}
 	if !json.Valid([]byte(stdout)) {
 		t.Fatalf("stdout must be valid json, got %s", stdout)
 	}
-}
 
-func TestRunAnalysisDetailStoreDuckDBCreatesTempStore(t *testing.T) {
-	opts := analyzer.DefaultOptions()
-	opts.DetailStoreMode = analyzer.DetailStoreDuckDB
-	var createdPath string
-	mock := &mockParser{
-		events: []binlog.RawEvent{
-			{Timestamp: time.Date(2026, 4, 19, 10, 0, 0, 0, time.UTC), EventType: "QUERY", Query: "BEGIN"},
-			{Timestamp: time.Date(2026, 4, 19, 10, 0, 1, 0, time.UTC), EventType: "WRITE_ROWS", Schema: "shop", Table: "orders", RowCount: 1},
-			{Timestamp: time.Date(2026, 4, 19, 10, 0, 2, 0, time.UTC), EventType: "XID"},
-		},
-	}
-
-	_, _, err := captureStdoutStderrRun(t, func() error {
-		return testAnalysis{parser: mock, tempRoot: t.TempDir(), onStoreCreated: func(path string) {
-			createdPath = path
-		}}.run([]string{"dummy.binlog"}, opts, "json")
+	_, _, err = captureStdoutStderrRun(t, func() error {
+		cmd := NewRootCommand()
+		cmd.SetArgs([]string{"analyze", fixture, "--detail-store", "duckdb", "--format", "json"})
+		return cmd.Execute()
 	})
-	if err != nil {
-		if errors.Is(err, detailstore.ErrDuckDBRequiresCGO) || strings.Contains(err.Error(), "requires cgo") {
-			t.Skip(err.Error())
-		}
-		t.Fatalf("runAnalysisWithParserAndTempDir returned error: %v", err)
+	if err == nil {
+		t.Fatal("expected analyze --detail-store duckdb to fail")
 	}
-	if createdPath == "" {
-		t.Fatal("detail-store=duckdb did not create DuckDB temp store")
+	if code := ExitCode(err); code != 3 {
+		t.Fatalf("exit code = %d, want 3 (err=%v)", code, err)
+	}
+	if !strings.Contains(err.Error(), "--detail-store duckdb has been removed") {
+		t.Fatalf("unexpected error message: %v", err)
 	}
 }

@@ -229,11 +229,6 @@ func (a *ReportAggregator) consumeOperationEvent(ev *model.NormalizedEvent, minu
 	}
 }
 
-// ConsumeTransaction ingests a materialized transaction into bounded report state.
-func (a *ReportAggregator) ConsumeTransaction(txn model.Transaction, sources ...stmtSource) {
-	a.consumeTransaction(txn, nil, sources)
-}
-
 func (a *ReportAggregator) consumeTransaction(txn model.Transaction, pending *txnDetails, sources []stmtSource) {
 	if a == nil {
 		return
@@ -381,16 +376,11 @@ func exceedsLargeTransaction(txn model.Transaction, opts Options) bool {
 		(opts.LargeTxnDuration > 0 && txn.Duration > opts.LargeTxnDuration)
 }
 
-func (a *Analyzer) recordCompletedTransactions(kept []int) error {
+func (a *Analyzer) recordCompletedTransactions(kept []int) {
 	if len(kept) == 0 {
-		return nil
+		return
 	}
 	b := a.txnBuilder
-	_, discardDetails := a.store.(noopDetailStore)
-	var persisted []model.Transaction
-	if !discardDetails {
-		persisted = make([]model.Transaction, 0, len(kept))
-	}
 	for _, i := range kept {
 		txn, d, counts := b.completed[i], &b.pending[i], b.pendingSingles[i]
 		if id := counts.table.key; id.table != "" {
@@ -400,22 +390,8 @@ func (a *Analyzer) recordCompletedTransactions(kept []int) error {
 		if counts.op.key != "" {
 			txn.Operations = a.reportAgg.singleOpRows.borrow(counts.op)
 		}
-		if discardDetails {
-			a.reportAgg.consumeTransaction(txn, d, d.sources)
-			continue
-		}
-		if d.tables != nil {
-			txn.Tables = a.reportAgg.borrowTableRows(d.tables)
-		}
-		txn = retainTransaction(txn, d)
-		materializeQuerySummary(&txn)
-		persisted = append(persisted, txn)
-		a.reportAgg.ConsumeTransaction(txn, d.sources...)
+		a.reportAgg.consumeTransaction(txn, d, d.sources)
 	}
-	if discardDetails {
-		return nil
-	}
-	return a.store.RecordTransactions(toPersistedTransactions(persisted))
 }
 
 func materializeQuerySummary(txn *model.Transaction) {

@@ -16,7 +16,6 @@ import (
 	"binlogviz/internal/analyzer"
 	"binlogviz/internal/binlog"
 	"binlogviz/internal/clierr"
-	"binlogviz/internal/detailstore"
 	"binlogviz/internal/flashback"
 	"binlogviz/internal/redo"
 	"binlogviz/internal/report"
@@ -168,9 +167,9 @@ func predicateLegacyCLI(t *testing.T, command, path string, flags []string) erro
 		p = predicateLegacyRowImages{p, p.(binlog.RowImageParser), p.(binlog.ProgressParser)}
 	}
 	paths := []string{path}
-	return runAnalysisStreamingFastWithOutput(paths, selection, reportOpts, format, p, func(o analyzer.Options, _ *detailstore.DuckDBStore) commandAnalyzer {
+	return runAnalysisStreamingFastWithOutput(paths, selection, reportOpts, format, p, func(o analyzer.Options) commandAnalyzer {
 		return analyzer.New(o)
-	}, createDuckDBTempStore, "", nil, fileCoverageForPaths(paths), "", "", outputDestination{}, nil, output)
+	}, nil, fileCoverageForPaths(paths), "", "", outputDestination{}, nil, output)
 }
 
 type predicateLegacyRowImages struct {

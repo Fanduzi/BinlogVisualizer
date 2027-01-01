@@ -460,28 +460,13 @@ func runWorkflowAnalyzeWindow(
 }
 
 // runAnalyzeToResult runs the analysis pipeline and returns the raw result without rendering.
-func runAnalyzeToResult(paths []string, opts analyzer.Options, stderr io.Writer) (result *model.AnalysisResult, retErr error) {
+func runAnalyzeToResult(paths []string, opts analyzer.Options, stderr io.Writer) (*model.AnalysisResult, error) {
 	progress, err := newAggregateProgress(paths, stderr)
 	if err != nil {
 		return nil, clierr.Errorf(clierr.KindError, "build parse progress: %w", err)
 	}
 
-	var a *analyzer.Analyzer
-	if opts.DetailStoreMode == analyzer.DetailStoreDuckDB {
-		store, cleanup, _, err := createDuckDBTempStore("")
-		if err != nil {
-			return nil, clierr.Errorf(clierr.KindOutput, "create temp store: %w", err)
-		}
-		defer func() {
-			if err := cleanup(); err != nil && retErr == nil {
-				result = nil
-				retErr = clierr.Errorf(clierr.KindOutput, "cleanup temporary store: %w", err)
-			}
-		}()
-		a = analyzer.NewWithStore(opts, store)
-	} else {
-		a = analyzer.New(opts)
-	}
+	a := analyzer.New(opts)
 
 	parser := binlog.NewParser()
 	handler := func(raw binlog.RawEvent) error {
@@ -515,7 +500,7 @@ func runAnalyzeToResult(paths []string, opts analyzer.Options, stderr io.Writer)
 	progress.FinishParse()
 	progress.Finalizing()
 
-	result, err = a.Finalize()
+	result, err := a.Finalize()
 	if err != nil {
 		if spill := asSpill(err); spill != nil {
 			return nil, spill

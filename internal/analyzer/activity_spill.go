@@ -69,8 +69,8 @@ const spillIOCoeff = 8
 const spillRunK = 8
 
 // spillReserve is free space left on the spill filesystem for temps that
-// are not optional (flashback SQL, the DuckDB store). Past this the series
-// stays in memory instead of filling the disk.
+// are not optional (flashback SQL). Past this the series stays in memory
+// instead of filling the disk.
 const spillReserve int64 = 32 << 20
 
 // SpillReadError is a failed read of the spill file. The command maps it

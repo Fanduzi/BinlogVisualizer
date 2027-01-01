@@ -281,14 +281,14 @@ func TestReportAggregatorFingerprintOverflowCapsGroups(t *testing.T) {
 	// opening groups; tracked groups keep exact counts.
 	for i := 0; i < fingerprintTrackLimit+3; i++ {
 		fp := "update t set a=? where id=" + strconv.Itoa(i)
-		agg.ConsumeTransaction(model.Transaction{
+		agg.consumeTransaction(model.Transaction{
 			TxnKey:    "t",
 			Tables:    map[string]int{"s.t": 1},
 			TotalRows: 1,
 			RetainedStatements: []model.RetainedStatement{
 				{Fingerprint: fp, Sample: "s", Rows: 1, Tables: map[string]int{"s.t": 1}},
 			},
-		})
+		}, nil, nil)
 	}
 	snap := agg.Snapshot()
 	if len(snap.StatementFingerprints) != fingerprintTrackLimit {
@@ -374,7 +374,7 @@ func BenchmarkFingerprintMemo(b *testing.B) {
 	}
 }
 
-func TestQuerySummariesFollowRankedTransactionsAndPersistedDetails(t *testing.T) {
+func TestQuerySummariesFollowRankedTransactions(t *testing.T) {
 	base := time.Date(2026, 3, 9, 10, 0, 0, 0, time.UTC)
 	first := "UPDATE orders SET status = 'first'"
 	second := "UPDATE orders SET status = 'second'"
@@ -383,7 +383,6 @@ func TestQuerySummariesFollowRankedTransactionsAndPersistedDetails(t *testing.T)
 
 	opts := DefaultOptions()
 	opts.TopTransactions = 1
-	opts.DetailStoreMode = DetailStoreDuckDB
 	a := New(opts)
 	result, err := a.Analyze(events)
 	if err != nil {
@@ -397,13 +396,6 @@ func TestQuerySummariesFollowRankedTransactionsAndPersistedDetails(t *testing.T)
 	}
 	if got := result.StatementFingerprints; len(got) != 1 || got[0].Sample != first {
 		t.Fatalf("fingerprints = %+v", got)
-	}
-	stored, err := a.store.(*inMemoryStore).QueryAllTransactions()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(stored) != 2 || stored[0].QuerySummary != first || stored[1].QuerySummary != second {
-		t.Fatalf("persisted details = %+v", stored)
 	}
 }
 

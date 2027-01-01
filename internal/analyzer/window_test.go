@@ -2,13 +2,9 @@
 package analyzer
 
 import (
-	"errors"
-	"path/filepath"
-	"reflect"
 	"testing"
 	"time"
 
-	"binlogviz/internal/detailstore"
 	"binlogviz/internal/model"
 )
 
@@ -311,46 +307,6 @@ func TestAnalyzerWindowControlOnlyFragmentDoesNotCreateTransaction(t *testing.T)
 	}
 	if result.Summary.TotalTransactions != 0 || len(result.Transactions) != 0 || len(result.Alerts) != 0 {
 		t.Fatalf("control-only fragment fabricated a transaction: %+v", result)
-	}
-}
-
-func TestAnalyzerWindowCompletenessMatchesDuckDBDetailStore(t *testing.T) {
-	base := time.Date(2026, 8, 29, 12, 0, 0, 0, time.UTC)
-	start := base.Add(time.Second)
-	end := base.Add(2 * time.Second)
-	events := []model.NormalizedEvent{
-		{Timestamp: base, EventType: "BEGIN", BinlogPath: "mysql-bin.000044", PositionStart: 100, PositionEnd: 120},
-		{Timestamp: start, EventType: "ROWS", Schema: "shop", Table: "orders", Operation: "INSERT", RowCount: 1, BinlogPath: "mysql-bin.000044", PositionStart: 120, PositionEnd: 180},
-		{Timestamp: end, EventType: "ROWS", Schema: "shop", Table: "orders", Operation: "INSERT", RowCount: 2, BinlogPath: "mysql-bin.000045", PositionStart: 4, PositionEnd: 80},
-		{Timestamp: end.Add(time.Second), EventType: "XID", BinlogPath: "mysql-bin.000045", PositionStart: 80, PositionEnd: 110},
-	}
-	opts := Options{Start: &start, End: &end, TopTransactions: 10}
-	want, err := New(opts).Analyze(events)
-	if err != nil {
-		t.Fatalf("in-memory Analyze returned error: %v", err)
-	}
-
-	store, err := detailstore.NewDuckDBStore(filepath.Join(t.TempDir(), "analysis.duckdb"), 10)
-	if err != nil {
-		if errors.Is(err, detailstore.ErrDuckDBRequiresCGO) {
-			t.Skip(err.Error())
-		}
-		t.Fatalf("detailstore.NewDuckDBStore returned error: %v", err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-	got, err := NewWithStore(opts, store).Analyze(events)
-	if err != nil {
-		t.Fatalf("DuckDB Analyze returned error: %v", err)
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("detail-store modes differ\nnone: %#v\nduckdb: %#v", want, got)
-	}
-	stored, err := store.QueryAllTransactions()
-	if err != nil {
-		t.Fatalf("QueryAllTransactions returned error: %v", err)
-	}
-	if len(stored) != 1 || stored[0].Completeness != model.TransactionPartialBoth || stored[0].FullReplaySpan == nil || stored[0].FullReplaySpan.BinlogPathEnd != "mysql-bin.000045" {
-		t.Fatalf("DuckDB completeness/replay metadata lost: %+v", stored)
 	}
 }
 

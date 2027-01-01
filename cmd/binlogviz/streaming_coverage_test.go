@@ -15,7 +15,6 @@ import (
 
 	"binlogviz/internal/analyzer"
 	"binlogviz/internal/binlog"
-	"binlogviz/internal/detailstore"
 	"binlogviz/internal/model"
 	"binlogviz/internal/report"
 )
@@ -352,9 +351,9 @@ func TestRunAnalysisStopsParsingImmediatelyOnConsumeFailure(t *testing.T) {
 	}
 
 	_, err := captureStdoutRun(t, func() error {
-		return runAnalysisStreamingWithSnapshotDeps([]string{"dummy.binlog"}, analyzer.DefaultOptions(), report.Options{}, "text", parser, binlog.NormalizeRawEvent, func(opts analyzer.Options, store *detailstore.DuckDBStore) commandAnalyzer {
+		return runAnalysisStreamingWithSnapshotDeps([]string{"dummy.binlog"}, analyzer.DefaultOptions(), report.Options{}, "text", parser, binlog.NormalizeRawEvent, func(opts analyzer.Options) commandAnalyzer {
 			return streamAnalyzer
-		}, createDuckDBTempStore, "", nil, model.FileCoverage{}, "", "", outputDestination{}, nil, sqlOutput{})
+		}, nil, model.FileCoverage{}, "", "", outputDestination{}, nil, sqlOutput{})
 	})
 	if err == nil {
 		t.Fatal("expected consume failure")

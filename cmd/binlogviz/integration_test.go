@@ -12,7 +12,6 @@ import (
 
 	"binlogviz/internal/analyzer"
 	"binlogviz/internal/binlog"
-	"binlogviz/internal/detailstore"
 	"binlogviz/internal/model"
 	"binlogviz/internal/report"
 )
@@ -165,9 +164,9 @@ func TestRunAnalysisStreamsEventsDirectlyIntoAnalyzer(t *testing.T) {
 	}
 
 	_, err := captureStdoutRun(t, func() error {
-		return runAnalysisStreamingWithSnapshotDeps([]string{"dummy.binlog"}, analyzer.Options{}, report.Options{}, "text", mock, binlog.NormalizeRawEvent, func(opts analyzer.Options, store *detailstore.DuckDBStore) commandAnalyzer {
+		return runAnalysisStreamingWithSnapshotDeps([]string{"dummy.binlog"}, analyzer.Options{}, report.Options{}, "text", mock, binlog.NormalizeRawEvent, func(opts analyzer.Options) commandAnalyzer {
 			return fakeAnalyzer
-		}, createDuckDBTempStore, "", nil, model.FileCoverage{}, "", "", outputDestination{}, nil, sqlOutput{})
+		}, nil, model.FileCoverage{}, "", "", outputDestination{}, nil, sqlOutput{})
 	})
 
 	if err != nil {
@@ -330,9 +329,9 @@ func TestRunAnalysisPropagatesNormalizeError(t *testing.T) {
 		events: []binlog.RawEvent{{Timestamp: time.Now(), EventType: "WRITE_ROWS", Position: 42}},
 	}, func(raw binlog.RawEvent) (*model.NormalizedEvent, error) {
 		return nil, wantErr
-	}, func(opts analyzer.Options, store *detailstore.DuckDBStore) commandAnalyzer {
+	}, func(opts analyzer.Options) commandAnalyzer {
 		return &fakeStreamingAnalyzer{}
-	}, createDuckDBTempStore, "", nil, model.FileCoverage{}, "", "", outputDestination{}, nil, sqlOutput{})
+	}, nil, model.FileCoverage{}, "", "", outputDestination{}, nil, sqlOutput{})
 	if err == nil {
 		t.Fatal("expected normalize error")
 	}
@@ -347,9 +346,9 @@ func TestRunAnalysisPropagatesAnalyzerConsumeError(t *testing.T) {
 	wantErr := errors.New("consume boom")
 	err := runAnalysisStreamingWithSnapshotDeps([]string{"dummy.binlog"}, analyzer.Options{}, report.Options{}, "text", &mockParser{
 		events: []binlog.RawEvent{{Timestamp: time.Now(), EventType: "WRITE_ROWS", Schema: "shop", Table: "orders", RowCount: 1}},
-	}, binlog.NormalizeRawEvent, func(opts analyzer.Options, store *detailstore.DuckDBStore) commandAnalyzer {
+	}, binlog.NormalizeRawEvent, func(opts analyzer.Options) commandAnalyzer {
 		return &fakeStreamingAnalyzer{consumeErr: wantErr}
-	}, createDuckDBTempStore, "", nil, model.FileCoverage{}, "", "", outputDestination{}, nil, sqlOutput{})
+	}, nil, model.FileCoverage{}, "", "", outputDestination{}, nil, sqlOutput{})
 	if err == nil {
 		t.Fatal("expected analyzer consume error")
 	}
@@ -364,9 +363,9 @@ func TestRunAnalysisPropagatesAnalyzerFinalizeError(t *testing.T) {
 	wantErr := errors.New("finalize boom")
 	err := runAnalysisStreamingWithSnapshotDeps([]string{"dummy.binlog"}, analyzer.Options{}, report.Options{}, "text", &mockParser{
 		events: []binlog.RawEvent{{Timestamp: time.Now(), EventType: "WRITE_ROWS", Schema: "shop", Table: "orders", RowCount: 1}},
-	}, binlog.NormalizeRawEvent, func(opts analyzer.Options, store *detailstore.DuckDBStore) commandAnalyzer {
+	}, binlog.NormalizeRawEvent, func(opts analyzer.Options) commandAnalyzer {
 		return &fakeStreamingAnalyzer{finalizeErr: wantErr}
-	}, createDuckDBTempStore, "", nil, model.FileCoverage{}, "", "", outputDestination{}, nil, sqlOutput{})
+	}, nil, model.FileCoverage{}, "", "", outputDestination{}, nil, sqlOutput{})
 	if err == nil {
 		t.Fatal("expected analyzer finalize error")
 	}
