@@ -659,41 +659,6 @@ func TestMergeSumsRevisitedCells(t *testing.T) {
 	}
 }
 
-// The detail store reads each spilled minute while persisting buckets.
-// A failed read has to come back from that path, not a nil row map.
-func TestDuckDBDetailStoreSpillReadFails(t *testing.T) {
-	restore := SetActivityInlineLimitForTest(0)
-	defer restore()
-	restoreBytes := SetSpillResidentBytesForTest(0)
-	defer restoreBytes()
-	opts := minuteAnalyzeOptions()
-	opts.DetailStoreMode = DetailStoreDuckDB
-	a := New(opts)
-	m0 := time.Date(2026, 3, 16, 2, 0, 0, 0, time.UTC)
-	for i := 0; i < 4; i++ {
-		for _, ev := range closedInsert(m0.Add(time.Duration(i)*time.Minute), fmt.Sprintf("k%d", i), "orders", i+1) {
-			if err := a.Consume(ev); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	a.activity.flushAll()
-	if err := a.activity.Err(); err != nil {
-		t.Fatal(err)
-	}
-	if a.activity.file == nil {
-		t.Fatal("expected a spill file")
-	}
-	if err := a.activity.file.Close(); err != nil {
-		t.Fatal(err)
-	}
-	err := a.persistMinuteBuckets(a.minuteAgg.DrainAll())
-	var spill *SpillReadError
-	if !errors.As(err, &spill) {
-		t.Fatalf("duckdb spill read returned %v", err)
-	}
-}
-
 func mustJSON(t *testing.T, result *model.AnalysisResult) string {
 	t.Helper()
 	got, err := report.RenderJSONWithOptions(*result, report.Options{})

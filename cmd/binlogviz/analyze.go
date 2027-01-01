@@ -1,4 +1,4 @@
-// Package binlogviz defines the analyze CLI command and manages command-scoped DuckDB temp-store lifecycle.
+// Package binlogviz defines the analyze CLI command and streaming analysis pipeline.
 package binlogviz
 
 import (
@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/schollz/progressbar/v3"
@@ -15,7 +14,6 @@ import (
 
 	"binlogviz/internal/analyzer"
 	"binlogviz/internal/binlog"
-	"binlogviz/internal/detailstore"
 	"binlogviz/internal/displaytz"
 	"binlogviz/internal/i18n"
 	"binlogviz/internal/model"
@@ -31,8 +29,7 @@ type commandAnalyzer interface {
 }
 
 type normalizeRawEventFunc func(binlog.RawEvent) (*model.NormalizedEvent, error)
-type commandAnalyzerFactory func(opts analyzer.Options, store *detailstore.DuckDBStore) commandAnalyzer
-type tempStoreFactory func(root string) (*detailstore.DuckDBStore, func() error, string, error)
+type commandAnalyzerFactory func(opts analyzer.Options) commandAnalyzer
 
 type aggregateProgress struct {
 	bar          *progressbar.ProgressBar
@@ -277,14 +274,9 @@ func newAnalyzeCommand() *cobra.Command {
 
 			// Execute the analysis pipeline
 			stage = clierr.KindError
-			return runAnalysisStreamingFastWithOutput(paths, analyzerOpts, reportOpts, opts.format, parser, func(opts analyzer.Options, store *detailstore.DuckDBStore) commandAnalyzer {
-				if opts.DetailStoreMode == analyzer.DetailStoreDuckDB {
-					return analyzer.NewWithStore(opts, store)
-				}
+			return runAnalysisStreamingFastWithOutput(paths, analyzerOpts, reportOpts, opts.format, parser, func(opts analyzer.Options) commandAnalyzer {
 				return analyzer.New(opts)
-			}, func(root string) (*detailstore.DuckDBStore, func() error, string, error) {
-				return createDuckDBTempStore(root)
-			}, "", snapshotMeta, fileCoverage, opts.snapshotName, opts.snapshotDir, dest, pathAliases, sqlOutput{})
+			}, snapshotMeta, fileCoverage, opts.snapshotName, opts.snapshotDir, dest, pathAliases, sqlOutput{})
 		},
 	}
 
@@ -404,8 +396,6 @@ func runAnalysisStreamingWithSnapshotDeps(
 	parser binlog.Parser,
 	normalize normalizeRawEventFunc,
 	newAnalyzer commandAnalyzerFactory,
-	newTempStore tempStoreFactory,
-	tempRoot string,
 	snapshotMeta *model.Snapshot,
 	fileCoverage model.FileCoverage,
 	snapshotName string,
@@ -413,7 +403,7 @@ func runAnalysisStreamingWithSnapshotDeps(
 	dest outputDestination,
 	pathAliases map[string]string,
 	sql sqlOutput,
-) (retErr error) {
+) error {
 	if err := snapshotNameFormatError(format, snapshotName); err != nil {
 		return err
 	}
@@ -442,25 +432,11 @@ func runAnalysisStreamingWithSnapshotDeps(
 		}
 	}
 
-	var store *detailstore.DuckDBStore
-	if opts.DetailStoreMode == analyzer.DetailStoreDuckDB {
-		var cleanup func() error
-		store, cleanup, _, err = newTempStore(tempRoot)
-		if err != nil {
-			return clierr.Errorf(clierr.KindOutput, "%s", i18n.Tf("error.createTempStore", map[string]any{"Error": err.Error()}))
-		}
-		defer func() {
-			if err := cleanup(); err != nil && retErr == nil {
-				retErr = clierr.Errorf(clierr.KindOutput, "cleanup temporary store: %w", err)
-			}
-		}()
-	}
-
 	files, err := analyzeFilesFast(analysisInput{
 		paths: paths, opts: opts, parser: parser, normalize: normalize,
 		progress: progress, positions: positionValidator,
 		serial: sql.flashback != nil || sql.redo != nil || len(pathAliases) != 0,
-	}, newAnalyzer(opts, store))
+	}, newAnalyzer(opts))
 	if err != nil {
 		return err
 	}
@@ -643,8 +619,6 @@ func runAnalysisStreamingFastWithOutput(
 	format string,
 	parser binlog.Parser,
 	newAnalyzer commandAnalyzerFactory,
-	newTempStore tempStoreFactory,
-	tempRoot string,
 	snapshotMeta *model.Snapshot,
 	fileCoverage model.FileCoverage,
 	snapshotName string,
@@ -653,7 +627,7 @@ func runAnalysisStreamingFastWithOutput(
 	pathAliases map[string]string,
 	sql sqlOutput,
 ) error {
-	return runAnalysisStreamingWithSnapshotDeps(paths, opts, reportOpts, format, parser, nil, newAnalyzer, newTempStore, tempRoot, snapshotMeta, fileCoverage, snapshotName, snapshotDir, dest, pathAliases, sql)
+	return runAnalysisStreamingWithSnapshotDeps(paths, opts, reportOpts, format, parser, nil, newAnalyzer, snapshotMeta, fileCoverage, snapshotName, snapshotDir, dest, pathAliases, sql)
 }
 
 func saveAndWriteJSONReport(result model.AnalysisResult, reportOpts report.Options, snapshotName, snapshotDir string, warnNoWorkloadID bool) error {
@@ -706,28 +680,6 @@ func resolveAnalyzeSnapshotMetadata(snapshotMeta *model.Snapshot, summary model.
 		resolved.Window.EndTime = summary.EndTime
 	}
 	return &resolved
-}
-
-func createDuckDBTempStore(root string) (*detailstore.DuckDBStore, func() error, string, error) {
-	tempDir, err := os.MkdirTemp(root, "binlogviz-duckdb-*")
-	if err != nil {
-		return nil, nil, "", err
-	}
-	path := filepath.Join(tempDir, "analysis.duckdb")
-	store, err := detailstore.NewDuckDBStore(path, detailstore.DefaultBatchFlushRows)
-	if err != nil {
-		_ = os.RemoveAll(tempDir)
-		return nil, nil, "", err
-	}
-	cleanup := func() error {
-		closeErr := store.Close()
-		removeErr := os.RemoveAll(tempDir)
-		if closeErr != nil {
-			return closeErr
-		}
-		return removeErr
-	}
-	return store, cleanup, path, nil
 }
 
 // readAnalyzeSchemaFile reads --schema-file into the SQL text the analyzer and

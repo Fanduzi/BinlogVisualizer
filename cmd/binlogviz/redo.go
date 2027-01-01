@@ -12,7 +12,6 @@ import (
 	"binlogviz/internal/analyzer"
 	"binlogviz/internal/binlog"
 	"binlogviz/internal/clierr"
-	"binlogviz/internal/detailstore"
 	"binlogviz/internal/displaytz"
 	"binlogviz/internal/flashback"
 	"binlogviz/internal/i18n"
@@ -157,14 +156,9 @@ func newRedoCommand() *cobra.Command {
 			analyzerOpts.EventSink = planner
 			applySchemaCatalog(parser, nil, opts)
 			configureRowFilter(parser, analyzerOpts)
-			return runAnalysisStreamingFastWithOutput(paths, analyzerOpts, report.Options{}, "text", parser, func(opts analyzer.Options, store *detailstore.DuckDBStore) commandAnalyzer {
-				if opts.DetailStoreMode == analyzer.DetailStoreDuckDB {
-					return analyzer.NewWithStore(opts, store)
-				}
+			return runAnalysisStreamingFastWithOutput(paths, analyzerOpts, report.Options{}, "text", parser, func(opts analyzer.Options) commandAnalyzer {
 				return analyzer.New(opts)
-			}, func(root string) (*detailstore.DuckDBStore, func() error, string, error) {
-				return createDuckDBTempStore(root)
-			}, "", nil, fileCoverage, "", "", outputDestination{}, pathAliases, sqlOutput{redo: planner, split: opts.split})
+			}, nil, fileCoverage, "", "", outputDestination{}, pathAliases, sqlOutput{redo: planner, split: opts.split})
 		},
 		SilenceUsage:  true,
 		SilenceErrors: true,

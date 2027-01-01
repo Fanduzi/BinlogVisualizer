@@ -14,7 +14,6 @@ import (
 
 	"binlogviz/internal/analyzer"
 	"binlogviz/internal/binlog"
-	"binlogviz/internal/detailstore"
 	"binlogviz/internal/displaytz"
 	"binlogviz/internal/flashback"
 	"binlogviz/internal/i18n"
@@ -140,14 +139,9 @@ func newFlashbackCommand() *cobra.Command {
 			analyzerOpts.EventSink = planner
 			applySchemaCatalog(in.parser, nil, opts)
 			configureRowFilter(in.parser, analyzerOpts)
-			return runAnalysisStreamingFastWithOutput(in.paths, analyzerOpts, report.Options{}, "text", in.parser, func(opts analyzer.Options, store *detailstore.DuckDBStore) commandAnalyzer {
-				if opts.DetailStoreMode == analyzer.DetailStoreDuckDB {
-					return analyzer.NewWithStore(opts, store)
-				}
+			return runAnalysisStreamingFastWithOutput(in.paths, analyzerOpts, report.Options{}, "text", in.parser, func(opts analyzer.Options) commandAnalyzer {
 				return analyzer.New(opts)
-			}, func(root string) (*detailstore.DuckDBStore, func() error, string, error) {
-				return createDuckDBTempStore(root)
-			}, "", nil, in.fileCoverage, "", "", outputDestination{}, in.pathAliases, sqlOutput{flashback: planner, split: opts.split})
+			}, nil, in.fileCoverage, "", "", outputDestination{}, in.pathAliases, sqlOutput{flashback: planner, split: opts.split})
 		},
 	}
 	registerFlashbackFlags(cmd, opts)

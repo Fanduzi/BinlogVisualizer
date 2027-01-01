@@ -1,4 +1,4 @@
-// Package analyzer defines configurable thresholds, filters, and detail-store behavior for binlog analysis.
+// Package analyzer defines configurable thresholds and filters for binlog analysis.
 package analyzer
 
 import (
@@ -13,9 +13,6 @@ import (
 type Options struct {
 	// WorkloadID is an explicit operator-provided identity persisted in report JSON.
 	WorkloadID string
-
-	// Detail store mode: none (default) or duckdb.
-	DetailStoreMode DetailStoreMode
 
 	// Time window filtering (future - Task 9)
 	Start *time.Time
@@ -82,7 +79,6 @@ func (o Options) HasSelectionFilters() bool {
 // DefaultOptions returns Options with sensible defaults.
 func DefaultOptions() Options {
 	return Options{
-		DetailStoreMode:  DetailStoreNone,
 		TopTables:        20,
 		TopTransactions:  20,
 		TopMinutes:       60, // last 60 minutes

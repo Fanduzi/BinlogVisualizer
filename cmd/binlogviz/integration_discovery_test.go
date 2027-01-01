@@ -15,7 +15,6 @@ import (
 
 	"binlogviz/internal/analyzer"
 	"binlogviz/internal/binlog"
-	"binlogviz/internal/detailstore"
 	"binlogviz/internal/model"
 	"binlogviz/internal/report"
 )
@@ -156,9 +155,9 @@ func TestRunAnalysisParsesMultipleFilesConcurrentlyAndConsumesInOrder(t *testing
 
 	fakeAnalyzer := &fakeStreamingAnalyzer{finalResult: &model.AnalysisResult{}}
 	_, _, err := captureStdoutStderrRun(t, func() error {
-		return runAnalysisStreamingWithSnapshotDeps(paths, analyzer.DefaultOptions(), report.Options{}, "json", parser, nil, func(opts analyzer.Options, store *detailstore.DuckDBStore) commandAnalyzer {
+		return runAnalysisStreamingWithSnapshotDeps(paths, analyzer.DefaultOptions(), report.Options{}, "json", parser, nil, func(opts analyzer.Options) commandAnalyzer {
 			return fakeAnalyzer
-		}, createDuckDBTempStore, t.TempDir(), nil, model.FileCoverage{}, "", "", outputDestination{}, nil, sqlOutput{})
+		}, nil, model.FileCoverage{}, "", "", outputDestination{}, nil, sqlOutput{})
 	})
 	if err != nil {
 		t.Fatalf("runAnalysisStreamingFastWithSnapshot returned error: %v", err)

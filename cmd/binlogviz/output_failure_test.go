@@ -5,16 +5,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
-	"binlogviz/internal/analyzer"
-	"binlogviz/internal/binlog"
 	"binlogviz/internal/clierr"
-	"binlogviz/internal/detailstore"
-	"binlogviz/internal/model"
-	"binlogviz/internal/report"
 	"binlogviz/internal/version"
 	"binlogviz/internal/workflow"
 )
@@ -23,45 +17,6 @@ type failOnWrite struct {
 	failAt int
 	calls  int
 	err    error
-}
-
-func TestAnalyzeOutputFailureCleanup(t *testing.T) {
-	forceEnglishRuntimeOutput(t)
-	cleanupErr := errors.New("temporary store cleanup failed")
-	parseErr := errors.New("parse failed first")
-	for _, tc := range []struct {
-		name     string
-		parseErr error
-		wantKind clierr.Kind
-	}{
-		{"successful analysis", nil, clierr.KindOutput},
-		{"parse error wins", parseErr, clierr.KindCorrupt},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			opts := analyzer.DefaultOptions()
-			opts.DetailStoreMode = analyzer.DetailStoreDuckDB
-			cleanups := 0
-			_, _, err := captureStdoutStderrRun(t, func() error {
-				return runAnalysisStreamingWithSnapshotDeps([]string{"dummy.binlog"}, opts, report.Options{}, "json", &mockParser{err: tc.parseErr}, binlog.NormalizeRawEvent, func(analyzer.Options, *detailstore.DuckDBStore) commandAnalyzer {
-					return &fakeStreamingAnalyzer{finalResult: &model.AnalysisResult{Summary: model.WorkloadSummary{TotalEvents: 1, TotalTransactions: 1, TotalRows: 1}}}
-				}, func(string) (*detailstore.DuckDBStore, func() error, string, error) {
-					return nil, func() error { cleanups++; return cleanupErr }, "", nil
-				}, "", nil, model.FileCoverage{}, "", "", outputDestination{}, nil, sqlOutput{})
-			})
-			if cleanups != 1 {
-				t.Fatalf("cleanup calls = %d, want 1", cleanups)
-			}
-			if kind, _ := ErrorKind(err); kind != tc.wantKind {
-				t.Fatalf("error = %v, kind = %q, want %q", err, kind, tc.wantKind)
-			}
-			if tc.parseErr == nil && !errors.Is(err, cleanupErr) {
-				t.Fatalf("cleanup cause lost: %v", err)
-			}
-			if tc.parseErr != nil && (err == nil || !strings.Contains(err.Error(), tc.parseErr.Error()) || errors.Is(err, cleanupErr)) {
-				t.Fatalf("parse error did not win: %v", err)
-			}
-		})
-	}
 }
 
 func TestWorkflowOutputFailureStderr(t *testing.T) {

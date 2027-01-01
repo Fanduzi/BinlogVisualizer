@@ -1,8 +1,7 @@
-// Package analyzer validates analyzer orchestration, batch analysis, and detail-store semantics.
+// Package analyzer validates analyzer orchestration and streaming analysis semantics.
 package analyzer
 
 import (
-	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -10,8 +9,6 @@ import (
 
 	"binlogviz/internal/model"
 )
-
-var errAlertsRoundtripUnexpected = errors.New("alerts roundtrip should not be required")
 
 func TestAnalyzerProducesSummaryAndStats(t *testing.T) {
 	a := New(Options{})
@@ -165,42 +162,6 @@ func TestAnalyzerTracksMinuteBuckets(t *testing.T) {
 	}
 }
 
-func TestAnalyzerFinalizeDoesNotDependOnAlertStoreRoundtrip(t *testing.T) {
-	baseStore := newInMemoryStore().(*inMemoryStore)
-	a := &Analyzer{
-		opts: Options{
-			LargeTxnRows: 1,
-		},
-		store: &alertsRoundtripFailStore{inMemoryStore: baseStore},
-	}
-	a.reset()
-
-	events := []model.NormalizedEvent{
-		{Timestamp: time.Date(2026, 3, 9, 10, 0, 0, 0, time.UTC), EventType: "BEGIN", TxnKey: "t1"},
-		{Timestamp: time.Date(2026, 3, 9, 10, 0, 1, 0, time.UTC), EventType: "ROWS", TxnKey: "t1", Schema: "shop", Table: "orders", Operation: "INSERT", RowCount: 5},
-		{Timestamp: time.Date(2026, 3, 9, 10, 0, 2, 0, time.UTC), EventType: "XID", TxnKey: "t1"},
-	}
-	for _, ev := range events {
-		if err := a.Consume(ev); err != nil {
-			t.Fatalf("Consume returned error: %v", err)
-		}
-	}
-
-	result, err := a.Finalize()
-	if err != nil {
-		t.Fatalf("Finalize returned error: %v", err)
-	}
-	if len(result.Alerts) != 1 {
-		t.Fatalf("expected 1 alert, got %d", len(result.Alerts))
-	}
-	if result.Alerts[0].Type != "large_transaction" {
-		t.Fatalf("expected large_transaction alert, got %s", result.Alerts[0].Type)
-	}
-	if len(result.Diagnostics.Findings) == 0 {
-		t.Fatal("expected findings built from in-memory alerts")
-	}
-}
-
 func TestAnalyzerCountsTruncatedQueryContextsAsWarnings(t *testing.T) {
 	a := New(Options{})
 	base := time.Date(2026, 3, 9, 10, 0, 0, 0, time.UTC)
@@ -230,18 +191,6 @@ func TestAnalyzerCountsTruncatedQueryContextsAsWarnings(t *testing.T) {
 	if result.Warnings != 1 {
 		t.Fatalf("expected 1 warning for truncated query context, got %d", result.Warnings)
 	}
-}
-
-type alertsRoundtripFailStore struct {
-	*inMemoryStore
-}
-
-func (s *alertsRoundtripFailStore) RecordAlerts([]model.Alert) error {
-	return errAlertsRoundtripUnexpected
-}
-
-func (s *alertsRoundtripFailStore) QueryAlerts() ([]model.Alert, error) {
-	return nil, errAlertsRoundtripUnexpected
 }
 
 func TestAnalyzerCalculatesWorkloadSummary(t *testing.T) {
@@ -525,18 +474,7 @@ func TestAnalyzerStopsFanOutOnError(t *testing.T) {
 	}
 }
 
-func TestAnalyzerNewUsesNoopDetailStoreByDefault(t *testing.T) {
-	a := New(Options{})
-
-	if a.store == nil {
-		t.Fatal("expected default analyzer store to be initialized")
-	}
-	if _, ok := a.store.(noopDetailStore); !ok {
-		t.Fatalf("expected default store to be noopDetailStore, got %T", a.store)
-	}
-}
-
-func TestAnalyzerDefaultOptionsProducesFullReportWithoutDuckDB(t *testing.T) {
+func TestAnalyzerDefaultOptionsProducesFullReport(t *testing.T) {
 	a := New(DefaultOptions())
 	base := time.Date(2026, 4, 19, 10, 0, 0, 0, time.UTC)
 
@@ -616,28 +554,8 @@ func TestAnalyzerReportsSQLAvailabilityBeyondTopTransactions(t *testing.T) {
 	}
 }
 
-func TestAnalyzerDuckDBModeUsesInMemoryStore(t *testing.T) {
-	opts := DefaultOptions()
-	opts.DetailStoreMode = DetailStoreDuckDB
-	a := New(opts)
-
-	if _, ok := a.store.(noopDetailStore); ok {
-		t.Fatal("duckdb mode should not use noopDetailStore")
-	}
-}
-
-type resolveSQLPanicStore struct {
-	noopDetailStore
-}
-
-func (resolveSQLPanicStore) ResolveTransactionQuerySQL([]string) (map[string]string, error) {
-	panic("ResolveTransactionQuerySQL should not be called in detail-store=none mode")
-}
-
-func TestAnalyzerNoneDetailStoreDoesNotResolveTransactionSQL(t *testing.T) {
-	opts := DefaultOptions()
-	a := &Analyzer{opts: opts, store: resolveSQLPanicStore{}}
-	a.reset()
+func TestAnalyzerPreservesStreamingTransactionSQL(t *testing.T) {
+	a := New(DefaultOptions())
 
 	base := time.Date(2026, 4, 19, 10, 0, 0, 0, time.UTC)
 	events := []model.NormalizedEvent{
@@ -661,45 +579,5 @@ func TestAnalyzerNoneDetailStoreDoesNotResolveTransactionSQL(t *testing.T) {
 	}
 	if result.Transactions[0].QueryContext.SQL == "" {
 		t.Fatalf("expected streaming SQL context to be preserved, got %+v", result.Transactions[0].QueryContext)
-	}
-}
-
-type queryAllPanicStore struct {
-	*inMemoryStore
-}
-
-func (s *queryAllPanicStore) QueryAllTransactions() ([]model.Transaction, error) {
-	panic("QueryAllTransactions should not be called")
-}
-
-func TestAnalyzerFinalizeDoesNotRequireQueryAllTransactions(t *testing.T) {
-	baseStore := newInMemoryStore().(*inMemoryStore)
-	a := &Analyzer{
-		opts:  Options{TopTransactions: 10},
-		store: &queryAllPanicStore{inMemoryStore: baseStore},
-	}
-	a.reset()
-
-	base := time.Date(2026, 4, 19, 10, 0, 0, 0, time.UTC)
-	events := []model.NormalizedEvent{
-		{Timestamp: base, EventType: "BEGIN", TxnKey: "t1"},
-		{Timestamp: base.Add(time.Second), EventType: "ROWS", TxnKey: "t1", Schema: "shop", Table: "orders", Operation: "INSERT", RowCount: 5},
-		{Timestamp: base.Add(2 * time.Second), EventType: "XID", TxnKey: "t1"},
-	}
-	for _, ev := range events {
-		if err := a.Consume(ev); err != nil {
-			t.Fatalf("Consume: %v", err)
-		}
-	}
-
-	result, err := a.Finalize()
-	if err != nil {
-		t.Fatalf("Finalize: %v", err)
-	}
-	if result.Summary.TotalTransactions != 1 {
-		t.Fatalf("total transactions = %d, want 1", result.Summary.TotalTransactions)
-	}
-	if result.Summary.TotalRows != 5 {
-		t.Fatalf("total rows = %d, want 5", result.Summary.TotalRows)
 	}
 }

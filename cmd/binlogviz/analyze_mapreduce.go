@@ -34,8 +34,7 @@ type analyzedFiles struct {
 // the CLI and real-bytes benchmarks. Custom analyzer wrappers stay in use.
 func analyzeFilesFast(input analysisInput, stream commandAnalyzer) (analyzedFiles, error) {
 	if _, ok := stream.(*analyzer.Analyzer); ok && !input.serial && input.normalize == nil &&
-		!input.opts.CaptureRowImages && input.opts.DetailStoreMode != analyzer.DetailStoreDuckDB &&
-		input.opts.EventSink == nil && validMappedPositionWindow(input.opts) {
+		!input.opts.CaptureRowImages && input.opts.EventSink == nil && validMappedPositionWindow(input.opts) {
 		if schema, supported := binlog.MappedAnalysisSchema(input.parser); supported {
 			files, used, err := runAnalysisMapReduce(input, schema, runtime.GOMAXPROCS(0))
 			if used {
@@ -223,8 +222,7 @@ func analyzeMappedChunk(chunk mappedChunk, opts analyzer.Options, schema binlog.
 
 // isFusedStandardAnalyze reports whether the fused worker supports the options.
 func isFusedStandardAnalyze(opts analyzer.Options) bool {
-	return validMappedPositionWindow(opts) && opts.EventSink == nil && !opts.CaptureRowImages &&
-		opts.DetailStoreMode != analyzer.DetailStoreDuckDB
+	return validMappedPositionWindow(opts) && opts.EventSink == nil && !opts.CaptureRowImages
 }
 
 // These bounds are rejected by the analyzer during serial parsing.

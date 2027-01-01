@@ -148,8 +148,8 @@
     "other": "已提交大事务告警，以及未提交开放 DML 警告的时长阈值"
   },
   "cmd.analyze.flag.detailStore": {
-    "description": "可选明细存储后端标志描述",
-    "other": "可选事务明细存储后端：none 或 duckdb"
+    "description": "已弃用的明细存储后端标志描述",
+    "other": "已弃用的过渡兼容选项：仅接受 none（duckdb 已移除）"
   },
   "cmd.analyze.flag.host": {
     "description": "远程 host 标志描述",
@@ -362,10 +362,6 @@
   "error.buildParseProgress": {
     "description": "构建解析进度错误",
     "other": "构建解析进度：{{.Error}}"
-  },
-  "error.createTempStore": {
-    "description": "创建临时 DuckDB 存储错误",
-    "other": "创建临时 DuckDB 存储：{{.Error}}"
   },
   "error.normalizeError": {
     "description": "规范化错误",

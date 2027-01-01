@@ -15,7 +15,6 @@ import (
 
 	"binlogviz/internal/analyzer"
 	"binlogviz/internal/binlog"
-	"binlogviz/internal/detailstore"
 	"binlogviz/internal/flashback"
 	"binlogviz/internal/model"
 	"binlogviz/internal/report"
@@ -423,11 +422,11 @@ func measureAnalyze(t *testing.T, path string, wantTxns int, fault string) large
 	// below is the analyzer's, not the test's copy of the output.
 	jsonScan := newReportScan(wantTxns, `"report_version"`)
 	streamStdout(t, jsonScan, func() {
-		factory := func(opts analyzer.Options, _ *detailstore.DuckDBStore) commandAnalyzer {
+		factory := func(opts analyzer.Options) commandAnalyzer {
 			sa = &largeInputAnalyzer{inner: analyzer.New(opts), every: largeInputSampleEvery, fault: fault}
 			return sa
 		}
-		if err := runAnalysisStreamingWithSnapshotDeps([]string{path}, analyzer.DefaultOptions(), report.Options{}, "json", binlog.NewParser(), nil, factory, nil, "", nil, model.FileCoverage{}, "", "", outputDestination{}, nil, sqlOutput{}); err != nil {
+		if err := runAnalysisStreamingWithSnapshotDeps([]string{path}, analyzer.DefaultOptions(), report.Options{}, "json", binlog.NewParser(), nil, factory, nil, model.FileCoverage{}, "", "", outputDestination{}, nil, sqlOutput{}); err != nil {
 			t.Fatalf("analyze %s: %v", path, err)
 		}
 	})
@@ -544,10 +543,10 @@ func measureFlashback(t *testing.T, path, fault string) flashRun {
 	opts.EventSink = planner
 	sqlScan := newNeedleScan([]byte("shop"))
 	streamStdout(t, sqlScan, func() {
-		factory := func(opts analyzer.Options, _ *detailstore.DuckDBStore) commandAnalyzer {
+		factory := func(opts analyzer.Options) commandAnalyzer {
 			return analyzer.New(opts)
 		}
-		if err := runAnalysisStreamingWithSnapshotDeps([]string{path}, opts, report.Options{}, "text", hp, nil, factory, nil, "", nil, model.FileCoverage{}, "", "", outputDestination{}, nil, sqlOutput{flashback: planner}); err != nil {
+		if err := runAnalysisStreamingWithSnapshotDeps([]string{path}, opts, report.Options{}, "text", hp, nil, factory, nil, model.FileCoverage{}, "", "", outputDestination{}, nil, sqlOutput{flashback: planner}); err != nil {
 			t.Fatalf("flashback %s: %v", path, err)
 		}
 	})

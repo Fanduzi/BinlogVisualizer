@@ -9,7 +9,6 @@ import (
 
 	"binlogviz/internal/analyzer"
 	"binlogviz/internal/binlog"
-	"binlogviz/internal/detailstore"
 	"binlogviz/internal/model"
 	"binlogviz/internal/report"
 )
@@ -130,11 +129,11 @@ func wideAnalyze(t *testing.T, path string, txns, wantTables int) uint64 {
 	}()
 
 	var sa *sampledAnalyzer
-	factory := func(opts analyzer.Options, _ *detailstore.DuckDBStore) commandAnalyzer {
+	factory := func(opts analyzer.Options) commandAnalyzer {
 		sa = &sampledAnalyzer{inner: analyzer.New(opts), every: analyzeMemSampleEvery}
 		return sa
 	}
-	if err := runAnalysisStreamingWithSnapshotDeps([]string{path}, analyzer.DefaultOptions(), report.Options{}, "json", binlog.NewParser(), nil, factory, nil, "", nil, model.FileCoverage{}, "", "", outputDestination{}, nil, sqlOutput{}); err != nil {
+	if err := runAnalysisStreamingWithSnapshotDeps([]string{path}, analyzer.DefaultOptions(), report.Options{}, "json", binlog.NewParser(), nil, factory, nil, model.FileCoverage{}, "", "", outputDestination{}, nil, sqlOutput{}); err != nil {
 		t.Fatalf("analyze %s: %v", path, err)
 	}
 	if sa == nil || sa.result == nil || !sa.finalizeSampled {

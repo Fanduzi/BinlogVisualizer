@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"binlogviz/internal/detailstore"
 	"binlogviz/internal/model"
 )
 
@@ -15,7 +14,6 @@ import (
 // It consumes normalized events and produces a complete analysis result.
 type Analyzer struct {
 	opts   Options
-	store  detailStore
 	filter *EventFilter
 
 	// Sub-aggregators
@@ -58,22 +56,6 @@ type Analyzer struct {
 // New creates a new Analyzer with the given options.
 func New(opts Options) *Analyzer {
 	a := &Analyzer{opts: opts}
-	if opts.DetailStoreMode == DetailStoreDuckDB {
-		a.store = newInMemoryStore()
-	} else {
-		a.store = noopDetailStore{}
-	}
-	a.reset()
-	return a
-}
-
-// NewWithStore creates a new Analyzer backed by a caller-managed store.
-func NewWithStore(opts Options, store *detailstore.DuckDBStore) *Analyzer {
-	opts.DetailStoreMode = DetailStoreDuckDB
-	a := &Analyzer{
-		opts:  opts,
-		store: store,
-	}
 	a.reset()
 	return a
 }
@@ -167,13 +149,8 @@ func (a *Analyzer) Finalize() (*model.AnalysisResult, error) {
 			return nil, err
 		}
 	}
-	if err := a.persistMinuteBuckets(buckets); err != nil {
-		a.err = err
-		return nil, err
-	}
-	if err := a.store.Flush(); err != nil {
-		a.err = err
-		return nil, err
+	for _, bucket := range buckets {
+		a.reportAgg.ConsumeMinuteBucket(bucket)
 	}
 
 	a.reportAgg.ConsumeDDLEvents(a.ddlAgg.Snapshot())
@@ -520,9 +497,6 @@ func (a *Analyzer) reset() {
 	a.threadGroups = make(map[string]*threadGroup)
 	a.inputGTIDFlavor = ""
 	a.matchedGTIDs = newMatchedGTIDSet()
-	if a.store != nil {
-		a.err = a.store.Reset()
-	}
 }
 
 // assembleResult builds the final AnalysisResult from the streaming report aggregator snapshot.
@@ -533,9 +507,6 @@ func (a *Analyzer) assembleResult() (*model.AnalysisResult, error) {
 	}
 
 	topTransactions := snap.Transactions
-	if err := a.attachTopTransactionSQL(topTransactions); err != nil {
-		return nil, err
-	}
 
 	scope := &model.SnapshotFilters{
 		IncludeSchemas: append([]string(nil), a.opts.IncludeSchemas...),
@@ -612,35 +583,6 @@ func cloneInt64(value *int64) *int64 {
 	}
 	cloned := *value
 	return &cloned
-}
-
-func (a *Analyzer) attachTopTransactionSQL(transactions []model.Transaction) error {
-	if len(transactions) == 0 {
-		return nil
-	}
-	if a.opts.DetailStoreMode == DetailStoreNone {
-		return nil
-	}
-	keys := make([]string, 0, len(transactions))
-	for _, txn := range transactions {
-		if txn.QueryContext != nil && txn.QueryContext.SQL == "" {
-			keys = append(keys, txn.TxnKey)
-		}
-	}
-	if len(keys) == 0 {
-		return nil
-	}
-	sqlByTxn, err := a.store.ResolveTransactionQuerySQL(keys)
-	if err != nil {
-		return err
-	}
-	for i := range transactions {
-		if transactions[i].QueryContext == nil {
-			continue
-		}
-		transactions[i].QueryContext.SQL = sqlByTxn[transactions[i].TxnKey]
-	}
-	return nil
 }
 
 func (a *Analyzer) persistCompletedTransactions() error {
@@ -723,7 +665,8 @@ func (a *Analyzer) persistCompletedTransactions() error {
 			kept = append(kept, i)
 		}
 	}
-	return a.recordCompletedTransactions(kept)
+	a.recordCompletedTransactions(kept)
+	return nil
 }
 
 func (a *Analyzer) rejectsWorkload(ev *model.NormalizedEvent) bool {
@@ -739,30 +682,4 @@ func (a *Analyzer) rejectsWorkload(ev *model.NormalizedEvent) bool {
 		}
 	}
 	return false
-}
-
-func (a *Analyzer) persistMinuteBuckets(buckets []model.MinuteBucket) error {
-	if len(buckets) == 0 {
-		return nil
-	}
-	for _, bucket := range buckets {
-		a.reportAgg.ConsumeMinuteBucket(bucket)
-	}
-	if _, ok := a.store.(noopDetailStore); ok || a.minuteAgg.includeRows || a.activity == nil {
-		return a.store.RecordMinuteBuckets(buckets)
-	}
-	// One minute at a time so a DuckDB batch can flush instead of holding
-	// every table in every minute. The in-memory detail store keeps them;
-	// that store is the destination.
-	for i := range buckets {
-		one := buckets[i]
-		one.TableRows = a.activity.TableRows(one.Minute)
-		if err := a.activity.Err(); err != nil {
-			return err
-		}
-		if err := a.store.RecordMinuteBuckets([]model.MinuteBucket{one}); err != nil {
-			return err
-		}
-	}
-	return nil
 }
