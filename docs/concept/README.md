@@ -5,7 +5,7 @@ Concept documents explain what BinlogViz is, how it works, and where its boundar
 ## Available Documents
 
 - [Architecture](architecture.md) — high-level pipeline and runtime model
-- [DuckDB Temp Store](duckdb-temp-store.md) — temporary storage lifecycle and design
+- [DuckDB Temp Store](duckdb-temp-store.md) — historical note on the removed temporary DuckDB backend
 - [Analysis Model](analysis-model.md) — report semantics and result shape
 - [Limitations](limitations.md) — product boundaries and non-goals
 

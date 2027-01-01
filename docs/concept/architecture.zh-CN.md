@@ -23,7 +23,7 @@ binlog 输入 -> parser -> normalize -> analyzer -> finalize -> renderer -> outp
 - **Tier 1** 负责日常 `analyze` 路径，覆盖约 99.5% 的字节。它直接从线协议读取 19 字节事件头和行镜像，不构造 `[][]any` 单元格；内联校验二进制 JSON 的偏移和嵌套深度，零分配、零反射；对 UPDATE 和 DELETE 镜像只取主键字节；`TRANSACTION_PAYLOAD_EVENT` 用池化的 zstd 解码器只解压一次，整段负载校验通过后才提交内部事件。融合的分片 Worker 累加到按稠密表编号和分钟编号索引的数组，不再为每个事件哈希字符串。
 - **Tier 2** 是 `go-mysql` 精确解码器，保留给 `flashback`、`redo`、`--show-rows`、MariaDB 压缩行事件、部分 JSON 更新，以及任何未识别的列类型或事件标志。哪一层处理由按列类型索引的声明式线宽表决定；遇到未知类型回退，不猜测。
 
-对于 2 MiB 及以上的本地普通文件（stdin、`--show-rows` 和 `--detail-store duckdb` 除外），`internal/binlog` 以只读方式映射文件，Stage 0 遍历事件头，找出事务闭合的切分点；这些切分点对 GTID 和非 GTID 流都成立，并遵守 XA 和 DDL 边界。每个切分点记录当时活跃的 `tableID -> TABLE_MAP` 引用，分片一旦闭合就派发给 Worker。Worker 独享内存，做硬件 CRC32 校验，在归约之前不共享任何状态。
+对于 2 MiB 及以上的本地普通文件（stdin 和 `--show-rows` 除外），`internal/binlog` 以只读方式映射文件，Stage 0 遍历事件头，找出事务闭合的切分点；这些切分点对 GTID 和非 GTID 流都成立，并遵守 XA 和 DDL 边界。每个切分点记录当时活跃的 `tableID -> TABLE_MAP` 引用，分片一旦闭合就派发给 Worker。Worker 独享内存，做硬件 CRC32 校验，在归约之前不共享任何状态。
 
 有序 Reduce 保证并行结果与单流结果一致：
 
@@ -72,12 +72,11 @@ Analyzer 会在事件到达时立刻消费标准化事件。它会重建事务�
 
 1. 解析输入文件。
 2. 校验文件存在。
-3. 创建可选的明细存储（默认：none，默认模式下跳过）。
-4. 解析事件。
-5. 立刻标准化每个事件。
-6. 直接把标准化事件传给 `analyzer.Consume`。
-7. 在解析完成后调用一次 `Finalize()`。
-8. 把最终报告渲染到 `stdout`。
+3. 解析事件。
+4. 立刻标准化每个事件。
+5. 直接把标准化事件传给 `analyzer.Consume`。
+6. 在解析完成后调用一次 `Finalize()`。
+7. 把最终报告渲染到 `stdout`。
 
 这种设计使 BinlogViz 能处理有序 binlog 范围，而不需要先在内存里构建一个巨大的事件缓冲区。2 MiB 及以上的本地普通文件在使用普通 analyze 选项时改走上面的并行路径，两种路径最终都进入同一个 `Finalize()` 和渲染步骤。
 
@@ -100,13 +99,11 @@ BinlogViz 把报告数据保留在 `stdout`，把面向人的状态输出放在 
 
 在 discovery 模式下，命令会在分析开始前把解析出的有序 binlog 文件列表打印到 `stderr`。
 
-## 管线中的 DuckDB
+## 有界流式聚合与临时文件 Spill
 
-默认且推荐的 analyze 路径是 `--detail-store none`，它无需创建 DuckDB 临时存储即可生成用户可见的 JSON/HTML/text 报告。`--detail-store duckdb` 目前保留为实验性/调试/兼容后端，用于开发对照和未来明细查询能力；当前用户可见报告不依赖它。
+BinlogViz 以纯 Go（`CGO_ENABLED=0`）构建。报告直接从有界流式聚合器（`ReportAggregator`）组装；仅当宽 `(表, 分钟)` 活动序列（ADR 0019）或复制延迟样本数超过内联阈值时，才会溢出到匿名临时文件。
 
-当使用 `--detail-store duckdb` 时，`binlogviz analyze` 会创建一个命令拥有的临时 DuckDB 存储，把它传给分析器，并在命令退出时清理掉。
-
-如果你想看生命周期细节、运维侧影响，以及大规模分析时用户可能观察到的现象，请继续阅读 [DuckDB 临时存储](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/concept/duckdb-temp-store.zh-CN.md)。
+历史遗留的 DuckDB 临时明细存储（`--detail-store duckdb`）已经移除；`--detail-store none` 仍作为过渡期空操作保留。详见 [DuckDB 临时存储历史说明](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/concept/duckdb-temp-store.zh-CN.md)。
 
 ## 模块
 

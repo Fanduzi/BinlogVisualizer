@@ -89,14 +89,26 @@ if "+08:00" not in raw:
     raise SystemExit("analyze --tz Asia/Shanghai --format json: missing +08:00 offset")
 PY
 
-# 5. analyze with CGO DuckDB detail store under read-only rootfs + /tmp tmpfs.
+# 5. --detail-store none succeeds as a transition no-op under read-only rootfs.
 docker run --rm --read-only \
-  --tmpfs /tmp:rw,noexec,nosuid,size=64m \
-  -e TMPDIR=/tmp \
   -v "${fixture}:/work/minimal.binlog:ro" \
-  "${image}" analyze /work/minimal.binlog --detail-store duckdb > "${workdir}/duckdb.txt"
-test -s "${workdir}/duckdb.txt"
-grep -q "=== Summary ===" "${workdir}/duckdb.txt"
-grep -q "testdb.users" "${workdir}/duckdb.txt"
+  "${image}" analyze /work/minimal.binlog --detail-store none > "${workdir}/none.txt"
+test -s "${workdir}/none.txt"
+grep -q "=== Summary ===" "${workdir}/none.txt"
+grep -q "testdb.users" "${workdir}/none.txt"
+
+# 6. Removed --detail-store duckdb fails loudly with exit 3 and migration guidance.
+set +e
+docker run --rm --read-only \
+  -v "${fixture}:/work/minimal.binlog:ro" \
+  "${image}" analyze /work/minimal.binlog --detail-store duckdb > "${workdir}/duckdb.out" 2> "${workdir}/duckdb.err"
+duckdb_rc=$?
+set -e
+if [[ "${duckdb_rc}" -ne 3 ]]; then
+  echo "expected exit 3 for removed --detail-store duckdb, got ${duckdb_rc}" >&2
+  cat "${workdir}/duckdb.err" >&2
+  exit 1
+fi
+grep -q "has been removed" "${workdir}/duckdb.err"
 
 echo "smoke: all container checks passed"

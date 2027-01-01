@@ -257,7 +257,6 @@ Ignored QUERY 不会关闭事务组；这不是缺少 COMMIT
 ```text
 parse error: ...
 analysis finalize error: ...
-create temp DuckDB store: ...
 ```
 
 通常意味着：
@@ -265,7 +264,6 @@ create temp DuckDB store: ...
 - 解析在完整结果生成前失败了
 - 规范化或分析阶段拒绝了某种事件流状态
 - finalize 阶段无法组装最终结果
-- 命令无法创建或初始化临时 DuckDB 存储
 
 运维侧响应建议：
 

@@ -26,7 +26,7 @@ func TestFromSettingsWithoutVCS(t *testing.T) {
 }
 
 func TestFromSettingsFallsBackToLinkerValues(t *testing.T) {
-	// -buildvcs=false (the manylinux release build) embeds no vcs.*; the
+	// -buildvcs=false (release and container builds) embeds no vcs.*; the
 	// release passes the commit with -ldflags -X instead (ADR 0010).
 	got := resolve(Build{Version: "0.27.0"}, []debug.BuildSetting{{Key: "-buildvcs", Value: "false"}},
 		"d7b4fd2fdfe344062d1bb54ee6f67c00831671c3", "2026-10-19T01:34:16Z")

@@ -23,7 +23,7 @@ The engine's design contract is [ADR 0033](https://github.com/Fanduzi/BinlogVisu
 - **Tier 1** carries the ordinary `analyze` path, roughly 99.5% of bytes. It reads 19-byte event headers and row images directly from the wire without building `[][]any` cells, validates binary JSON offsets and nesting depth inline with no allocation or reflection, extracts only primary-key bytes for UPDATE and DELETE images, and decompresses a `TRANSACTION_PAYLOAD_EVENT` once with a pooled zstd decoder, committing the inner events only after the whole payload validates. Its fused chunk worker accumulates into dense arrays indexed by dense table and minute IDs instead of hashing strings per event.
 - **Tier 2** is `go-mysql`'s exact decoder, kept for `flashback`, `redo`, `--show-rows`, MariaDB compressed row events, partial JSON updates, and any unrecognized column type or event flag. A declarative wire-width table keyed by column type decides the tier; an unknown type falls back instead of guessing.
 
-For local regular files of at least 2 MiB (excluding stdin, `--show-rows`, and `--detail-store duckdb`), `internal/binlog` maps the file read-only and Stage 0 walks its event headers to find transaction-closed cut points, valid for GTID and non-GTID streams and respecting XA and DDL boundaries. Each cut point snapshots the active `tableID -> TABLE_MAP` references, and chunks stream to workers as soon as they close. Workers own their memory, verify hardware CRC32, and share nothing until the Reduce.
+For local regular files of at least 2 MiB (excluding stdin and `--show-rows`), `internal/binlog` maps the file read-only and Stage 0 walks its event headers to find transaction-closed cut points, valid for GTID and non-GTID streams and respecting XA and DDL boundaries. Each cut point snapshots the active `tableID -> TABLE_MAP` references, and chunks stream to workers as soon as they close. Workers own their memory, verify hardware CRC32, and share nothing until the Reduce.
 
 The ordered Reduce keeps the parallel result identical to a single-stream run:
 
@@ -72,12 +72,11 @@ The command path is intentionally streaming:
 
 1. Resolve input files.
 2. Validate files exist.
-3. Create an optional detail store (default: none, skipped in default mode).
-4. Parse events.
-5. Normalize each event immediately.
-6. Forward each normalized event directly to `analyzer.Consume`.
-7. Call `Finalize()` once parsing is complete.
-8. Render the final report to `stdout`.
+3. Parse events.
+4. Normalize each event immediately.
+5. Forward each normalized event directly to `analyzer.Consume`.
+6. Call `Finalize()` once parsing is complete.
+7. Render the final report to `stdout`.
 
 This design lets BinlogViz handle ordered binlog ranges without first building a large in-memory event buffer. Local regular files of at least 2 MiB with the plain analyze options take the parallel path above instead, and both paths end in the same `Finalize()` and render steps.
 
@@ -100,13 +99,11 @@ That split matters for operators who want to pipe or redirect the report:
 
 In discovery mode, the command prints the resolved ordered binlog file list to `stderr` before analysis starts.
 
-## DuckDB in the Pipeline
+## Bounded Streaming and Spill
 
-The default and recommended analyze path is `--detail-store none`, which produces the user-facing JSON/HTML/text reports without creating a DuckDB temporary store. `--detail-store duckdb` is retained as an experimental/debug compatibility backend for development comparisons and future detail-query features; current user-facing reports do not require it.
+BinlogViz runs as a pure-Go (`CGO_ENABLED=0`) binary. Reports are assembled directly from bounded streaming aggregates (`ReportAggregator`), while wide `(table, minute)` activity series (ADR 0019) and replica apply-delay percentiles spill to unlinked temporary files only when cardinality exceeds inline bounds.
 
-When `--detail-store duckdb` is used, `binlogviz analyze` creates one command-owned temporary DuckDB store for the run, passes it into the analyzer, and cleans it up when the command exits.
-
-For lifecycle details, operational implications, and what users may notice during large analyses, see [DuckDB Temp Store](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/concept/duckdb-temp-store.md).
+The legacy DuckDB temporary detail store (`--detail-store duckdb`) has been removed; `--detail-store none` remains accepted as a transition no-op. See the [historical DuckDB note](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/concept/duckdb-temp-store.md).
 
 ## Modules
 

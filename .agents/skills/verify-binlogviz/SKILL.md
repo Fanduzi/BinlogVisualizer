@@ -16,13 +16,13 @@ There is **no long-lived server**. Launch means resolve a binary once; each driv
 Resolve `BINLOGVIZ` in this order:
 
 1. Env override: `$BINLOGVIZ` if set and executable
-2. Repo build: from repo root, `go build -o binlogviz .` then `./binlogviz` (needs `g++` / `libstdc++` for duckdb CGO)
+2. Repo build: from repo root, `CGO_ENABLED=0 go build -o binlogviz .` then `./binlogviz` (pure Go, no C/C++ toolchain required)
 3. Fallback release: `/home/box/bin/binlogviz` (currently 0.23.6)
 
 ```bash
 cd "$(git rev-parse --show-toplevel)"
-# Prefer a fresh build when the toolchain is present:
-go build -o binlogviz .   # may fail without g++/libstdc++; then use fallback
+# Prefer a fresh pure-Go build when the Go toolchain is present:
+CGO_ENABLED=0 go build -o binlogviz .
 export BINLOGVIZ="${BINLOGVIZ:-$(pwd)/binlogviz}"
 # If ./binlogviz missing:
 # export BINLOGVIZ=/home/box/bin/binlogviz

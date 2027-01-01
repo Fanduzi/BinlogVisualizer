@@ -26,7 +26,7 @@ If no dedicated security contact channel is published yet, use the repository ow
 BinlogViz is a local CLI tool for offline binlog analysis. The main security-sensitive areas are:
 
 - parsing untrusted binlog files
-- temporary local DuckDB storage during analysis
+- temporary local spill files during analysis and recovery
 - optional SQL context in rendered output
 - installation and release artifact verification
 

@@ -74,7 +74,7 @@ The `binlogviz analyze --format json -q` subprocess measurements include process
 | W3 Wide Schema + JSON | 100 MB | 42.3 ms | 2,363 MB/s |
 | W4 Multi-File | 4×50 MB | 49.7 ms | 4,025 MB/s |
 
-Multi-GB/s throughput assumes a warm OS page cache or fast local NVMe. Cold cloud block storage such as EBS gp3 caps throughput at the storage bandwidth. Remote `--host` dumps stream sequentially and are limited by the server and network. Stdin pipes, `--detail-store duckdb`, and `--show-rows` automatically use the streaming path. Analysis also replays through that path if a chunk boundary leaves a transaction open.
+Multi-GB/s throughput assumes a warm OS page cache or fast local NVMe. Cold cloud block storage such as EBS gp3 caps throughput at the storage bandwidth. Remote `--host` dumps stream sequentially and are limited by the server and network. Stdin pipes and `--show-rows` automatically use the streaming path. Analysis also replays through that path if a chunk boundary leaves a transaction open.
 
 Fused parallel chunks apply time windows, `--start-position`/`--stop-position`, schema/table and `--dml` filters, `--include-gtids`/`--exclude-gtids`, and `--thread-id` selection. Position windows still require exact event boundaries. If the window cuts through a transaction, the affected chunk replays through the streaming analyzer to report partial-transaction coverage. A transaction that stays open across a chunk boundary takes the full run through the streaming path.
 
@@ -90,7 +90,7 @@ For regression checks, run the real-bytes benchmark suite. It exercises the pars
 go test -run='^$' -bench='^BenchmarkRealBytes' -benchmem ./cmd/binlogviz
 ```
 
-For incident triage, the target is 10 seconds for a representative 1 GB local binlog on the target DBA environment. Measure the default `--detail-store none` path with a warm OS page cache. Treat runs over 15 seconds under comparable conditions as performance failures and profile with `pprof`.
+For incident triage, the target is 10 seconds for a representative 1 GB local binlog on the target DBA environment. Measure the default analyze path with a warm OS page cache. Treat runs over 15 seconds under comparable conditions as performance failures and profile with `pprof`.
 
 ```bash
 time binlogviz analyze /path/to/mysql-bin.000044 --format json -q > /dev/null
@@ -98,7 +98,7 @@ time binlogviz analyze /path/to/mysql-bin.000044 --format json -q > /dev/null
 
 ## Release artifacts
 
-The authoritative release artifacts are produced by the GitHub Actions release workflow. macOS artifacts are built on native runners, while Linux artifacts are built inside a manylinux2014 userspace so the glibc baseline stays compatible with CentOS 7 / glibc 2.17. Local `goreleaser` is intended for config validation and optional current-host checks, not as the primary release path.
+The authoritative release artifacts are produced by the GitHub Actions release workflow as pure-Go (`CGO_ENABLED=0`) binaries built natively on macOS and Linux runners, yielding static Linux binaries with no libc/glibc runtime dependency. Local `goreleaser` is intended for config validation and optional current-host checks, not as the primary release path.
 
 ## Release validation
 

@@ -5,8 +5,8 @@ description: Release BinlogViz. One prep PR (bilingual notes, a short CHANGELOG 
 
 # BinlogViz Release
 
-Publish BinlogViz from a tag through `release.yml` (native macOS runners,
-manylinux2014 Linux builds, Homebrew cask sync). The steps follow the
+Publish BinlogViz from a tag through `release.yml` (pure-Go `CGO_ENABLED=0`
+native macOS and Linux builds, static distroless container images, Homebrew cask sync). The steps follow the
 maintainer's original `go-release` workflow (version, merge, notes, surface
 audit, commit, tag, push, clean), adapted to this repo: a reviewed prep PR,
 `make release-check`, fast-forward-only landing, and checks after publishing.
@@ -237,8 +237,7 @@ SURFACE="README.md README_ZH.md install.sh docs/landing/index.html"
 rg -n 'v?[0-9]+\.[0-9]+\.[0-9]+' $SURFACE | grep -v 'release-notes-v'
 ```
 
-Every hit must be a dependency version (MySQL 8.0, Go 1.x, manylinux2014,
-glibc 2.17) or an `install.sh` usage example. A BinlogViz release version in
+Every hit must be a dependency version (MySQL 8.0, Go 1.x) or an `install.sh` usage example. A BinlogViz release version in
 any of these files is a pin that should not be there. Older versions may
 remain only in history: `docs/releases/*`, older CHANGELOG entries, ADRs and
 plans.

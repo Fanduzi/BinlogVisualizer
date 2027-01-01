@@ -39,7 +39,7 @@ brew tap Fanduzi/binlogviz
 brew install --cask binlogviz
 ```
 
-This path installs the prebuilt release artifact and removes the macOS quarantine attribute during installation. Nothing else is needed: DuckDB is built into the binary for `--detail-store duckdb`.
+This path installs the prebuilt release artifact and removes the macOS quarantine attribute during installation. Nothing else is needed: BinlogViz ships as a self-contained pure-Go binary.
 
 ### Linux: install.sh or a tarball
 
@@ -281,12 +281,12 @@ binlogviz --lang zh-CN analyze mysql-bin.000123
 - **First run:** [Quickstart](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/recipe/quickstart.md), [Analyze Local Binlogs](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/recipe/analyze-local-binlogs.md), [Troubleshoot Common Errors](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/recipe/troubleshoot-common-errors.md)
 - **Recovery:** [Find and Undo Bad Rows](docs/recipe/flashback.md), [Replay as Forward SQL](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/reference/cli.md#redo-command-syntax), [Snapshots, Compare, Trend, and Workflow](docs/recipe/compare-trend-workflow.md)
 - **Contracts:** [CLI Reference](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/reference/cli.md), [Output Format](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/reference/output-format.md), [Input Discovery](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/reference/input-discovery.md), [Analyze Behavior](docs/reference/analyze-behavior.md)
-- **Model and limits:** [Architecture](docs/concept/architecture.md), [Analysis Model](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/concept/analysis-model.md), [Limitations](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/concept/limitations.md), [DuckDB Temp Store](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/concept/duckdb-temp-store.md)
+- **Model and limits:** [Architecture](docs/concept/architecture.md), [Analysis Model](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/concept/analysis-model.md), [Limitations](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/concept/limitations.md)
 - **Elsewhere:** [all docs](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/README.md), [examples](https://github.com/Fanduzi/BinlogVisualizer/tree/main/docs/examples), [release notes](https://github.com/Fanduzi/BinlogVisualizer/tree/main/docs/releases), [changelog](https://github.com/Fanduzi/BinlogVisualizer/blob/main/CHANGELOG.md), [security policy](https://github.com/Fanduzi/BinlogVisualizer/blob/main/SECURITY.md)
 
 ## Architecture
 
-Local-file `analyze` uses a two-tier parallel `mmap` + transaction-boundary Map-Reduce fast path; stdin, `--host`, `--show-rows`, and `--detail-store duckdb` take the bounded streaming fallback. Results flow to report, snapshot, compare, trend, and workflow modules. See [Architecture](docs/concept/architecture.md).
+Local-file `analyze` uses a two-tier parallel `mmap` + transaction-boundary Map-Reduce fast path; stdin, `--host`, and `--show-rows` take the bounded streaming fallback. Results flow to report, snapshot, compare, trend, and workflow modules. See [Architecture](docs/concept/architecture.md).
 
 ## Requirements
 

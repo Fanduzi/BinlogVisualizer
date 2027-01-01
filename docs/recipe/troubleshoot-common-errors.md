@@ -275,7 +275,6 @@ Representative prefixes include:
 ```text
 parse error: ...
 analysis finalize error: ...
-create temp DuckDB store: ...
 ```
 
 What they usually mean:
@@ -283,7 +282,6 @@ What they usually mean:
 - parsing failed before a complete result could be produced
 - normalization or analysis rejected an event stream condition
 - finalization could not assemble the final result
-- the command could not create or initialize its temporary DuckDB store
 
 Operator response:
 
