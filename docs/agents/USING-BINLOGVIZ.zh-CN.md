@@ -36,7 +36,7 @@ binlogviz flashback mysql-bin.000001 --include-gtids '<gtid>' --conflict guard
 
 不加 `--detect-spikes` 就不会做尖峰检测。此时 `alerts` 仍会列出超过 `--large-trx-rows`（默认 1000）的事务。告警针对某一个事务时，读 `alerts[].gtid`。它和 `transactions[].gtid` 是同一个字符串。把这个字符串传给 `--include-gtids`。尖峰告警、输入格式警告和没有主键的警告没有 `gtid`。
 
-flashback 是实验功能：执行生成的 SQL 之前必须先审阅。`--plan` 只打印 JSON，不打印撤销 SQL。`plan_version` 是 2。plan 对象带 `experimental: true`。退出码 7 表示选中的行后来又被改过（默认 `--conflict refuse`）。`--conflict guard` 按日志里的后镜像匹配，而不是直接拒绝。退出码 6 表示 flashback 不会写出脚本（范围内有 DDL、行镜像不是 FULL，或 `--sql-context off`）。
+执行生成的 SQL 之前务必先审阅并测试。`--plan` 只打印 JSON，不打印撤销 SQL。`plan_version` 是 3（GA 毕业后移除了 1.0 之前的 `experimental` 字段）。退出码 7 表示选中的行后来又被改过（默认 `--conflict refuse`）。`--conflict guard` 按日志里的后镜像匹配，而不是直接拒绝。退出码 6 表示 flashback 不会写出脚本（范围内有 DDL、行镜像不是 FULL，或 `--sql-context off`）。`redo --plan` 提供前滚 SQL 对应的 JSON 干跑预览（`plan_version` 为 1）。
 
 `testdata/minimal.binlog` 是一份很小的 ROW 样本。它可能没有尖峰，也没有告警。在真实文件上命令是一样的。
 
@@ -102,7 +102,8 @@ kind 字符串不随 `--lang` 变化。`--error-format json` 在 stderr 打印�
 | 输出 | 键 | 当前 |
 |---|---|---|
 | `analyze --format json`、保存的快照 | `report_version` | 4 |
-| `flashback --plan` | `plan_version` | 2 |
+| `flashback --plan` | `plan_version` | 3 |
+| `redo --plan` | `plan_version` | 1 |
 | `flashback verify --format json` | `schema_version` | 1 |
 | `compare`、`trend`、`snapshot list`、`snapshot show` 的 `--format json` | `schema_version` | 1 |
 | `workflow validate`、`describe`、`status`、`clean`、`export` 的 `--format json` | `schema_version` | 1 |
@@ -110,6 +111,6 @@ kind 字符串不随 `--lang` 变化。`--error-format json` 在 stderr 打印�
 
 `binlogviz version --format json` 还会打印 `version`、`commit`、`commit_time`、`modified` 和 `go_version`。
 
-每一行的机器可读 schema 是 `binlogviz schema <name>`，以及检出或发布包里的 `docs/schema/<name>.json`（`analyze`、`flashback-plan`、`compare`、`trend`、`snapshot-list`、`snapshot-show`、`workflow-validate`、`workflow-describe`、`workflow-status`、`workflow-clean`、`workflow-export`、`version`、`flashback-verify`）。`binlogviz schema` 列出这些名字。`--tz` 不抬这些版本号。
+每一行的机器可读 schema 是 `binlogviz schema <name>`，以及检出或发布包里的 `docs/schema/<name>.json`（`analyze`、`flashback-plan`、`redo-plan`、`compare`、`trend`、`snapshot-list`、`snapshot-show`、`workflow-validate`、`workflow-describe`、`workflow-status`、`workflow-clean`、`workflow-export`、`version`、`flashback-verify`）。`binlogviz schema` 列出这些名字。`--tz` 不抬这些版本号。
 
 `--diagnostics summary` 和 `off` 的 `report_version` 仍是 4。summary 的 DDL 列表有上限；看 `ddl_events_omitted`。默认的 `full` JSON 没有这个键。

@@ -36,7 +36,7 @@ binlogviz flashback mysql-bin.000001 --include-gtids '<gtid>' --conflict guard
 
 Spike detection is off unless you pass `--detect-spikes`. Without it, `alerts` still lists transactions over `--large-trx-rows` (default 1000). Read `alerts[].gtid` when the alert is about one transaction. It is the same string as `transactions[].gtid`. Pass that string to `--include-gtids`. A spike alert, an input-format warning, and a no-primary-key warning have no `gtid`.
 
-Flashback is experimental: review the generated SQL before applying it. `--plan` prints JSON and does not print the undo SQL. `plan_version` is 2. The plan object includes `experimental: true`. Exit 7 means a selected row changed again later (`--conflict refuse`, the default). `--conflict guard` matches the logged after-image instead of refusing. Exit 6 means flashback will not write the script (DDL in range, a row image that is not FULL, or `--sql-context off`).
+Always review and test the generated SQL before applying it. `--plan` prints JSON and does not print the undo SQL. `plan_version` is 3 (the pre-1.0 `experimental` key was removed on GA graduation). Exit 7 means a selected row changed again later (`--conflict refuse`, the default). `--conflict guard` matches the logged after-image instead of refusing. Exit 6 means flashback will not write the script (DDL in range, a row image that is not FULL, or `--sql-context off`). `redo --plan` provides the matching JSON dry-run preview for forward SQL (`plan_version` 1).
 
 `testdata/minimal.binlog` is a small ROW sample. It may have no spike and no alert. The commands are the same on a real file.
 
@@ -102,7 +102,8 @@ Read the version key first. Adding a key does not bump the number. Removing, ren
 | Output | Key | Current |
 |---|---|---|
 | `analyze --format json`, saved snapshots | `report_version` | 4 |
-| `flashback --plan` | `plan_version` | 2 |
+| `flashback --plan` | `plan_version` | 3 |
+| `redo --plan` | `plan_version` | 1 |
 | `flashback verify --format json` | `schema_version` | 1 |
 | `compare`, `trend`, `snapshot list`, `snapshot show` `--format json` | `schema_version` | 1 |
 | `workflow validate`, `describe`, `status`, `clean`, `export` `--format json` | `schema_version` | 1 |
@@ -110,6 +111,6 @@ Read the version key first. Adding a key does not bump the number. Removing, ren
 
 `binlogviz version --format json` also prints `version`, `commit`, `commit_time`, `modified`, and `go_version`.
 
-The machine-readable schema for each row is `binlogviz schema <name>` and `docs/schema/<name>.json` in a checkout or a release archive (`analyze`, `flashback-plan`, `compare`, `trend`, `snapshot-list`, `snapshot-show`, `workflow-validate`, `workflow-describe`, `workflow-status`, `workflow-clean`, `workflow-export`, `version`, `flashback-verify`). `binlogviz schema` lists the names. Passing `--tz` does not bump these version numbers.
+The machine-readable schema for each row is `binlogviz schema <name>` and `docs/schema/<name>.json` in a checkout or a release archive (`analyze`, `flashback-plan`, `redo-plan`, `compare`, `trend`, `snapshot-list`, `snapshot-show`, `workflow-validate`, `workflow-describe`, `workflow-status`, `workflow-clean`, `workflow-export`, `version`, `flashback-verify`). `binlogviz schema` lists the names. Passing `--tz` does not bump these version numbers.
 
 `report_version` stays 4 for `--diagnostics summary` and `off`. The summary DDL list is capped; `ddl_events_omitted` is how you see that. Default `full` JSON does not have that key.

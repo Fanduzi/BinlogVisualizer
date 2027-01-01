@@ -97,3 +97,66 @@ func TestHotRowsDocsNameTheDefinitionFallback(t *testing.T) {
 		})
 	}
 }
+
+// TestTopFlagInheritanceDocumented pins the explicit v1 CLI contract for --top
+// inheritance (CODE_SMELLS item 9): all five --top-* flags inherit --top when
+// omitted, and both CLI references and localized help strings state it.
+func TestTopFlagInheritanceDocumented(t *testing.T) {
+	for _, name := range []string{"en.json", "zh-CN.json"} {
+		t.Run(name, func(t *testing.T) {
+			data, err := os.ReadFile(filepath.Join("..", "..", "internal", "i18n", "locales", name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var stringsByKey map[string]map[string]string
+			if err := json.Unmarshal(data, &stringsByKey); err != nil {
+				t.Fatalf("%s is not a flat JSON object: %v", name, err)
+			}
+			for _, key := range []string{
+				"cmd.analyze.flag.topTables",
+				"cmd.analyze.flag.topTransactions",
+				"cmd.analyze.flag.topThreads",
+				"cmd.analyze.flag.topRows",
+				"cmd.analyze.flag.topFingerprints",
+			} {
+				text := stringsByKey[key]["other"]
+				if !strings.Contains(text, "--top") {
+					t.Errorf("%s: %s must document --top inheritance, got %q", name, key, text)
+				}
+			}
+			topText := stringsByKey["cmd.analyze.flag.top"]["other"]
+			for _, flag := range []string{"--top-tables", "--top-transactions"} {
+				if !strings.Contains(topText, flag) {
+					t.Errorf("%s: cmd.analyze.flag.top must mention %s, got %q", name, flag, topText)
+				}
+			}
+		})
+	}
+	for _, tc := range []struct {
+		file  string
+		token string
+	}{
+		{"cli.md", "inherits `--top`"},
+		{"cli.zh-CN.md", "继承 `--top`"},
+	} {
+		t.Run(tc.file, func(t *testing.T) {
+			data, err := os.ReadFile(filepath.Join("..", "..", "docs", "reference", tc.file))
+			if err != nil {
+				t.Fatal(err)
+			}
+			text := string(data)
+			for _, flag := range []string{"--top-tables", "--top-transactions", "--top-threads", "--top-rows", "--top-fingerprints"} {
+				found := false
+				for _, line := range strings.Split(text, "\n") {
+					if strings.Contains(line, "| `"+flag+"` |") && strings.Contains(line, tc.token) {
+						found = true
+						break
+					}
+				}
+				if !found {
+					t.Errorf("%s: flag table row for %s must document %q", tc.file, flag, tc.token)
+				}
+			}
+		})
+	}
+}

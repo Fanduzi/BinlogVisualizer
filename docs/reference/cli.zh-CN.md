@@ -1,6 +1,6 @@
 # CLI 参考
 
-本文档定义 `binlogviz` 根命令、`binlogviz analyze`、`binlogviz flashback`、`binlogviz redo`、`binlogviz compare`、`binlogviz trend`、`binlogviz snapshot`、`binlogviz workflow run`、`binlogviz workflow resume`、`binlogviz workflow status`、`binlogviz workflow clean`、`binlogviz workflow export`、`binlogviz workflow validate` 和 `binlogviz workflow describe` 的用户可见契约。
+本文档定义 `binlogviz` 根命令、`binlogviz analyze`、`binlogviz flashback`、`binlogviz redo`、`binlogviz compare`、`binlogviz trend`、`binlogviz snapshot`、`binlogviz schema`、`binlogviz workflow run`、`binlogviz workflow resume`、`binlogviz workflow status`、`binlogviz workflow clean`、`binlogviz workflow export`、`binlogviz workflow validate` 和 `binlogviz workflow describe` 的用户可见契约。
 
 如果你想先走最短运维路径，而不是直接看完整契约，请先阅读[快速开始](../recipe/quickstart.zh-CN.md)或[分析本地 Binlog](../recipe/analyze-local-binlogs.zh-CN.md)。
 
@@ -18,10 +18,13 @@ binlogviz flashback --from-dir DIR --prefix PREFIX
 binlogviz flashback --from-dir DIR --index-file FILE
 binlogviz flashback --host HOST --user USER
 binlogviz flashback --socket /var/run/mysqld/mysqld.sock --user USER
+binlogviz redo mysql-bin.000123 --plan
 binlogviz redo <binlog files...>
 binlogviz redo --from-dir DIR --prefix PREFIX
 binlogviz redo --host HOST --user USER
 binlogviz redo --socket /var/run/mysqld/mysqld.sock --user USER
+binlogviz schema
+binlogviz schema redo-plan
 binlogviz compare <current.json> <baseline.json>
 binlogviz compare --current-snapshot CURRENT --baseline-snapshot BASELINE
 binlogviz trend <snapshot...>
@@ -213,12 +216,12 @@ binlogviz analyze --defaults-file ~/.binlogviz.my.cnf
 | `--workload-id` | none | 写入 analyze 报告的显式 workload identity（report v3 起）。只有属于同一 workload 的快照才使用相同的非空标识。 |
 | `--sql-context` | `summary` | 所有格式中的查询文本，包括默认文本、DDL 语句和 `--show-patterns`：`summary`（一行有界摘要）、`off`（不输出查询文本，也不输出 `--show-rows` 的单元格）或 `full`（存储 SQL，含 DDL 语句文本，上限 4096 字节，截断时带标记）。MySQL 和 MariaDB 账号 DDL 里的口令字面量在任何模式下都会打码。 |
 | `--diagnostics` | `full` | `analyze --format json` 里 `diagnostics` 写多少。`full` 是现在的对象。`summary` 保留覆盖、计数、未提交组和时长分桶，把 `ddl_events` 限制为前 `--top` 条（默认 10）并写出 `ddl_events_omitted`，并把事务排行、文件分段、热点时段和 findings 置空（这些已经在 `transactions`、`timeseries`、`minutes` 和 `alerts` 里）。`off` 省略 `diagnostics`。文本、Markdown 和 HTML 忽略此标志。显式传入空字符串是用法错误（exit 3）。裁剪后的文档带 `"diagnostics_mode": "summary"` 或 `"off"`。JSON `null` 视为没有该字段。非字符串是损坏文档（exit 5）。它只限制 stdout 的大小：`--snapshot-name` 保存的快照始终是完整的 diagnostics；compare、trend 和 `snapshot save` 会拒绝裁剪过的文档（exit 9，`reduced_diagnostics`）。`snapshot list` 会标出这种文件，而不是拒绝它。 |
-| `--top-tables` | `10` | 人类可读报告中显示的 Top 表数量；JSON 保留全部表聚合结果。 |
-| `--top-transactions` | `10` | 报告中包含的 Top 事务数量；`0` 表示不限制。 |
+| `--top-tables` | 继承 `--top`（`10`） | 人类可读报告中显示的 Top 表数量（`0` 表示不限制）；JSON 始终保留全部表聚合结果。显式设置时覆盖 `--top`。 |
+| `--top-transactions` | 继承 `--top`（`10`） | 报告中包含的 Top 事务数量（`0` 表示不限制）。显式设置时覆盖 `--top`。 |
 | `--top-threads` | 继承 `--top` | 所有格式中的热点线程或会话数量；`0` 表示不限制。 |
 | `--top-rows` | 继承 `--top` | 所有格式中的热点主键数量；`0` 表示不限制。 |
-| `--top-fingerprints` | 继承 `--top` | JSON 列表、文本章节和 `fingerprints` CSV/TSV 数据集里的语句指纹组数量；`0` 表示不限制。聚合本身始终覆盖整个已选工作负载。 |
-| `--top` | `10` | 文本明细章节（分钟、写入形态）以及热点线程、热点行、语句指纹的默认 Top-N。`0` 就是这个默认值，不是不限制。 |
+| `--top-fingerprints` | 继承 `--top` | JSON 列表、文本/Markdown/HTML 章节和 `fingerprints` CSV/TSV 数据集里的语句指纹组数量；`0` 表示不限制。聚合本身始终覆盖整个已选工作负载。 |
+| `--top` | `10` | 为 `--top-tables`、`--top-transactions`、`--top-threads`、`--top-rows`、`--top-fingerprints`、副本延迟最慢事务、`--diagnostics summary` 的 `ddl_events` 以及文本明细章节（分钟、写入形态）设置的默认 Top-N。`0` 就是这个默认值，不是不限制。 |
 | `--details` | `false` | 在文本报告中同时展开分钟明细、写入形态和语句指纹。 |
 | `--show-minutes` | `false` | 在文本报告中展示分钟级活动。 |
 | `--show-patterns` | `false` | 在文本报告中展示写入形态。 |
@@ -291,7 +294,7 @@ binlogviz flashback mysql-bin.000123 --output-dir undo/ --file-per-table
 binlogviz flashback mysql-bin.000123 --output-dir undo/ --max-statements-per-file 500
 ```
 
-`flashback` 打印撤销选定行变更的 SQL。stdout 是脚本。除了读取远程 binlog 之外，flashback 不连接数据库。输入规则与 `analyze` 一致，包括远程模式：位置参数、stdin `-`、`--from-dir` 加 `--prefix` 或 `--index-file`，或复制协议输入 `--host`/`--port`/`--socket`/`--user`/`--password`/`--server-id`/`--start-file`/`--start-pos`/`--start-gtid`/`--ssl-mode`/`--ssl-ca`/`--ssl-cert`/`--ssl-key`/`--defaults-file`/`--defaults-group-suffix`（凭据、TLS、起点选择和选项文件的约定见「远程模式」一节）。远程读取以连接时拿到的 binlog 清单为界——不会跟随。远程模式拒绝位置/发现输入和本地位置选择；`--start-pos` 需要 `--start-file`，`--start-gtid` 与 `--start-file`/`--start-pos` 互斥。远程读取从事务中间开始或结束时，撤销已送达的部分；`partial_transaction` 警告标记的是选择切分，不是窗口截断。flashback 是实验功能：执行生成的 SQL 之前必须先审阅。
+`flashback` 打印撤销选定行变更的 SQL。stdout 是脚本。除了读取远程 binlog 之外，flashback 不连接数据库。输入规则与 `analyze` 一致，包括远程模式：位置参数、stdin `-`、`--from-dir` 加 `--prefix` 或 `--index-file`，或复制协议输入 `--host`/`--port`/`--socket`/`--user`/`--password`/`--server-id`/`--start-file`/`--start-pos`/`--start-gtid`/`--ssl-mode`/`--ssl-ca`/`--ssl-cert`/`--ssl-key`/`--defaults-file`/`--defaults-group-suffix`（凭据、TLS、起点选择和选项文件的约定见「远程模式」一节）。远程读取以连接时拿到的 binlog 清单为界——不会跟随。远程模式拒绝位置/发现输入和本地位置选择；`--start-pos` 需要 `--start-file`，`--start-gtid` 与 `--start-file`/`--start-pos` 互斥。远程读取从事务中间开始或结束时，撤销已送达的部分；`partial_transaction` 警告标记的是选择切分，不是窗口截断。执行生成的 SQL 之前务必先审阅并测试。
 
 选择条件与 `analyze` 相同：`--include-schema`、`--exclude-schema`、`--include-table`、`--exclude-table`、`--dml`、`--start`、`--end`、`--start-position`、`--stop-position`（仅对单个显式文件）、`--include-gtids`、`--exclude-gtids`、`--thread-id` 和 `--where`。`--schema-file` 是可选的表定义 SQL（`mysqldump --no-data`，或一份或多份 `SHOW CREATE TABLE`，含 `mysql --batch` 把语句内部换行写成 `\n` 的输出），不是过滤器。binlog 没有行元数据时（MySQL 8.x 的 `MINIMAL`、以及 5.7），它还是列名、类型事实和主键的来源；脚本注释、stderr 和 `--plan` 都会标明主键来自这份文件。后续 `ALTER` 改动过主键时，这份定义的主键会被丢弃并给出警告（`schema_file_key_unmodelled`），撤销改为匹配全部列。文件必须是事故当时的表结构。普通转储不必带 `USE`：库名来自 `-- Host: ... Database:` 头、`--schema-file-db`，或 binlog 里该表唯一的库。多份 `SHOW CREATE TABLE` 可以放在同一个文件里，中间没有 `;`。库名有歧义时只警告，不用这份定义。`Database:` 头里的库名可以带空格。binlog 里的名字全是小写、而文件里只有大小写不同的同名表时（例如转储来自 `lower_case_table_names=0` 的库，binlog 来自 `lower_case_table_names=1` 或 `2` 的库），flashback 采用这张表，警告里写出文件中的表名，行数据仍按它校验。binlog 名字含大写，或文件里有两张只差大小写的表时，不做这种匹配。DELETE 变成前镜像的 `INSERT`。INSERT 变成后镜像的 `DELETE`。UPDATE 把每一列设回前镜像，并用后镜像的主键匹配。顺序是 binlog 逆序。整个撤销是一个 XA 事务，文件本身不会提交。`mysql --force` 不会提交前缀，同一个会话里后面的 `BEGIN`、`START TRANSACTION` 或 DDL 也不会（ADR 0014）。执行需要在 `binlogviz.*` 上具备 `CREATE`、`CREATE ROUTINE` 和 `ALTER ROUTINE`，以及官方 `mysql` 客户端。`verify` 每次执行都会新建一个结束过程，并在结束时删掉它。残留过程用 `DROP DATABASE binlogviz` 清掉。应用方式是 `binlogviz flashback verify <file> | mysql --default-character-set=utf8mb4`。注释写原 GTID，没有则写 `GTID unavailable`，以及 `file:start-position`。
 
@@ -301,7 +304,7 @@ binlog 需要 `binlog_row_image=FULL`。同时带 `binlog_row_metadata=FULL` 时
 
 JSON 按二进制文档重建，包括 `binlog_transaction_compression=ON` 的事务，小数、日期时间和 `-0.0` 的符号可以原样还原。非 `utf8mb4` 字符列是字符集引导符加十六进制字节（`_latin1 0xE9`）。`ENUM` 写成成员序号，`SET` 写成位掩码。`ENUM` 序号 0 会先保存 `@@SESSION.sql_mode`，只在这一条语句去掉 `STRICT_TRANS_TABLES`、`STRICT_ALL_TABLES` 和 `TRADITIONAL`，然后把保存的模式设回去。日期的月或日为零（`'0000-00-00'`）时同样包一层，去掉的是 `NO_ZERO_DATE` 和 `NO_ZERO_IN_DATE`；略去的生成列记下的值是 `NULL` 时去掉 `ERROR_FOR_DIVISION_BY_ZERO`。这样非严格会话写下的行在严格会话里也能还原，严格模式仍然开着（#180）。解析到的文件里若有 `CREATE` 或 `ALTER`（含被 `--exclude-gtids` 排除的事件）点名了生成列，或 `--schema-file` 点名了生成列，这些列不会出现在 `INSERT` 和 `UPDATE` 赋值里。schema 文件里的整数和 `DECIMAL` 表达式（`+`、`-`、`*`、`/`、`DIV`、`%`、`MOD`），以及 `UPPER`、`LOWER`、`CONCAT`、`CONCAT_WS`、`LENGTH`、`CHAR_LENGTH` 和简单的 JSON 提取，都会核对。`/` 赋给整数时远离零的一半进位。`/` 赋给 `DECIMAL(p,s)` 时，整数操作数按 MySQL 默认保留 9 位小数，再按列的标度远离零的一半进位（`DECIMAL(40,4)` 里的 `5 / 2` 是 `2.5000`，`DECIMAL(40,9)` 里的 `1 / 7` 是 `0.142857142`）。记下的值与表达式矛盾时退出 6，不打印 SQL，包括 `div_precision_increment = 0` 时写下的商。结果放不进列类型、且记下的值是非严格模式的截断端点时，省略该列并给出警告。表达式无法核对时省略该列。stderr 给出警告，三条 `SET` 之后的守卫会在目标上这一列不是生成列时让执行失败。错误行会列出每一个对不上的列。遇错继续的客户端会被改成只读会话，后面的写入都会失败。目标上这一列是生成列但表达式不同时，守卫会放过，由目标重新计算。MySQL 8 的 `TABLE_MAP` 可选元数据不标记生成列，`FULL` 镜像同时包含虚拟列和存储列的值，核对用的就是这些值。记下的值恰好等于能核对的表达式时，真实列和生成列仍然分不开。schema 文件和这些列对不上时不打印 SQL。错误会说明文件对不上，并给出下一步：事故当时的转储、`ALTER` 之后则用更早的转储，或用 `--include-table` 把这张表排除。定义出现过但读不出来时，拒绝该表且不打印 SQL。选中的表没有定义时，脚本仍列出每一列，stderr 警告不能排除生成列，并且执行可能在 `ERROR 3105` 停下，撤销会回滚。
 
-`ON DELETE` / `ON UPDATE CASCADE` 的子表行不在 binlog 里，不会被还原。撤销时触发器会执行。选中的行在扫描的 binlog 中之后又被修改时，脚本以退出码 7 拒绝（`--conflict refuse`，默认）。`--conflict guard` 让每条撤销语句匹配日志里的后镜像而不只是主键，DELETE 的撤销只在主键不存在时插入，把主键改回去的 UPDATE 撤销在旧主键已被别的行占用时不改任何行（不再报 `ERROR 1062`）。`--plan` 输出 JSON 计划（`plan_version` 2：事务数、每张表的行数、冲突、加了 guard 的语句数、`would_refuse`、`refusal`、`warnings`），退出码与真正执行时一致。被拒绝时也输出计划：退出码 7 或 6 时 `refusal` 是 `{"kind": "conflict"|"refused", "message": ...}`，否则为 `null`；`refused` 时各计数为 0。`warnings` 每项是 `{"code", "message"}`，代码有 `partial_transaction`、`table_definition_missing`、`generated_column_unverified`、`schema_file_db_mismatch`、`schema_file_table_ambiguous`、`schema_file_case_folded`、`schema_file_case_mismatch`、`schema_file_key` 和 `schema_file_key_unmodelled`，不随 `--lang` 变化。`--conflict-limit N`（默认 20，`0` 表示全部）决定计划和退出码 7 的错误里列出多少处冲突；`count` 始终是完整总数。扫描范围之外的修改看不到。表过滤或 `--dml` 只保留一个事务的部分行时，stderr 打出警告。先审阅并测试脚本，再在主库的同一个会话里执行（`sql_log_bin=1`），副本才会在新 GTID 下跟上。某条语句失败时，撤销会回滚，`mysql --force` 也一样。不要把脚本切成块：`binlogviz flashback verify` 会拒绝缺了一段或没有结尾的文件，`mysql < flashback.sql` 不会提交任何修改。截断的前缀后面再跟 `BEGIN` 或 DDL，也不会把它提交（ADR 0014）。`TIMESTAMP` 字面量是 UTC，脚本会设置 `time_zone='+00:00'`。剩下的限制，包括记下的值恰好等于能核对表达式的真实列（#166）、在解析到的 binlog 里先加上又被修改或改名的列，见 `docs/concept/limitations.zh-CN.md`。`sql_mode=TRADITIONAL` 下的 `ENUM` 序号 0 已经处理（#168）。
+`ON DELETE` / `ON UPDATE CASCADE` 的子表行不在 binlog 里，不会被还原。撤销时触发器会执行。选中的行在扫描的 binlog 中之后又被修改时，脚本以退出码 7 拒绝（`--conflict refuse`，默认）。`--conflict guard` 让每条撤销语句匹配日志里的后镜像而不只是主键，DELETE 的撤销只在主键不存在时插入，把主键改回去的 UPDATE 撤销在旧主键已被别的行占用时不改任何行（不再报 `ERROR 1062`）。`--plan` 输出 JSON 计划（`plan_version` 3：事务数、每张表的行数、冲突、加了 guard 的语句数、`would_refuse`、`refusal`、`warnings`），退出码与真正执行时一致。被拒绝时也输出计划：退出码 7 或 6 时 `refusal` 是 `{"kind": "conflict"|"refused", "message": ...}`，否则为 `null`；`refused` 时各计数为 0。`warnings` 每项是 `{"code", "message"}`，代码有 `partial_transaction`、`table_definition_missing`、`generated_column_unverified`、`schema_file_db_mismatch`、`schema_file_table_ambiguous`、`schema_file_case_folded`、`schema_file_case_mismatch`、`schema_file_key` 和 `schema_file_key_unmodelled`，不随 `--lang` 变化。`--conflict-limit N`（默认 20，`0` 表示全部）决定计划和退出码 7 的错误里列出多少处冲突；`count` 始终是完整总数。扫描范围之外的修改看不到。表过滤或 `--dml` 只保留一个事务的部分行时，stderr 打出警告。先审阅并测试脚本，再在主库的同一个会话里执行（`sql_log_bin=1`），副本才会在新 GTID 下跟上。某条语句失败时，撤销会回滚，`mysql --force` 也一样。不要把脚本切成块：`binlogviz flashback verify` 会拒绝缺了一段或没有结尾的文件，`mysql < flashback.sql` 不会提交任何修改。截断的前缀后面再跟 `BEGIN` 或 DDL，也不会把它提交（ADR 0014）。`TIMESTAMP` 字面量是 UTC，脚本会设置 `time_zone='+00:00'`。剩下的限制，包括记下的值恰好等于能核对表达式的真实列（#166）、在解析到的 binlog 里先加上又被修改或改名的列，见 `docs/concept/limitations.zh-CN.md`。`sql_mode=TRADITIONAL` 下的 `ENUM` 序号 0 已经处理（#168）。
 
 `--output-dir DIR` 把一个目录的拆分 SQL 文件写到 `DIR`，而不是向 stdout 输出一份脚本（ADR 0025）。它要求 `--file-per-table` 或 `--max-statements-per-file N` 至少给一个，这两个标志也要求 `--output-dir`。`--file-per-table` 按撤销时倒序扫描首次见到表的顺序为每张选中的表写一组文件，命名为 `<schema>.<table>.sql`（同时按条数拆分时为 `<schema>.<table>-NNNNNN.sql`）。`--max-statements-per-file N` 把撤销流按每个 `part-NNNNNN.sql` 最多 N 条切块；与 `--file-per-table` 组合时限定每张表的文件集。`DIR` 必须不存在或为空，且父目录必须存在——否则是用法错误。每个文件本身就是一份完整的密封脚本：自带过程、XA 事务、摘要和结尾标记，可以独立用 `binlogviz flashback verify` 校验并执行。原子应用单位是单个文件而不是整个运行——不同表的文件顺序无所谓（注意外键），同一流的条数切块必须按 `MANIFEST` 顺序执行。`MANIFEST` 按执行顺序列出文件。目录原子发布：文件先写进同级临时目录，全部 fsync 且 `MANIFEST` 写完后才改名就位，失败不会留下半个文件集。`--max-statements-per-file` 下一个事务的撤销落到多个文件时按 GTID 在 stderr 警告（仅按表拆分时一个事务天然分到各表文件，不警告）。`--plan` 不能与拆分输出组合。
 
@@ -314,6 +317,7 @@ binlogviz redo <binlog files...>
 binlogviz redo --from-dir DIR --prefix PREFIX
 binlogviz redo --from-dir DIR --index-file FILE
 binlogviz redo --host db.internal --user replica --start-file binlog.000041 --start-pos 4
+binlogviz redo mysql-bin.000123 --plan
 binlogviz redo mysql-bin.000123 --include-table shop.orders --dml insert
 binlogviz redo mysql-bin.000123 --include-table shop.orders --where "user_id < 400"
 binlogviz redo mysql-bin.000123 --schema-file schema.sql
@@ -321,7 +325,7 @@ binlogviz redo mysql-bin.000123 --output-dir replay/ --max-statements-per-file 5
 cat mysql-bin.000123 | binlogviz redo -
 ```
 
-`redo` 按 binlog 顺序打印重演所选变更的 SQL——即 `2sql` 方向。stdout 是脚本，在解析和规划全部完成之前一直是暂存的，拒绝或文件损坏时什么都不留下。除了读取远端 binlog 之外不连接数据库。请自行审阅脚本并执行——用于时间点恢复的副本回放、选择性重演或审计。redo 是实验功能。
+`redo` 按 binlog 顺序打印重演所选变更的 SQL——即 `2sql` 方向。stdout 是脚本，在解析和规划全部完成之前一直是暂存的，拒绝或文件损坏时什么都不留下。除了读取远端 binlog 之外不连接数据库。请自行审阅脚本并执行——用于时间点恢复的副本回放、选择性重演或审计。
 
 输入规则与 `analyze` 一致，包括远端模式：位置参数、stdin `-`、`--from-dir` 加 `--prefix` 或 `--index-file`，或复制协议输入 `--host`/`--port`/`--socket`/`--user`/`--password`/`--server-id`/`--start-file`/`--start-pos`/`--start-gtid`/`--ssl-mode`/`--ssl-ca`/`--ssl-cert`/`--ssl-key`/`--defaults-file`/`--defaults-group-suffix`。远端读取以连接时拿到的 binlog 清单为界——不会跟随。远端模式拒绝位置/发现输入和本地位置选择；`--start-pos` 需要 `--start-file`，`--start-gtid` 与 `--start-file`/`--start-pos` 互斥。选择条件与 `analyze` 相同：`--include-schema`、`--exclude-schema`、`--include-table`、`--exclude-table`、`--dml`、`--start`、`--end`、`--start-position`、`--stop-position`（仅对单个显式文件）、`--include-gtids`、`--exclude-gtids`、`--thread-id` 和 `--where`。`--schema-file` 和 `--schema-file-db` 遵循 flashback 的契约——必须是事故当时的表结构，且不是过滤器。
 
@@ -335,7 +339,9 @@ binlog 需要 `binlog_row_image=FULL`。`binlog_row_metadata=MINIMAL` 时，列�
 
 `--output-dir DIR` 把重演拆成 `DIR` 下的 `part-NNNNNN.sql` 文件，而不是向 stdout 输出一份脚本（ADR 0025）。它要求 `--max-statements-per-file N`——每个 part 最多 N 条语句（行语句和事务动词计数，注释不计），该标志也要求 `--output-dir`。`DIR` 必须不存在或为空，且父目录必须存在。part 保持 binlog 顺序，按 `MANIFEST` 顺序执行。每个 part 都可独立执行：开头是会话 `SET` 行和当前的 `USE` 上下文；边界落在事务中间时该 part 以 `COMMIT;` 收尾，下一个 part 用续接注释加 `BEGIN;` 重开事务——跨文件事务按 GTID 在 stderr 警告，且不会有只含 `BEGIN;`/`COMMIT;` 的空 part。目录与 flashback 一样经暂存改名原子发布：失败不会留下半个文件集。`redo` 没有 `--file-per-table`——按表拆分会把一个事务的重演散到多个文件，破坏 binlog 顺序。
 
-拒绝以退出码 6 结束并带 `details.reason`——`capture`（行镜像不完整）、`column_type`（单元格无法精确渲染）、`names`（MINIMAL 且无定义）、`schema`（定义与行矛盾）、`generated_unknown`、`truncated_query`——在指向单张表时附带 `details.table`，不输出 SQL。资源上限（`BINLOGVIZ_SPILL_BYTES`、`BINLOGVIZ_MEMORY_BYTES`）退出 10。什么都没选中时退出 2，stdout 为空。警告——表没有定义、过滤只保留事务的一部分、截断事务的补写提交——打在 stderr，不随 `--lang` 变化。redo 没有 `verify`/`apply`，没有 `--follow`，没有断线重连/续传，没有快照输入，也没有按表或按事务拆分输出（ADR 0022；`--output-dir` 的按条数拆分见 ADR 0025）。
+`--plan` 输出 JSON 干跑计划（`plan_version` 1：`transactions`、`statements`、`passthrough_statements`、`rows`、按表汇总的 `tables`、`would_refuse`、`refusal`、`warnings`）而不输出 SQL，退出码与真正执行时一致。拒绝（退出码 6）或语句格式拒绝（退出码 9，`details.reason` 为 `statement_format`）仍会输出带 `would_refuse: true` 和 `refusal` 的计划，并将计数置零。达到资源上限（退出码 10）或什么都没选中（退出码 2）时不向 stdout 输出任何内容。`--plan` 不能与拆分输出（`--output-dir` / `--max-statements-per-file`）组合。其 Draft 2020-12 Schema 可通过 `binlogviz schema redo-plan` 和 `docs/schema/redo-plan.json` 获取。
+
+拒绝以退出码 6 结束并带 `details.reason`——`capture`（行镜像不完整）、`column_type`（单元格无法精确渲染）、`names`（MINIMAL 且无定义）、`schema`（定义与行矛盾）、`generated_unknown`、`generated_row`、`row_image`、`where_column` 或 `truncated_query`——在指向单张表时附带 `details.table`，不输出 SQL。资源上限（`BINLOGVIZ_SPILL_BYTES`、`BINLOGVIZ_MEMORY_BYTES`）退出 10。什么都没选中时退出 2，stdout 为空。警告——表没有定义、过滤只保留事务的一部分、截断事务的补写提交——打在 stderr，不随 `--lang` 变化。redo 没有 `verify`/`apply`，没有 `--follow`，没有断线重连/续传，没有快照输入，也没有按表或按事务拆分输出（ADR 0022；`--output-dir` 的按条数拆分见 ADR 0025）。
 
 ## `compare` 命令语法
 
@@ -1152,3 +1158,14 @@ Resume 会在以下情况拒绝执行：
 - `stdout` 不使用
 - `stderr` 承载进度行和最终的 manifest 路径
 - `index.html` 写入 `<output_dir>/index.html`，包含 resume mode、attempt 编号，以及每个步骤的执行标签（`executed` / `reused`）
+
+## `schema` 命令语法
+
+```bash
+binlogviz schema
+binlogviz schema analyze
+binlogviz schema flashback-plan
+binlogviz schema redo-plan
+```
+
+`schema` 打印任意带版本 JSON 输出的 Draft 2020-12 JSON Schema，直接由命令序列化的 Go 类型推导生成（ADR 0017）。不带参数运行 `binlogviz schema` 会逐行打印所有 Schema 名称：`analyze`、`flashback-plan`、`redo-plan`、`compare`、`trend`、`snapshot-list`、`snapshot-show`、`workflow-validate`、`workflow-describe`、`workflow-status`、`workflow-clean`、`workflow-export`、`version` 和 `flashback-verify`。相同的文件随发布归档提供于 `docs/schema/<name>.json`。未知名称以退出码 3（`usage`）退出。

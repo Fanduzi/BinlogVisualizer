@@ -178,7 +178,7 @@ The HTML report has interactive charts (rows/txns per minute, top tables, operat
 
 ## Find and Undo Bad Rows
 
-`flashback` and `redo` print SQL; you review it and run it. Neither connects to a database to write, and both are experimental.
+`flashback` and `redo` print SQL; you review it and run it. Neither connects to a database to write.
 
 ### Find the bad DELETE and see its rows
 
@@ -282,7 +282,8 @@ binlogviz --lang zh-CN analyze mysql-bin.000123
 - **Recovery:** [Find and Undo Bad Rows](docs/recipe/flashback.md), [Replay as Forward SQL](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/reference/cli.md#redo-command-syntax), [Snapshots, Compare, Trend, and Workflow](docs/recipe/compare-trend-workflow.md)
 - **Contracts:** [CLI Reference](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/reference/cli.md), [Output Format](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/reference/output-format.md), [Input Discovery](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/reference/input-discovery.md), [Analyze Behavior](docs/reference/analyze-behavior.md)
 - **Model and limits:** [Architecture](docs/concept/architecture.md), [Analysis Model](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/concept/analysis-model.md), [Limitations](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/concept/limitations.md)
-- **Elsewhere:** [all docs](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/README.md), [examples](https://github.com/Fanduzi/BinlogVisualizer/tree/main/docs/examples), [release notes](https://github.com/Fanduzi/BinlogVisualizer/tree/main/docs/releases), [changelog](https://github.com/Fanduzi/BinlogVisualizer/blob/main/CHANGELOG.md), [security policy](https://github.com/Fanduzi/BinlogVisualizer/blob/main/SECURITY.md)
+- **Policies:** [Compatibility](https://github.com/Fanduzi/BinlogVisualizer/blob/main/COMPATIBILITY.md), [Security](https://github.com/Fanduzi/BinlogVisualizer/blob/main/SECURITY.md)
+- **Elsewhere:** [all docs](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/README.md), [examples](https://github.com/Fanduzi/BinlogVisualizer/tree/main/docs/examples), [release notes](https://github.com/Fanduzi/BinlogVisualizer/tree/main/docs/releases), [changelog](https://github.com/Fanduzi/BinlogVisualizer/blob/main/CHANGELOG.md)
 
 ## Architecture
 

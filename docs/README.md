@@ -16,6 +16,7 @@ page is the contract.
 | [Snapshots, Compare, Trend, and Workflow](recipe/compare-trend-workflow.md) | Save a window, compare it to a baseline, run a multi-step investigation |
 | [Troubleshoot Common Errors](recipe/troubleshoot-common-errors.md) | An exit code you did not expect |
 | [CLI Reference](reference/cli.md) | Exact flag syntax and every refusal |
+| [Compatibility Policy](../COMPATIBILITY.md) | SemVer guarantees, CLI/exit-code stability, JSON schema evolution, deprecation |
 | [Output Format Reference](reference/output-format.md) | Field-by-field JSON and text contracts |
 | [Input Discovery Reference](reference/input-discovery.md) | How `--from-dir`/`--prefix` picks files |
 | [Analyze Behavior Details](reference/analyze-behavior.md) | Positions, exit codes, replica delay, performance |

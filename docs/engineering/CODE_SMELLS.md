@@ -18,7 +18,9 @@ The corrections below were read from the source tree at `d85f32d3bc80d2194ec4350
 
 **Normalize matches one canonical kind.** `canonicalEventType` in `internal/binlog/event_kind.go` maps go-mysql event enums onto one kind (`QUERY`, `WRITE_ROWS`, `XA_PREPARE`, and the other constants in that file). `NormalizeRawEventInto` switches on those kinds. This tree has no `isSupportedNormalizedEvent`, no `hasRowsPrefix`, and no `case 'R'` rows branch.
 
-**`Finalize` assembles the report from the aggregator.** The `Finalize` comment on `(*Analyzer).Finalize` in `internal/analyzer/analyzer.go` says it flushes in-flight state and assembles the analysis result. The `Finalize` row in `internal/analyzer/README.md` says the report comes from `ReportAggregator.Snapshot()` and that DuckDB is not queried on the default path.
+**`Finalize` assembles the report from the aggregator.** The `Finalize` comment on `(*Analyzer).Finalize` in `internal/analyzer/analyzer.go` says it flushes in-flight state and assembles the analysis result. The `Interfaces` table in `internal/analyzer/README.md` says reports come from `ReportAggregator.Snapshot()` (with DuckDB removed; see item #4 above).
+
+**`--top` inheritance is an explicit, uniform v1 contract (resolves #9).** All five `--top-*` flags (`--top-tables`, `--top-transactions`, `--top-threads`, `--top-rows`, `--top-fingerprints`) inherit `--top` (default `10`; `--top 0` uses default `10`, not unlimited) when omitted and override it independently when set explicitly, with explicit `0` meaning unlimited (while JSON `tables` always retains complete table aggregates regardless of `--top`/`--top-tables`). This contract is documented in `docs/reference/cli.md`, `docs/reference/cli.zh-CN.md`, `COMPATIBILITY.md`, and the EN/zh-CN `--help` strings, and locked by `TestTopFlagInheritanceDocumented` alongside the option-builder tests in `cmd/binlogviz/analyze_test.go`.
 
 ---
 

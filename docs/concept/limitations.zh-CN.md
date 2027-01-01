@@ -80,7 +80,7 @@ SQL 上下文是有界的，而且面向展示。
 
 ## Flashback SQL
 
-`binlogviz flashback` 打印撤销选定行变更的 SQL。和 `analyze`、`redo` 一样，它接受本地 binlog 文件、stdin（`-`）、`--from-dir` 目录发现，以及通过 `--host` 的只读远程 binlog 转储。读取转储时绝不向源服务器写入。flashback 是实验功能。先审阅并测试生成的 SQL，再在主库的同一个会话里执行。
+`binlogviz flashback` 打印撤销选定行变更的 SQL。和 `analyze`、`redo` 一样，它接受本地 binlog 文件、stdin（`-`）、`--from-dir` 目录发现，以及通过 `--host` 的只读远程 binlog 转储。读取转储时绝不向源服务器写入。务必先审阅并测试生成的 SQL，再在主库的同一个会话里执行。
 
 DELETE 变成前镜像的 `INSERT`。INSERT 变成后镜像的 `DELETE`。UPDATE 把每一列设回前镜像，`WHERE` 用后镜像的主键。语句按 binlog 逆序。整个撤销是一个 XA 事务，文件本身不会提交。注释写原 GTID，没有则写 `GTID unavailable`，以及 `file:start-position`（文件名和该事务起点字节）。
 
