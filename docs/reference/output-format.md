@@ -36,20 +36,20 @@ Every JSON document on `stdout` has a top-level integer version key (ADR 0010). 
 | Output | Version key | Current |
 |---|---|---|
 | `analyze --format json`, saved snapshots | `report_version` | 4 |
-| `flashback --plan` | `plan_version` | 2 |
+| `flashback --plan` | `plan_version` | 3 |
+| `redo --plan` | `plan_version` | 1 |
 | `compare`, `trend`, `snapshot list`, `snapshot show` with `--format json` | `schema_version` | 1 |
 | `workflow validate`, `describe`, `status`, `clean`, `export` with `--format json` | `schema_version` | 1 |
 | `version --format json` | `schema_version` | 1 |
+| `flashback verify --format json` | `schema_version` | 1 |
 
 `schema_version` is always the first key. Each output bumps its own number only for a breaking change (a key removed or renamed, or its type or meaning changed), and CHANGELOG marks the bump as breaking. New keys can appear without a bump. Compare and trend artifacts written by `workflow run` carry the same key. `workflow status`, `resume` and `clean` follow the same rule for them: a recorded compare or trend JSON artifact whose `schema_version` is not an integer from 1 to the version this build writes exits 9 (`unsupported`, `details.reason` `unsupported_artifact_version`, with `artifact`, `step_kind`, `step_name`, `schema_version` and `supported_version`), prints nothing on stdout, and changes nothing on disk. An artifact without the key was written before ADR 0010 and is still read. The one-line `{"error":…}` and `{"warning":…}` lines on `stderr` are not versioned documents; their shape is fixed by ADR 0009. `workflow status` also reports `manifest_version`, the version of the manifest it read. `flashback verify --format json` carries `schema_version` 1.
 
 ## JSON Schema
 
-Every versioned JSON document has a Draft 2020-12 schema derived from the Go type the command marshals (ADR 0017). `binlogviz schema` prints the names. `binlogviz schema analyze` prints the schema for that name. The same documents are files under `docs/schema/` (`analyze.json`, `flashback-plan.json`, `compare.json`, `trend.json`, `snapshot-list.json`, `snapshot-show.json`, `workflow-validate.json`, `workflow-describe.json`, `workflow-status.json`, `workflow-clean.json`, `workflow-export.json`, `version.json`, `flashback-verify.json`) and are in the release archive at those paths. `workflow validate` is one schema covering the success object and the failure object. `workflow describe` is a `oneOf` of the success object and that same failure object, so the success object's required keys stay required. On failure, every other JSON command in that list prints nothing on stdout; the error is on stderr. The schema command's own stdout is a JSON Schema document, not a versioned result, so it has no `schema_version`. An unknown name is exit 3.
+Every versioned JSON document has a Draft 2020-12 schema derived from the Go type the command marshals (ADR 0017). `binlogviz schema` prints the names. `binlogviz schema analyze` prints the schema for that name. The same documents are files under `docs/schema/` (`analyze.json`, `flashback-plan.json`, `redo-plan.json`, `compare.json`, `trend.json`, `snapshot-list.json`, `snapshot-show.json`, `workflow-validate.json`, `workflow-describe.json`, `workflow-status.json`, `workflow-clean.json`, `workflow-export.json`, `version.json`, `flashback-verify.json`) and are in the release archive at those paths. `workflow validate` is one schema covering the success object and the failure object. `workflow describe` is a `oneOf` of the success object and that same failure object, so the success object's required keys stay required. On failure, every other JSON command in that list prints nothing on stdout; the error is on stderr. The schema command's own stdout is a JSON Schema document, not a versioned result, so it has no `schema_version`. An unknown name is exit 3.
 
-`report_version` stays 4, `plan_version` stays 2, and every `schema_version` stays 1. Passing `--tz` changes the offset spelling of timestamp strings. It does not add or remove a key, and it does not change a value's type.
-
-A `flashback --plan` document also carries `experimental: true` while flashback is experimental (ADR 0020). It is an added key, so `plan_version` stays 2 under the versioning rule.
+`report_version` stays 4, `flashback --plan` `plan_version` is 3 (the pre-1.0 `experimental` key was removed on GA graduation), `redo --plan` `plan_version` is 1, and every `schema_version` stays 1. Passing `--tz` changes the offset spelling of timestamp strings. It does not add or remove a key, and it does not change a value's type.
 
 ## Display timezone
 

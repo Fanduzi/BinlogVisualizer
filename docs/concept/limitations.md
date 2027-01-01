@@ -80,7 +80,7 @@ A table the definition declares without a key appears in the No Primary Key sect
 
 ## Flashback SQL
 
-`binlogviz flashback` prints SQL that undoes the selected row changes. Like `analyze` and `redo`, it accepts local binlog files, stdin (`-`), `--from-dir` discovery, and read-only remote binlog dumps via `--host`. It never writes to the source server during a dump. Flashback is experimental. Review and test the generated SQL, then apply it yourself in a single session on the primary.
+`binlogviz flashback` prints SQL that undoes the selected row changes. Like `analyze` and `redo`, it accepts local binlog files, stdin (`-`), `--from-dir` discovery, and read-only remote binlog dumps via `--host`. It never writes to the source server during a dump. Always review and test the generated SQL, then apply it yourself in a single session on the primary.
 
 A DELETE becomes `INSERT` of the before-image. An INSERT becomes `DELETE` of the after-image. An UPDATE sets every column back to the before-image and matches the primary key from the after-image. Statements are in reverse binlog order. The undo is one XA transaction and the file does not commit. A comment names the original GTID, or `GTID unavailable`, and `file:start-position` (the basename and the byte where that transaction starts).
 
