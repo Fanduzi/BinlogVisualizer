@@ -562,15 +562,13 @@ func (a *Planner) conflictError() error {
 // FlashbackPlanVersion is the --plan schema version. It changes only when a
 // field changes meaning or type; added fields keep it.
 // 2: warnings are {code, message} objects; refusal names why the script is refused (#270, #282).
-const FlashbackPlanVersion = 2
+// 3: remove the experimental flag as flashback graduates to the v1 GA contract.
+const FlashbackPlanVersion = 3
 
 // FlashbackPlan is the --plan output: what the script would undo, and why it
 // would be refused.
 type FlashbackPlan struct {
-	PlanVersion int `json:"plan_version"`
-	// Experimental is always true. Adding the key does not bump plan_version
-	// (ADR 0010). ADR 0020.
-	Experimental      bool                     `json:"experimental"`
+	PlanVersion       int                      `json:"plan_version"`
 	Transactions      int                      `json:"transactions"`
 	Rows              int                      `json:"rows"`
 	Tables            []FlashbackPlanTable     `json:"tables"`
@@ -615,7 +613,6 @@ func SQLContextOffPlan(policy, message string) FlashbackPlan {
 	}
 	return FlashbackPlan{
 		PlanVersion:    FlashbackPlanVersion,
-		Experimental:   true,
 		ConflictPolicy: policy,
 		Tables:         []FlashbackPlanTable{},
 		Conflicts:      FlashbackPlanCounts{Listed: []FlashbackConflict{}},
@@ -671,7 +668,6 @@ func (a *Planner) WritePlan(w io.Writer) error {
 func (a *Planner) flashbackPlan() (plan FlashbackPlan, err error) {
 	plan = FlashbackPlan{
 		PlanVersion:    FlashbackPlanVersion,
-		Experimental:   true,
 		ConflictPolicy: a.conflictPolicy(),
 		Tables:         []FlashbackPlanTable{},
 		Conflicts:      FlashbackPlanCounts{Listed: []FlashbackConflict{}},

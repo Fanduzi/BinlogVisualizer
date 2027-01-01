@@ -188,7 +188,7 @@ func TestFlashbackPlanReportsRowsAndConflicts(t *testing.T) {
 	if jerr := json.Unmarshal([]byte(b.String()), &decoded); jerr != nil {
 		t.Fatalf("%v: %s", jerr, b.String())
 	}
-	if decoded.PlanVersion != 2 || !decoded.Experimental || decoded.Transactions != 1 || decoded.Rows != 2 || decoded.Conflicts.Count != 1 ||
+	if decoded.PlanVersion != 3 || decoded.Transactions != 1 || decoded.Rows != 2 || decoded.Conflicts.Count != 1 ||
 		decoded.ConflictPolicy != "refuse" || !decoded.WouldRefuse || len(decoded.Tables) != 1 || decoded.Tables[0].Update != 2 {
 		t.Fatalf("plan: %s", b.String())
 	}

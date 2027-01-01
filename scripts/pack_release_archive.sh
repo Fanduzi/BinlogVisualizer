@@ -65,6 +65,7 @@ cp "${repo_root}/docs/concept/architecture.md" "${staging}/docs/concept/architec
 cp "${repo_root}/docs/concept/architecture.zh-CN.md" "${staging}/docs/concept/architecture.zh-CN.md"
 cp "${repo_root}/docs/schema/analyze.json" "${staging}/docs/schema/analyze.json"
 cp "${repo_root}/docs/schema/flashback-plan.json" "${staging}/docs/schema/flashback-plan.json"
+cp "${repo_root}/docs/schema/redo-plan.json" "${staging}/docs/schema/redo-plan.json"
 cp "${repo_root}/docs/schema/compare.json" "${staging}/docs/schema/compare.json"
 cp "${repo_root}/docs/schema/trend.json" "${staging}/docs/schema/trend.json"
 cp "${repo_root}/docs/schema/snapshot-list.json" "${staging}/docs/schema/snapshot-list.json"

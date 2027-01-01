@@ -89,6 +89,7 @@ func prepareJSONFailureRuns(t *testing.T) []jsonFailureRun {
 	return []jsonFailureRun{
 		{name: "analyze", args: []string{"analyze", missing, "--format", "json", "-q"}, exit: 4},
 		{name: "flashback-plan", args: []string{"flashback", missing, "--plan"}, exit: 4},
+		{name: "redo-plan", args: []string{"redo", missing, "--plan"}, exit: 4},
 		{name: "compare", args: []string{"compare", filepath.Join(dir, "a.json"), filepath.Join(dir, "b.json"), "--format", "json"}, exit: 4},
 		{name: "trend", args: []string{"trend", "none-a", "none-b", "--snapshot-dir", snap, "--format", "json"}, exit: 4},
 		{name: "snapshot-list", args: []string{"snapshot", "list", "--snapshot-dir", notDir, "--format", "json"}, exit: 4},

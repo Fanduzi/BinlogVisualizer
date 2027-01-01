@@ -115,8 +115,8 @@ INSERT INTO bvdiff.t (id, s, n, d, dt, j) VALUES (3, 'new', 3, 2.00, '2021-02-03
 	if err != nil {
 		t.Fatalf("flashback: %v\n%s", err, stderr)
 	}
-	if !strings.Contains(stderr, "flashback is experimental") {
-		t.Fatalf("missing experimental warning:\n%s", stderr)
+	if strings.Contains(strings.ToLower(stderr), "experimental") {
+		t.Fatalf("unexpected experimental warning:\n%s", stderr)
 	}
 	diffMust(t, committingFlashback(t, sql))
 	if got := diffMust(t, "CHECKSUM TABLE bvdiff.t"); got != beforeSum {

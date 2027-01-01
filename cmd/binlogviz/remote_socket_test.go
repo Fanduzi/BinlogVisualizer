@@ -236,8 +236,8 @@ func TestRemoteSocketLocalizedHelp(t *testing.T) {
 						t.Fatalf("%s --help (%s) missing %q:\n%s", command, tc.lang, want, stdout)
 					}
 				}
-				if command == "flashback" && !helpLineHas(stdout, "--socket", "[experimental]") {
-					t.Fatalf("flashback --help (%s) --socket line missing [experimental]:\n%s", tc.lang, stdout)
+				if strings.Contains(strings.ToLower(stdout), "[experimental]") {
+					t.Fatalf("%s --help (%s) unexpectedly contains [experimental]:\n%s", command, tc.lang, stdout)
 				}
 			})
 		}

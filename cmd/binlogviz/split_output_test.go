@@ -81,7 +81,11 @@ func TestSplitPlanCombinationIsUsage(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "out")
 	_, _, err := splitFlashback(t, splitFixture(t), "--plan", "--output-dir", dir, "--file-per-table")
 	if err == nil || ExitCode(err) != 3 {
-		t.Fatalf("--plan + split = %v, want usage", err)
+		t.Fatalf("flashback --plan + split = %v, want usage", err)
+	}
+	_, _, err = splitRedo(t, splitFixture(t), "--plan", "--output-dir", dir, "--max-statements-per-file", "4")
+	if err == nil || ExitCode(err) != 3 {
+		t.Fatalf("redo --plan + split = %v, want usage", err)
 	}
 }
 

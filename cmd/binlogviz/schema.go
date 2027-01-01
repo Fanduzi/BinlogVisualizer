@@ -12,6 +12,7 @@ import (
 	comparepkg "binlogviz/internal/compare"
 	"binlogviz/internal/flashback"
 	"binlogviz/internal/jsonschema"
+	"binlogviz/internal/redo"
 	"binlogviz/internal/report"
 	trendpkg "binlogviz/internal/trend"
 	"binlogviz/internal/version"
@@ -31,6 +32,7 @@ func schemaOutputs() []schemaOutput {
 	return []schemaOutput{
 		{Name: "analyze", VersionKey: "report_version", Version: report.ReportVersion(), Schema: report.AnalysisJSONSchema},
 		{Name: "flashback-plan", VersionKey: "plan_version", Version: flashback.FlashbackPlanVersion, Schema: flashback.PlanJSONSchema},
+		{Name: "redo-plan", VersionKey: "plan_version", Version: redo.RedoPlanVersion, Schema: redo.PlanJSONSchema},
 		{Name: "compare", VersionKey: "schema_version", Version: comparepkg.SchemaVersion, Schema: comparepkg.JSONSchema},
 		{Name: "trend", VersionKey: "schema_version", Version: trendpkg.SchemaVersion, Schema: trendpkg.JSONSchema},
 		{Name: "snapshot-list", VersionKey: "schema_version", Version: snapshotSchemaVersion, Schema: snapshotListSchema},

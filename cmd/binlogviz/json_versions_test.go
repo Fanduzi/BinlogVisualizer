@@ -56,6 +56,7 @@ func prepareJSONOutputRuns(t *testing.T) []jsonOutputRun {
 		{name: "analyze", args: []string{"analyze", binlog, "--format", "json", "-q"}, exit: 0},
 		// The fixture holds a CREATE TABLE, so the real run refuses (exit 6); --plan still prints the plan.
 		{name: "flashback-plan", args: []string{"flashback", binlog, "--plan"}, exit: 6},
+		{name: "redo-plan", args: []string{"redo", mustFixturePath(t, "mysql-8.0.46-dml-full.binlog"), "--plan"}, exit: 0},
 		{name: "compare", args: []string{"compare", "--snapshot-dir", snapshotDir, "--current-snapshot", b, "--baseline-snapshot", a, "--format", "json"}, exit: 0},
 		{name: "trend", args: []string{"trend", a, b, "--snapshot-dir", snapshotDir, "--format", "json"}, exit: 0},
 		{name: "snapshot-list", args: []string{"snapshot", "list", "--snapshot-dir", snapshotDir, "--format", "json"}, exit: 0},

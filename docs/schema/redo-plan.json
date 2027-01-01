@@ -1,0 +1,116 @@
+{
+  "$id": "binlogviz:schema/redo-plan",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "passthrough_statements": {
+      "type": "integer"
+    },
+    "plan_version": {
+      "const": 1,
+      "type": "integer"
+    },
+    "refusal": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "table": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "message"
+      ],
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "rows": {
+      "type": "integer"
+    },
+    "statements": {
+      "type": "integer"
+    },
+    "tables": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "delete": {
+            "type": "integer"
+          },
+          "insert": {
+            "type": "integer"
+          },
+          "table": {
+            "type": "string"
+          },
+          "update": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "delete",
+          "insert",
+          "table",
+          "update"
+        ],
+        "type": "object"
+      },
+      "type": [
+        "array",
+        "null"
+      ]
+    },
+    "transactions": {
+      "type": "integer"
+    },
+    "warnings": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "type": "object"
+      },
+      "type": [
+        "array",
+        "null"
+      ]
+    },
+    "would_refuse": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "passthrough_statements",
+    "plan_version",
+    "refusal",
+    "rows",
+    "statements",
+    "tables",
+    "transactions",
+    "warnings",
+    "would_refuse"
+  ],
+  "title": "redo-plan",
+  "type": "object"
+}

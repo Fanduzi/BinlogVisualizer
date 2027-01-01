@@ -57,14 +57,11 @@
       ],
       "type": "object"
     },
-    "experimental": {
-      "type": "boolean"
-    },
     "guarded_statements": {
       "type": "integer"
     },
     "plan_version": {
-      "const": 2,
+      "const": 3,
       "type": "integer"
     },
     "refusal": {
@@ -157,7 +154,6 @@
   "required": [
     "conflict_policy",
     "conflicts",
-    "experimental",
     "guarded_statements",
     "plan_version",
     "refusal",
