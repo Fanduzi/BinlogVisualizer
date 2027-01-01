@@ -15,13 +15,14 @@ var mapReduceMinBytes int64 = 2 << 20
 var mapReduceMinChunkBytes int64 = 128 << 10
 
 type analysisInput struct {
-	paths     []string
-	opts      analyzer.Options
-	parser    binlog.Parser
-	progress  *aggregateProgress
-	normalize normalizeRawEventFunc
-	positions *positionBoundaryValidator
-	serial    bool
+	paths       []string
+	opts        analyzer.Options
+	parser      binlog.Parser
+	progress    *aggregateProgress
+	normalize   normalizeRawEventFunc
+	positions   *positionBoundaryValidator
+	pathAliases map[string]string
+	serial      bool
 }
 
 type analyzedFiles struct {
@@ -46,13 +47,13 @@ func analyzeFilesFast(input analysisInput, stream commandAnalyzer) (analyzedFile
 	if parser, ok := input.parser.(binlog.ProgressParser); ok {
 		workers := defaultAnalyzeProbeWorkers(len(input.paths))
 		if err := parseFilesWithProgressParallelOrdered(input.paths, parser, workers, input.progress.Advance, feed.handle); err != nil {
-			return analyzedFiles{}, wrapParseError(err)
+			return analyzedFiles{}, wrapParseError(aliasParseError(err, input.pathAliases))
 		}
 		for index := range input.paths {
 			input.progress.FinishFile(index)
 		}
 	} else if err := input.parser.ParseFiles(input.paths, feed.handle); err != nil {
-		return analyzedFiles{}, wrapParseError(err)
+		return analyzedFiles{}, wrapParseError(aliasParseError(err, input.pathAliases))
 	}
 	if err := input.positions.Validate(); err != nil {
 		return analyzedFiles{}, err

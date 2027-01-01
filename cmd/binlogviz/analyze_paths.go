@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -203,6 +202,9 @@ func discoverBinlogPaths(dir, prefix string) ([]string, error) {
 	if len(candidates) == 0 {
 		return nil, clierr.Errorf(clierr.KindInput, "%s", noMatchingBinlogFilesError(dir, prefix))
 	}
+	if err := checkDuplicateBinlogSequences(dir, prefix, candidates); err != nil {
+		return nil, err
+	}
 	return candidates, nil
 }
 
@@ -214,7 +216,7 @@ func discoverBinlogPlanInWindow(dir, prefix string, startTime, endTime time.Time
 	workers := defaultAnalyzeProbeWorkers(len(paths))
 	probes, err := probeAnalyzePaths(paths, workers)
 	if err != nil {
-		return analyzePlan{}, err
+		return analyzePlan{}, wrapProbeError(err)
 	}
 	return buildAnalyzePlan(probes, startTime, endTime, workers), nil
 }
@@ -226,28 +228,87 @@ func sortBinlogPaths(paths []string, prefix string) {
 		leftSuffix, leftOK := binlogNumericSuffix(leftBase, prefix)
 		rightSuffix, rightOK := binlogNumericSuffix(rightBase, prefix)
 		if leftOK && rightOK {
-			leftValue, leftErr := strconv.ParseInt(leftSuffix, 10, 64)
-			rightValue, rightErr := strconv.ParseInt(rightSuffix, 10, 64)
-			if leftErr == nil && rightErr == nil && leftValue != rightValue {
-				return leftValue < rightValue
+			if cmp := compareNumericSuffix(leftSuffix, rightSuffix); cmp != 0 {
+				return cmp < 0
 			}
 		}
 		return leftBase < rightBase
 	})
 }
 
+func checkDuplicateBinlogSequences(dir, prefix string, sortedPaths []string) error {
+	var prevBase, prevKey string
+	var prevHasKey bool
+	for _, path := range sortedPaths {
+		base := filepath.Base(path)
+		suffix, ok := binlogNumericSuffix(base, prefix)
+		if !ok {
+			prevHasKey = false
+			continue
+		}
+		key := canonicalNumericKey(suffix)
+		if prevHasKey && key == prevKey {
+			msg := i18n.Tf("error.duplicateBinlogSequence", map[string]any{
+				"Dir":      dir,
+				"Sequence": key,
+				"First":    prevBase,
+				"Second":   base,
+			})
+			return clierr.WithDetails(clierr.KindInput, clierr.Errorf(clierr.KindInput, "%s", msg), map[string]any{
+				"reason":   "duplicate_sequence",
+				"sequence": key,
+				"files":    []string{prevBase, base},
+			})
+		}
+		prevBase, prevKey, prevHasKey = base, key, true
+	}
+	return nil
+}
+
+func stripArchiveExt(name string) (string, string) {
+	switch {
+	case strings.HasSuffix(name, ".gz"):
+		return strings.TrimSuffix(name, ".gz"), ".gz"
+	case strings.HasSuffix(name, ".zst"):
+		return strings.TrimSuffix(name, ".zst"), ".zst"
+	default:
+		return name, ""
+	}
+}
+
+func canonicalNumericKey(digits string) string {
+	trimmed := strings.TrimLeft(digits, "0")
+	if trimmed == "" {
+		return "0"
+	}
+	return trimmed
+}
+
+func compareNumericSuffix(left, right string) int {
+	a, b := canonicalNumericKey(left), canonicalNumericKey(right)
+	if len(a) != len(b) {
+		if len(a) < len(b) {
+			return -1
+		}
+		return 1
+	}
+	return strings.Compare(a, b)
+}
+
 // binlogNumericSuffix returns the numeric sequence after prefix.
 // An optional '.' between the prefix and the digits is accepted so
-// --prefix mysql-bin matches mysql-bin.000008 (log_bin_basename style).
+// --prefix mysql-bin matches mysql-bin.000008 (log_bin_basename style),
+// as well as compressed .gz and .zst archives (mysql-bin.000008.gz/.zst).
 // A prefix that equals the filename selects that file only.
 func binlogNumericSuffix(name, prefix string) (string, bool) {
 	if name == prefix {
 		return "0", true
 	}
-	if !strings.HasPrefix(name, prefix) {
+	stem, _ := stripArchiveExt(name)
+	if !strings.HasPrefix(stem, prefix) {
 		return "", false
 	}
-	suffix := strings.TrimPrefix(name, prefix)
+	suffix := strings.TrimPrefix(stem, prefix)
 	if suffix == "" {
 		return "", false
 	}
@@ -284,17 +345,19 @@ func noMatchingBinlogFilesError(dir, prefix string) string {
 	return msg
 }
 
-// sharedBinlogPrefix strips a trailing numeric sequence so mysql-bin.000008
-// yields mysql-bin. when the operator passed a complete filename as --prefix.
+// sharedBinlogPrefix strips an optional archive extension and trailing numeric
+// sequence so mysql-bin.000008 (or mysql-bin.000008.gz) yields mysql-bin. when
+// the operator passed a complete filename as --prefix.
 func sharedBinlogPrefix(prefix string) string {
-	end := len(prefix)
-	for end > 0 && prefix[end-1] >= '0' && prefix[end-1] <= '9' {
+	stem, _ := stripArchiveExt(prefix)
+	end := len(stem)
+	for end > 0 && stem[end-1] >= '0' && stem[end-1] <= '9' {
 		end--
 	}
-	if end == 0 || end == len(prefix) {
+	if end == 0 || end == len(stem) {
 		return ""
 	}
-	return prefix[:end]
+	return stem[:end]
 }
 
 func printResolvedPaths(out io.Writer, paths []string) {

@@ -30,20 +30,22 @@ BinlogViz scans only the immediate entries under `DIR` and applies these rules t
 2. Symlinks are excluded.
 3. The filename must start with `PREFIX`.
 4. A `PREFIX` that equals the filename selects that file only.
-5. Otherwise the suffix after `PREFIX` must be non-empty digits, optionally with a single `.` immediately after `PREFIX`.
+5. Otherwise an optional single archive extension (`.gz` or `.zst`) is stripped, and the suffix after `PREFIX` must be non-empty digits, optionally with a single `.` immediately after `PREFIX`.
 
-That means `--prefix mysql-bin` and `--prefix mysql-bin.` both match `mysql-bin.000008` (the form produced by `log_bin_basename`). `--prefix mysql-bin.000008` matches only `mysql-bin.000008`. For one file, pass the path as a positional argument.
+That means `--prefix mysql-bin` and `--prefix mysql-bin.` both match `mysql-bin.000008`, `mysql-bin.000008.gz`, and `mysql-bin.000008.zst` (the form produced by `log_bin_basename` and archived rotations). `--prefix mysql-bin.000008` matches only `mysql-bin.000008`. For one file, pass the path as a positional argument.
 
 Discovery accepts names such as:
 
 - `mysql-bin.000123`
-- `mysql-bin.000124`
+- `mysql-bin.000123.gz`
+- `mysql-bin.000124.zst`
 
 And excludes names such as:
 
 - `mysql-bin.` because the suffix is empty
-- `mysql-bin.index` because the suffix is not numeric
-- `mysql-bin.000123.tmp` because the suffix is not digits only
+- `mysql-bin.gz` / `mysql-bin.zst` because there is no numeric suffix
+- `mysql-bin.index` / `mysql-bin.index.gz` because the suffix is not numeric
+- `mysql-bin.000123.tmp` / `mysql-bin.000123.tar.gz` / `mysql-bin.000123.gz.zst` because the suffix is not digits plus a single `.gz`/`.zst` extension
 - `relay-bin.000123` because the prefix does not match
 
 `--prefix relay-bin` does match relay logs (`relay-bin.000123`) the same way `mysql-bin` matches binary logs, and a `relay-log.index` works under `--index-file` — a relay log is a valid input while it exists, though the server purges relay files as soon as they are applied, so in practice they are only readable in transit or on a stopped replica.
@@ -70,9 +72,9 @@ Primary rule:
 
 This avoids lexical ordering mistakes such as placing `mysql-bin.10` before `mysql-bin.2`.
 
-Tie-break rule:
+Duplicate-sequence rule:
 
-- If two matched filenames produce the same parsed numeric value, BinlogViz falls back to filename lexical order.
+- If two matched files share the same numeric sequence value (for example `mysql-bin.000042` alongside `mysql-bin.000042.gz`, `mysql-bin.000042.gz` alongside `mysql-bin.000042.zst`, or `mysql-bin.42` alongside `mysql-bin.000042.gz`), discovery refuses with an `input` error (exit 4, `details.reason: "duplicate_sequence"`) naming both files instead of double-counting or silently dropping one copy. Remove or separate the duplicate, or pass explicit file paths or `--index-file`.
 
 The resolved paths are then passed to the analysis pipeline in that final order.
 

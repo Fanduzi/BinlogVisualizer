@@ -78,11 +78,13 @@ binlogviz workflow describe <plan.yaml> --format json
 
 ```bash
 binlogviz analyze mysql-bin.000123
-binlogviz analyze mysql-bin.000123 mysql-bin.000124
+binlogviz analyze mysql-bin.000123.gz mysql-bin.000124.zst
 cat mysql-bin.000123 | binlogviz analyze -
 ```
 
-`-` 从管道或其他不可 seek 的输入读取一份二进制 binlog。解析需要 seek，因此字节会先复制到临时文件，命令结束后删除。在终端上执行 `binlogviz analyze -`，或管道为空，会在解析前以 `Error:` 失败。命名管道路径同样处理。`mysqlbinlog` 的文本输出不是 binlog，会在魔数检查处失败。
+本地文件与 stdin 管道均支持原始 binlog 以及按魔数自动识别的 gzip（`.gz`，魔数 `0x1f 0x8b`）/ zstd（`.zst`，魔数 `0x28 0xb5 0x2f 0xfd`）压缩 binlog 归档，覆盖 `analyze`、`flashback`、`redo` 与 `workflow`。压缩输入会自动绕过 `mmap` Map-Reduce 分片并走有界流式解析器；损坏或截断的压缩流按 `corrupt` 退出 5（`details.reason: "corrupt_archive"`）。启用静态加密的 binlog（`binlog_encryption=ON`，文件头 `0xfd 'b' 'i' 'n'`，无论原始文件还是压缩归档内）无法离线解码，将以退出码 9（`unsupported`，`details.reason: "encrypted_binlog"`）失败并提示改用 `--host`、`--socket` 或 `--defaults-file` 从在线服务器读取。
+
+`-` 从管道或其他不可 seek 的输入读取一份二进制 binlog（原始、gzip 或 zstd）。解析需要 seek，因此字节会先复制到临时文件，命令结束后删除。在终端上执行 `binlogviz analyze -`，或管道为空，会在解析前以 `Error:` 失败。命名管道路径同样处理。`mysqlbinlog` 的文本输出不是 binlog，会在魔数检查处失败。
 
 ### Discovery 模式
 
@@ -186,7 +188,7 @@ binlogviz analyze --defaults-file ~/.binlogviz.my.cnf
 | `--exclude-gtids` | none | 在 include 之后排除匹配的完整事务组；exclude 优先。 |
 | `--thread-id` | none | 逗号分隔的 binlog 连接 id（`thread_id`）：只保留这些连接写入的事务组。该 id 是连接级的，服务端会复用——它不是应用身份。与其他选择条件按 AND 组合；没有 thread id 的事务组永远不匹配。 |
 | `--from-dir` | none | 从该目录自动发现 binlog 文件。必须与 `--prefix` 一起使用。 |
-| `--prefix` | none | 配合 `--from-dir` 使用的文件名前缀。必须与 `--from-dir` 一起使用。数字后缀前可省略 `.`；完整文件名只匹配该文件；单文件请直接传路径。 |
+| `--prefix` | none | 配合 `--from-dir` 使用的文件名前缀。必须与 `--from-dir` 一起使用。数字后缀前可省略 `.`，末尾支持可选的 `.gz` 或 `.zst` 归档后缀；同一序号冲突时以退出码 4 拒绝（`duplicate_sequence`）；完整文件名只匹配该文件；单文件请直接传路径。 |
 | `--index-file` | none | `--from-dir` 目录中的 binlog 索引清单（例如 `binlog.index`）。相对条目按目录解析，按列出顺序读取；每个条目都必须是 `--from-dir` 内已存在的文件——`..`、指向别处的绝对路径、目标逃逸的符号链接、清单自列、同一文件的第二种写法，全部拒绝而不是钳制或重复读取。与 `--prefix` 互斥。 |
 | `--host` | none | 从存活服务器读取 binlog 事件：`host` 或 `host:port`。传入该参数即选择远程输入模式。与 `--socket` 互斥。 |
 | `--port` | `3306` | 远程输入的服务器端口；依次采用 `--port`、`--defaults-file` 中的 `port`、`--host` 内携带的端口，最后使用 3306。与 `--socket`（以及从 `--defaults-file` 选中的 Unix 套接字）互斥。 |

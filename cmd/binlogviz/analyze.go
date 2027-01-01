@@ -434,7 +434,7 @@ func runAnalysisStreamingWithSnapshotDeps(
 
 	files, err := analyzeFilesFast(analysisInput{
 		paths: paths, opts: opts, parser: parser, normalize: normalize,
-		progress: progress, positions: positionValidator,
+		progress: progress, positions: positionValidator, pathAliases: pathAliases,
 		serial: sql.flashback != nil || sql.redo != nil || len(pathAliases) != 0,
 	}, newAnalyzer(opts))
 	if err != nil {
