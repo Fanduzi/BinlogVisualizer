@@ -13,12 +13,12 @@ import (
 	"time"
 
 	"binlogviz/internal/analyzer"
-	"binlogviz/internal/binlog"
 	"binlogviz/internal/clierr"
 	comparepkg "binlogviz/internal/compare"
 	"binlogviz/internal/i18n"
 	"binlogviz/internal/model"
 	"binlogviz/internal/report"
+	"binlogviz/internal/schemacatalog"
 	"binlogviz/internal/snapshot"
 	trendpkg "binlogviz/internal/trend"
 	"binlogviz/internal/version"
@@ -60,14 +60,28 @@ func executeResume(outputDir, snapshotDir string, rerunSelectors []string, stder
 	_, _ = fmt.Fprint(infoWriter(stderr), i18n.Tf("progress.workflowResuming", map[string]any{"Name": plan.Workflow.Name, "Attempt": resumePlan.UpdatedManifest.Attempt}))
 
 	// Build analyzer and report options from plan defaults
-	analyzerOpts := buildWorkflowAnalyzerOptions(plan)
-	reportOpts, err := buildWorkflowReportOptions(plan, loc)
+	schemaPath := mf.ResolvedSchemaFile
+	if schemaPath == "" {
+		schemaPath = plan.Defaults.Analyze.SchemaFile
+	}
+	catalog, absSchemaPath, err := loadWorkflowSchemaCatalog(schemaPath, plan.Defaults.Analyze.SchemaFileDB)
+	if err != nil {
+		return err
+	}
+	analyzerOpts, err := buildWorkflowAnalyzerOptions(plan)
+	if err != nil {
+		return err
+	}
+	reportOpts, err := buildWorkflowReportOptions(plan, loc, catalog)
 	if err != nil {
 		return err
 	}
 
 	// Initialize the updated manifest
 	newMf := resumePlan.UpdatedManifest
+	if newMf.ResolvedSchemaFile == "" && absSchemaPath != "" {
+		newMf.ResolvedSchemaFile = absSchemaPath
+	}
 	newMf.RunStartedAt = startedAt.Format(time.RFC3339)
 	newMf.RunID = workflow.NewRunID(startedAt) // each attempt is its own ledger run
 	newMf.Steps = []workflow.StepRecord{}
@@ -112,13 +126,30 @@ func executeResume(outputDir, snapshotDir string, rerunSelectors []string, stder
 		// Execute the step
 		switch planned.Kind {
 		case "analyze":
+			priorStep := findPriorStep(mf, "analyze", planned.Name)
 			overwriteSnapshot := workflow.AllowResumeSnapshotOverwrite(
-				outputDir, mf, findPriorStep(mf, "analyze", planned.Name),
+				outputDir, mf, priorStep,
 				effectiveSnapshotDir, planned.Name, ledger, ledgerErr == nil,
 			)
+			w := findWindow(plan, planned.Name)
+			effInput := workflow.EffectiveWindowInput(plan.Defaults.Input, w.Input)
+			windowPaths := inputFiles
+			if w.Input != nil {
+				if priorStep != nil && len(priorStep.ResolvedInputFiles) > 0 {
+					windowPaths = priorStep.ResolvedInputFiles
+				} else {
+					var rerr error
+					windowPaths, rerr = resolveWorkflowInputPaths(effInput)
+					if rerr != nil {
+						rec := workflow.StepRecord{Kind: "analyze", Name: w.Name, Status: "failed", Error: rerr.Error()}
+						newMf.Steps = append(newMf.Steps, rec)
+						return finalizeWorkflow(outputDir, &newMf, startedAt, stderr, rerr)
+					}
+				}
+			}
 			rec, _, reportInput, aerr := runWorkflowAnalyzeWindow(
-				inputFiles, analyzerOpts, reportOpts, plan,
-				findWindow(plan, planned.Name),
+				windowPaths, effInput, w.Input != nil, analyzerOpts, reportOpts, catalog, plan,
+				w,
 				outputDir, effectiveSnapshotDir, stderr,
 				overwriteSnapshot,
 			)
@@ -231,20 +262,29 @@ func executeWorkflow(plan workflow.Plan, outputDir, snapshotDir, planPath string
 		Steps:               []workflow.StepRecord{},
 	}
 
-	// Resolve input paths via discovery mode and persist absolute paths for cwd-independent resume.
-	paths, err := discoverBinlogPaths(plan.Defaults.Input.FromDir, plan.Defaults.Input.Prefix)
-	if err != nil {
-		return finalizeWorkflow(outputDir, &mf, startedAt, stderr, clierr.Errorf(clierr.KindInput, "discover binlog files: %w", err))
+	// Resolve shared input paths when defaults.input selects files, and persist
+	// absolute paths for cwd-independent resume.
+	var defaultPaths []string
+	if plan.Defaults.Input.Prefix != "" || plan.Defaults.Input.IndexFile != "" {
+		defaultPaths, err = resolveWorkflowInputPaths(plan.Defaults.Input)
+		if err != nil {
+			return finalizeWorkflow(outputDir, &mf, startedAt, stderr, err)
+		}
+		mf.ResolvedInputFiles = defaultPaths
 	}
-	paths, err = resolveAbsolutePaths(paths)
+
+	catalog, absSchemaPath, err := loadWorkflowSchemaCatalog(plan.Defaults.Analyze.SchemaFile, plan.Defaults.Analyze.SchemaFileDB)
 	if err != nil {
-		return finalizeWorkflow(outputDir, &mf, startedAt, stderr, clierr.Errorf(clierr.KindInput, "resolve binlog files: %w", err))
+		return finalizeWorkflow(outputDir, &mf, startedAt, stderr, err)
 	}
-	mf.ResolvedInputFiles = paths
+	mf.ResolvedSchemaFile = absSchemaPath
 
 	// Build analyzer options from plan defaults
-	analyzerOpts := buildWorkflowAnalyzerOptions(plan)
-	reportOpts, err := buildWorkflowReportOptions(plan, loc)
+	analyzerOpts, err := buildWorkflowAnalyzerOptions(plan)
+	if err != nil {
+		return finalizeWorkflow(outputDir, &mf, startedAt, stderr, err)
+	}
+	reportOpts, err := buildWorkflowReportOptions(plan, loc, catalog)
 	if err != nil {
 		return finalizeWorkflow(outputDir, &mf, startedAt, stderr, err)
 	}
@@ -253,8 +293,21 @@ func executeWorkflow(plan workflow.Plan, outputDir, snapshotDir, planPath string
 	windowReports := make(map[string]comparepkg.InputReport, len(plan.Windows))
 	for _, w := range plan.Windows {
 		_, _ = fmt.Fprintf(infoWriter(stderr), "  analyze %q\n", w.Name)
+		effInput := workflow.EffectiveWindowInput(plan.Defaults.Input, w.Input)
+		windowPaths := defaultPaths
+		if w.Input != nil {
+			windowPaths, err = resolveWorkflowInputPaths(effInput)
+			if err != nil {
+				rec := workflow.StepRecord{Kind: "analyze", Name: w.Name, Status: "failed", Error: err.Error()}
+				mf.Steps = append(mf.Steps, rec)
+				return finalizeWorkflow(outputDir, &mf, startedAt, stderr, err)
+			}
+			if len(defaultPaths) == 0 {
+				mf.ResolvedInputFiles = appendUniquePaths(mf.ResolvedInputFiles, windowPaths)
+			}
+		}
 		rec, _, reportInput, aerr := runWorkflowAnalyzeWindow(
-			paths, analyzerOpts, reportOpts, plan, w, outputDir, effectiveSnapshotDir, stderr,
+			windowPaths, effInput, w.Input != nil, analyzerOpts, reportOpts, catalog, plan, w, outputDir, effectiveSnapshotDir, stderr,
 			false, // do not overwrite snapshots on fresh run
 		)
 		mf.Steps = append(mf.Steps, rec)
@@ -352,8 +405,11 @@ func writeWorkflowIndex(outputDir string, manifest workflow.Manifest) error {
 
 func runWorkflowAnalyzeWindow(
 	paths []string,
+	effInput workflow.InputDefaults,
+	hasWindowInput bool,
 	analyzerOpts analyzer.Options,
 	reportOpts report.Options,
+	catalog *schemacatalog.Catalog,
 	plan workflow.Plan,
 	w workflow.Window,
 	outputDir string,
@@ -365,10 +421,14 @@ func runWorkflowAnalyzeWindow(
 		Kind: "analyze",
 		Name: w.Name,
 	}
+	if hasWindowInput {
+		rec.ResolvedInputFiles = append([]string(nil), paths...)
+	}
 
 	windowOpts := analyzerOpts
 	windowOpts.Start = &w.Start
 	windowOpts.End = &w.End
+	windowOpts.WorkloadID = workflow.EffectiveWindowWorkloadID(plan, w)
 
 	snapshotMeta := &model.Snapshot{
 		Name:             w.Name,
@@ -378,17 +438,24 @@ func runWorkflowAnalyzeWindow(
 		InputMode:        "discovery",
 		Input: model.SnapshotInput{
 			Files:   append([]string(nil), paths...),
-			FromDir: plan.Defaults.Input.FromDir,
-			Prefix:  plan.Defaults.Input.Prefix,
+			FromDir: effInput.FromDir,
+			Prefix:  effInput.Prefix,
 		},
 		Window: model.SnapshotWindow{
 			StartTime: w.Start,
 			EndTime:   w.End,
 		},
+		Filters: model.SnapshotFilters{
+			IncludeSchemas: append([]string(nil), windowOpts.IncludeSchemas...),
+			ExcludeSchemas: append([]string(nil), windowOpts.ExcludeSchemas...),
+			IncludeTables:  append([]string(nil), windowOpts.IncludeTables...),
+			ExcludeTables:  append([]string(nil), windowOpts.ExcludeTables...),
+			IncludeDML:     append([]string(nil), windowOpts.IncludeDML...),
+		},
 	}
 
 	// Execute analysis pipeline to get result directly
-	result, err := runAnalyzeToResult(paths, windowOpts, stderr)
+	result, err := runWorkflowAnalyzePipeline(paths, windowOpts, catalog, stderr)
 	if err != nil {
 		rec.Status = "failed"
 		rec.Error = err.Error()
@@ -457,57 +524,6 @@ func runWorkflowAnalyzeWindow(
 	}
 
 	return rec, artifact, reportInput, nil
-}
-
-// runAnalyzeToResult runs the analysis pipeline and returns the raw result without rendering.
-func runAnalyzeToResult(paths []string, opts analyzer.Options, stderr io.Writer) (*model.AnalysisResult, error) {
-	progress, err := newAggregateProgress(paths, stderr)
-	if err != nil {
-		return nil, clierr.Errorf(clierr.KindError, "build parse progress: %w", err)
-	}
-
-	a := analyzer.New(opts)
-
-	parser := binlog.NewParser()
-	handler := func(raw binlog.RawEvent) error {
-		normalized, err := binlog.NormalizeRawEvent(raw)
-		if err != nil {
-			return clierr.Errorf(clierr.KindError, "normalize at position %d: %w", raw.Position, err)
-		}
-		if normalized == nil {
-			return nil
-		}
-		if err := a.Consume(*normalized); err != nil {
-			return clierr.Errorf(clierr.KindError, "consume: %w", err)
-		}
-		return nil
-	}
-
-	if pp, ok := parser.(binlog.ProgressParser); ok {
-		if err := pp.ParseFilesWithProgress(paths, func(p binlog.ParseProgress) {
-			progress.Advance(p)
-		}, handler); err != nil {
-			return nil, clierr.Errorf(clierr.KindCorrupt, "parse: %w", err)
-		}
-		for i := range paths {
-			progress.FinishFile(i)
-		}
-	} else {
-		if err := parser.ParseFiles(paths, handler); err != nil {
-			return nil, clierr.Errorf(clierr.KindCorrupt, "parse: %w", err)
-		}
-	}
-	progress.FinishParse()
-	progress.Finalizing()
-
-	result, err := a.Finalize()
-	if err != nil {
-		if spill := asSpill(err); spill != nil {
-			return nil, spill
-		}
-		return nil, clierr.Errorf(clierr.KindError, "finalize: %w", err)
-	}
-	return result, nil
 }
 
 func runWorkflowCompareJob(
@@ -636,57 +652,6 @@ func runWorkflowTrendJob(
 	rec.Status = "success"
 	rec.Execution = "executed"
 	return rec, nil
-}
-
-func buildWorkflowAnalyzerOptions(plan workflow.Plan) analyzer.Options {
-	opts := analyzer.DefaultOptions()
-
-	da := plan.Defaults.Analyze
-	if da.TopTables != 0 {
-		opts.TopTables = da.TopTables
-	}
-	if da.TopTransactions != 0 {
-		opts.TopTransactions = da.TopTransactions
-	}
-	if da.TopMinutes != 0 {
-		opts.TopMinutes = da.TopMinutes
-	}
-	opts.DetectSpikes = da.DetectSpikes
-	if da.LargeTrxRows != 0 {
-		opts.LargeTxnRows = da.LargeTrxRows
-	}
-	if da.LargeTrxDuration != "" {
-		if d, err := time.ParseDuration(da.LargeTrxDuration); err == nil {
-			opts.LargeTxnDuration = d
-		}
-	}
-	if da.SpikeWindow != 0 {
-		opts.SpikeWindow = da.SpikeWindow
-	}
-	if da.SpikeFactor != 0 {
-		opts.SpikeFactor = da.SpikeFactor
-	}
-	if da.SpikeMinRows != 0 {
-		opts.SpikeMinRows = da.SpikeMinRows
-	}
-	opts.IncludeSchemas = da.IncludeSchemas
-	opts.ExcludeSchemas = da.ExcludeSchemas
-	opts.IncludeTables = da.IncludeTables
-	opts.ExcludeTables = da.ExcludeTables
-
-	return opts
-}
-
-func buildWorkflowReportOptions(plan workflow.Plan, loc *time.Location) (report.Options, error) {
-	mode := report.SQLContextSummary
-	if da := plan.Defaults.Analyze; da.SQLContext != "" {
-		var err error
-		mode, err = report.ParseSQLContextMode(da.SQLContext)
-		if err != nil {
-			return report.Options{}, err
-		}
-	}
-	return report.Options{SQLContextMode: mode, Display: loc}, nil
 }
 
 // workflowManifestFromJSON is a test helper to parse a manifest JSON file.

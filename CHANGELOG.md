@@ -6,6 +6,9 @@ This file records user-visible changes for tagged releases.
 
 - Removed the legacy DuckDB temporary detail store (`internal/detailstore`, `github.com/marcboeker/go-duckdb`, and its transitive CGO dependencies). `--detail-store none` remains accepted as a transition no-op, while `--detail-store duckdb` now exits `3` (`usage`) with migration guidance to the default bounded streaming and spill engine.
 - Switched all repository builds, CI verification, `.goreleaser.yml`, `Dockerfile` (`gcr.io/distroless/static-debian12:nonroot`), and `.github/workflows/release.yml` to pure Go (`CGO_ENABLED=0`), replacing `manylinux2014` CGO cross-containers with static Linux binaries while preserving release archive names, checksums, Homebrew cask sync, and multi-arch GHCR container publishing.
+- Connected `workflow run` and `workflow resume` local-file analysis windows to the parallel Map-Reduce engine (preserving ordered streaming fallback for ineligible inputs) and aligned workflow analyze artifacts with `analyze` format/file-coverage diagnostics.
+- Extended `workflow` `plan.yaml` with `workload_id` (default and per-window override, enabling `comparable` verdicts in workflow-generated `compare` and `trend` reports), `index_file` (default and per-window input override), `schema_file`/`schema_file_db`, `dml`, `thread_id`, `include_gtids`/`exclude_gtids`, and `top_threads`/`top_rows`/`top_fingerprints`, plus additive `workload_id` fields in `workflow describe` and its published JSON Schema.
+- Completed ADR 0026 Statement Fingerprints rendering in `--format markdown` and `--format html` reports (respecting `--top-fingerprints`, `--sql-context off`, overflow reporting, escaping/XSS safety, and EN/`zh-CN` localization) and added concise copyable follow-up CLI hints (`analyze` / `flashback --plan`) in HTML reports for local binlog inputs.
 
 ## v0.48.1
 

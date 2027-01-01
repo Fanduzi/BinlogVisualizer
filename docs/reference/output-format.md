@@ -568,7 +568,7 @@ Named snapshots persist this complete report-v3 payload. Snapshot/compare reader
 
 ### `statement_fingerprints`
 
-`statement_fingerprints` is always present as an array. It is the `Rows_query` statement-shape ranking behind Statement Fingerprints, limited by `--top` or `--top-fingerprints` the same way as the text section; `statement_fingerprints_listed` and `statement_fingerprints_omitted` count that limit. `statement_fingerprints_overflow` is present when the 8192-group tracker cap dropped occurrences. Aggregation covers the whole selected workload — including transactions not listed under `transactions` — and respects the same filters. The array is empty when the binlog carried no `Rows_query` text; `sql_context.available` distinguishes that case from an empty workload. Entries are ranked by rows, then statements, then fingerprint text.
+`statement_fingerprints` is always present as an array. It is the `Rows_query` statement-shape ranking behind Statement Fingerprints, limited by `--top` or `--top-fingerprints` the same way as the text, Markdown, and HTML sections; `statement_fingerprints_listed` and `statement_fingerprints_omitted` count that limit. `statement_fingerprints_overflow` is present when the 8192-group tracker cap dropped occurrences. Aggregation covers the whole selected workload — including transactions not listed under `transactions` — and respects the same filters. The array is empty when the binlog carried no `Rows_query` text; `sql_context.available` distinguishes that case from an empty workload. Entries are ranked by rows, then statements, then fingerprint text.
 
 | Field | Type | Required | Notes |
 |------|------|----------|------|

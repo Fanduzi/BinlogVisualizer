@@ -164,7 +164,7 @@ func TestRunAnalysisStreamsEventsDirectlyIntoAnalyzer(t *testing.T) {
 	}
 
 	_, err := captureStdoutRun(t, func() error {
-		return runAnalysisStreamingWithSnapshotDeps([]string{"dummy.binlog"}, analyzer.Options{}, report.Options{}, "text", mock, binlog.NormalizeRawEvent, func(opts analyzer.Options) commandAnalyzer {
+		return runAnalysisStreamingWithSnapshotDeps([]string{"dummy.binlog"}, analyzer.Options{}, report.Options{}, "text", mock, testNormalizeRawEvent, func(opts analyzer.Options) commandAnalyzer {
 			return fakeAnalyzer
 		}, nil, model.FileCoverage{}, "", "", outputDestination{}, nil, sqlOutput{})
 	})
@@ -346,7 +346,7 @@ func TestRunAnalysisPropagatesAnalyzerConsumeError(t *testing.T) {
 	wantErr := errors.New("consume boom")
 	err := runAnalysisStreamingWithSnapshotDeps([]string{"dummy.binlog"}, analyzer.Options{}, report.Options{}, "text", &mockParser{
 		events: []binlog.RawEvent{{Timestamp: time.Now(), EventType: "WRITE_ROWS", Schema: "shop", Table: "orders", RowCount: 1}},
-	}, binlog.NormalizeRawEvent, func(opts analyzer.Options) commandAnalyzer {
+	}, testNormalizeRawEvent, func(opts analyzer.Options) commandAnalyzer {
 		return &fakeStreamingAnalyzer{consumeErr: wantErr}
 	}, nil, model.FileCoverage{}, "", "", outputDestination{}, nil, sqlOutput{})
 	if err == nil {
@@ -363,7 +363,7 @@ func TestRunAnalysisPropagatesAnalyzerFinalizeError(t *testing.T) {
 	wantErr := errors.New("finalize boom")
 	err := runAnalysisStreamingWithSnapshotDeps([]string{"dummy.binlog"}, analyzer.Options{}, report.Options{}, "text", &mockParser{
 		events: []binlog.RawEvent{{Timestamp: time.Now(), EventType: "WRITE_ROWS", Schema: "shop", Table: "orders", RowCount: 1}},
-	}, binlog.NormalizeRawEvent, func(opts analyzer.Options) commandAnalyzer {
+	}, testNormalizeRawEvent, func(opts analyzer.Options) commandAnalyzer {
 		return &fakeStreamingAnalyzer{finalizeErr: wantErr}
 	}, nil, model.FileCoverage{}, "", "", outputDestination{}, nil, sqlOutput{})
 	if err == nil {

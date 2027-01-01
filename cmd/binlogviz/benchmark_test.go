@@ -48,7 +48,7 @@ func BenchmarkParserRealFixtureParseAndNormalize(b *testing.B) {
 		count := 0
 		if err := parser.ParseFiles([]string{fixture}, func(raw binlog.RawEvent) error {
 			var normalized model.NormalizedEvent
-			ok, err := binlog.NormalizeRawEventInto(raw, &normalized)
+			ok, err := testNormalizeRawEventInto(raw, &normalized)
 			if err != nil {
 				return err
 			}
@@ -212,7 +212,7 @@ func benchmarkStreamingPipeline(b *testing.B, paths []string, parser binlog.Pars
 		a := analyzer.New(opts)
 		if err := parser.ParseFiles(paths, func(raw binlog.RawEvent) error {
 			var normalized model.NormalizedEvent
-			ok, err := binlog.NormalizeRawEventInto(raw, &normalized)
+			ok, err := testNormalizeRawEventInto(raw, &normalized)
 			if err != nil {
 				return err
 			}
@@ -236,7 +236,7 @@ func benchmarkAnalysisResult(b *testing.B, raw []binlog.RawEvent) model.Analysis
 	a := analyzer.New(analyzer.DefaultOptions())
 	for _, ev := range raw {
 		var normalized model.NormalizedEvent
-		ok, err := binlog.NormalizeRawEventInto(ev, &normalized)
+		ok, err := testNormalizeRawEventInto(ev, &normalized)
 		if err != nil {
 			b.Fatalf("NormalizeRawEventInto: %v", err)
 		}

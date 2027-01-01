@@ -13,7 +13,7 @@ import (
 )
 
 func TestNormalizeGTIDKeepsCommitTimestamps(t *testing.T) {
-	ev, err := NormalizeRawEvent(RawEvent{
+	ev, err := testNormalizeRawEvent(RawEvent{
 		EventType:                kindGTID,
 		GTID:                     "24bc7852-9cb7-11ee-8089-0242ac120002:7",
 		OriginalCommitTimestamp:  11,
@@ -25,14 +25,14 @@ func TestNormalizeGTIDKeepsCommitTimestamps(t *testing.T) {
 	if ev.EventType != "GTID" || ev.OriginalCommitUs != 11 || ev.ImmediateCommitUs != 19 {
 		t.Fatalf("event=%+v", ev)
 	}
-	absent, err := NormalizeRawEvent(RawEvent{EventType: kindGTID, GTID: "24bc7852-9cb7-11ee-8089-0242ac120002:8"})
+	absent, err := testNormalizeRawEvent(RawEvent{EventType: kindGTID, GTID: "24bc7852-9cb7-11ee-8089-0242ac120002:8"})
 	if err != nil || absent == nil || absent.OriginalCommitUs != 0 || absent.ImmediateCommitUs != 0 {
 		t.Fatalf("absent timestamps=%+v err=%v", absent, err)
 	}
 }
 
 func TestNormalizeWriteRowsEvent(t *testing.T) {
-	ev, err := NormalizeRawEvent(RawEvent{
+	ev, err := testNormalizeRawEvent(RawEvent{
 		EventType: "WRITE_ROWS",
 		Schema:    "shop",
 		Table:     "orders",
@@ -48,7 +48,7 @@ func TestNormalizeWriteRowsEvent(t *testing.T) {
 
 func TestNormalizeUpdateRowsEventCorrectsRowCount(t *testing.T) {
 	// UPDATE_ROWS already has correct RowCount from parser (rows/2)
-	ev, err := NormalizeRawEvent(RawEvent{
+	ev, err := testNormalizeRawEvent(RawEvent{
 		EventType: "UPDATE_ROWS",
 		Schema:    "shop",
 		Table:     "orders",
@@ -63,7 +63,7 @@ func TestNormalizeUpdateRowsEventCorrectsRowCount(t *testing.T) {
 }
 
 func TestNormalizePartialUpdateRowsAsUpdate(t *testing.T) {
-	ev, err := NormalizeRawEvent(RawEvent{EventType: canonicalEventType(replication.PARTIAL_UPDATE_ROWS_EVENT), RowCount: 2})
+	ev, err := testNormalizeRawEvent(RawEvent{EventType: canonicalEventType(replication.PARTIAL_UPDATE_ROWS_EVENT), RowCount: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +73,7 @@ func TestNormalizePartialUpdateRowsAsUpdate(t *testing.T) {
 }
 
 func TestNormalizeDeleteRowsEvent(t *testing.T) {
-	ev, err := NormalizeRawEvent(RawEvent{
+	ev, err := testNormalizeRawEvent(RawEvent{
 		EventType: "DELETE_ROWS",
 		Schema:    "shop",
 		Table:     "orders",
@@ -89,7 +89,7 @@ func TestNormalizeDeleteRowsEvent(t *testing.T) {
 
 func TestNormalizeQueryBeginEvent(t *testing.T) {
 	ts := time.Date(2026, 3, 9, 10, 0, 0, 0, time.UTC)
-	ev, err := NormalizeRawEvent(RawEvent{
+	ev, err := testNormalizeRawEvent(RawEvent{
 		Timestamp: ts,
 		EventType: "QUERY",
 		Query:     "BEGIN",
@@ -104,7 +104,7 @@ func TestNormalizeQueryBeginEvent(t *testing.T) {
 
 func TestNormalizeQueryCommitEvent(t *testing.T) {
 	ts := time.Date(2026, 3, 9, 10, 0, 0, 0, time.UTC)
-	ev, err := NormalizeRawEvent(RawEvent{
+	ev, err := testNormalizeRawEvent(RawEvent{
 		Timestamp: ts,
 		EventType: "QUERY",
 		Query:     "COMMIT",
@@ -120,7 +120,7 @@ func TestNormalizeQueryCommitEvent(t *testing.T) {
 func TestNormalizePlainRollback(t *testing.T) {
 	for _, query := range []string{"ROLLBACK", "rollback", "ROLLBACK WORK", "ROLLBACK;"} {
 		t.Run(query, func(t *testing.T) {
-			ev, err := NormalizeRawEvent(RawEvent{EventType: "QUERY", Query: query})
+			ev, err := testNormalizeRawEvent(RawEvent{EventType: "QUERY", Query: query})
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -130,7 +130,7 @@ func TestNormalizePlainRollback(t *testing.T) {
 		})
 	}
 
-	ev, err := NormalizeRawEvent(RawEvent{EventType: "QUERY", Query: "ROLLBACK TO SAVEPOINT s1"})
+	ev, err := testNormalizeRawEvent(RawEvent{EventType: "QUERY", Query: "ROLLBACK TO SAVEPOINT s1"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -155,7 +155,7 @@ func TestIsIgnoredQueryEvent(t *testing.T) {
 	if IsIgnoredQueryEvent(RawEvent{EventType: "GTID", Query: "SET timestamp=1710000000"}) {
 		t.Fatal("non-QUERY events are not Ignored QUERY events")
 	}
-	ev, err := NormalizeRawEvent(RawEvent{EventType: "QUERY", Query: "SET PASSWORD FOR 'm2'@'%' = PASSWORD('a1')"})
+	ev, err := testNormalizeRawEvent(RawEvent{EventType: "QUERY", Query: "SET PASSWORD FOR 'm2'@'%' = PASSWORD('a1')"})
 	if err != nil || ev == nil || ev.EventType != "DDL" {
 		t.Fatalf("SET PASSWORD must be DDL, err=%v ev=%+v", err, ev)
 	}
@@ -176,7 +176,7 @@ func TestNormalizeMariaDBXAQueries(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.eventType, func(t *testing.T) {
-			ev, err := NormalizeRawEvent(RawEvent{EventType: "QUERY", Query: tt.query})
+			ev, err := testNormalizeRawEvent(RawEvent{EventType: "QUERY", Query: tt.query})
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -192,7 +192,7 @@ func TestNormalizeMariaDBXAQueries(t *testing.T) {
 
 func TestNormalizeMariaDBXAPrepareLogEvent(t *testing.T) {
 	for _, onePhase := range []bool{false, true} {
-		ev, err := NormalizeRawEvent(RawEvent{EventType: "XA_PREPARE", XAXID: "X'7869642d3633',X'',1", XAOnePhase: onePhase})
+		ev, err := testNormalizeRawEvent(RawEvent{EventType: "XA_PREPARE", XAXID: "X'7869642d3633',X'',1", XAOnePhase: onePhase})
 		if err != nil || ev == nil || ev.EventType != "XA_PREPARE" || ev.XAOnePhase != onePhase {
 			t.Fatalf("onePhase=%v: got ev=%+v err=%v", onePhase, ev, err)
 		}
@@ -201,7 +201,7 @@ func TestNormalizeMariaDBXAPrepareLogEvent(t *testing.T) {
 
 func TestNormalizeXIDEvent(t *testing.T) {
 	ts := time.Date(2026, 3, 9, 10, 0, 0, 0, time.UTC)
-	ev, err := NormalizeRawEvent(RawEvent{
+	ev, err := testNormalizeRawEvent(RawEvent{
 		Timestamp: ts,
 		EventType: "XID",
 	})
@@ -215,7 +215,7 @@ func TestNormalizeXIDEvent(t *testing.T) {
 
 func TestNormalizeTableMapEvent(t *testing.T) {
 	ts := time.Date(2026, 3, 9, 10, 0, 0, 0, time.UTC)
-	ev, err := NormalizeRawEvent(RawEvent{
+	ev, err := testNormalizeRawEvent(RawEvent{
 		Timestamp: ts,
 		EventType: "TABLE_MAP",
 		Schema:    "shop",
@@ -230,7 +230,7 @@ func TestNormalizeTableMapEvent(t *testing.T) {
 }
 
 func TestNormalizeSkipUnsupportedEvent(t *testing.T) {
-	ev, err := NormalizeRawEvent(RawEvent{
+	ev, err := testNormalizeRawEvent(RawEvent{
 		EventType: "FORMAT_DESCRIPTION",
 	})
 	if err != nil {
@@ -242,7 +242,7 @@ func TestNormalizeSkipUnsupportedEvent(t *testing.T) {
 }
 
 func TestNormalizeSkipEmptyEventType(t *testing.T) {
-	ev, err := NormalizeRawEvent(RawEvent{})
+	ev, err := testNormalizeRawEvent(RawEvent{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -253,7 +253,7 @@ func TestNormalizeSkipEmptyEventType(t *testing.T) {
 
 func TestNormalizeRawEventIntoSkipsEmptyEventType(t *testing.T) {
 	var dst model.NormalizedEvent
-	ok, err := NormalizeRawEventInto(RawEvent{}, &dst)
+	ok, err := testNormalizeRawEventInto(RawEvent{}, &dst)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -270,7 +270,7 @@ func TestNormalizeRawEventIntoResetsReusableDestination(t *testing.T) {
 		QueryTruncated: true,
 	}
 
-	ok, err := NormalizeRawEventInto(RawEvent{
+	ok, err := testNormalizeRawEventInto(RawEvent{
 		EventType: "WRITE_ROWS",
 		Schema:    "shop",
 		Table:     "orders",
@@ -292,7 +292,7 @@ func TestNormalizeRawEventIntoResetsReusableDestination(t *testing.T) {
 
 func TestNormalizeRawEventPreservesBinlogMetadata(t *testing.T) {
 	ts := time.Date(2026, 3, 15, 14, 10, 26, 0, time.UTC)
-	ev, err := NormalizeRawEvent(RawEvent{
+	ev, err := testNormalizeRawEvent(RawEvent{
 		Timestamp:     ts,
 		EventType:     "WRITE_ROWS",
 		Schema:        "shop",
@@ -324,7 +324,7 @@ func TestNormalizeRawEventPreservesBinlogMetadata(t *testing.T) {
 }
 
 func TestNormalizeRawEventPreservesTransactionProvenance(t *testing.T) {
-	ev, err := NormalizeRawEvent(RawEvent{
+	ev, err := testNormalizeRawEvent(RawEvent{
 		EventType:     "GTID",
 		ServerID:      7,
 		ServerVersion: "11.8.3-MariaDB-log",
@@ -350,7 +350,7 @@ func TestNormalizeRawEventPreservesTransactionProvenance(t *testing.T) {
 
 func TestNormalizeQueryEventBegin(t *testing.T) {
 	ts := time.Date(2026, 3, 9, 10, 0, 0, 0, time.UTC)
-	ev, err := NormalizeRawEvent(RawEvent{
+	ev, err := testNormalizeRawEvent(RawEvent{
 		Timestamp: ts,
 		EventType: "QUERY",
 		Query:     "BEGIN",
@@ -369,7 +369,7 @@ func TestNormalizeQueryEventBegin(t *testing.T) {
 
 func TestNormalizeQueryEventCommit(t *testing.T) {
 	ts := time.Date(2026, 3, 9, 10, 0, 0, 0, time.UTC)
-	ev, err := NormalizeRawEvent(RawEvent{
+	ev, err := testNormalizeRawEvent(RawEvent{
 		Timestamp: ts,
 		EventType: "QUERY",
 		Query:     "COMMIT",
@@ -384,7 +384,7 @@ func TestNormalizeQueryEventCommit(t *testing.T) {
 
 func TestNormalizeXIDEventCamelCase(t *testing.T) {
 	ts := time.Date(2026, 3, 9, 10, 0, 0, 0, time.UTC)
-	ev, err := NormalizeRawEvent(RawEvent{
+	ev, err := testNormalizeRawEvent(RawEvent{
 		Timestamp: ts,
 		EventType: "XID",
 	})
@@ -398,7 +398,7 @@ func TestNormalizeXIDEventCamelCase(t *testing.T) {
 
 func TestNormalizeTableMapEventCamelCase(t *testing.T) {
 	ts := time.Date(2026, 3, 9, 10, 0, 0, 0, time.UTC)
-	ev, err := NormalizeRawEvent(RawEvent{
+	ev, err := testNormalizeRawEvent(RawEvent{
 		Timestamp: ts,
 		EventType: "TABLE_MAP",
 		Schema:    "testdb",
@@ -413,7 +413,7 @@ func TestNormalizeTableMapEventCamelCase(t *testing.T) {
 }
 
 func TestNormalizeWriteRowsEventV2(t *testing.T) {
-	ev, err := NormalizeRawEvent(RawEvent{
+	ev, err := testNormalizeRawEvent(RawEvent{
 		EventType: "WRITE_ROWS",
 		Schema:    "testdb",
 		Table:     "users",
@@ -428,7 +428,7 @@ func TestNormalizeWriteRowsEventV2(t *testing.T) {
 }
 
 func TestNormalizeUpdateRowsEventV2(t *testing.T) {
-	ev, err := NormalizeRawEvent(RawEvent{
+	ev, err := testNormalizeRawEvent(RawEvent{
 		EventType: "UPDATE_ROWS",
 		Schema:    "testdb",
 		Table:     "users",
@@ -443,7 +443,7 @@ func TestNormalizeUpdateRowsEventV2(t *testing.T) {
 }
 
 func TestNormalizeDeleteRowsEventV2(t *testing.T) {
-	ev, err := NormalizeRawEvent(RawEvent{
+	ev, err := testNormalizeRawEvent(RawEvent{
 		EventType: "DELETE_ROWS",
 		Schema:    "testdb",
 		Table:     "users",
@@ -462,7 +462,7 @@ func TestNormalizeDeleteRowsEventV2(t *testing.T) {
 func TestNormalizeRowsQueryEvent(t *testing.T) {
 	ts := time.Date(2026, 3, 15, 10, 0, 0, 0, time.UTC)
 	sql := "INSERT INTO users (id, name) VALUES (1, 'Alice')"
-	ev, err := NormalizeRawEvent(RawEvent{
+	ev, err := testNormalizeRawEvent(RawEvent{
 		Timestamp: ts,
 		EventType: "ROWS_QUERY",
 		QuerySQL:  sql,
@@ -485,7 +485,7 @@ func TestNormalizeRowsQueryEvent(t *testing.T) {
 }
 
 func TestNormalizeRejectsLegacyGoMysqlTypeNames(t *testing.T) {
-	ev, err := NormalizeRawEvent(RawEvent{EventType: "QueryEvent", Query: "BEGIN"})
+	ev, err := testNormalizeRawEvent(RawEvent{EventType: "QueryEvent", Query: "BEGIN"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -496,7 +496,7 @@ func TestNormalizeRejectsLegacyGoMysqlTypeNames(t *testing.T) {
 
 func TestNormalizeMariaDBLoadDataAnnotation(t *testing.T) {
 	query := "LOAD DATA INFILE '/tmp/slow.csv' INTO TABLE dogfood_cut.slow"
-	ev, err := NormalizeRawEvent(RawEvent{
+	ev, err := testNormalizeRawEvent(RawEvent{
 		EventType: "ROWS_QUERY",
 		QuerySQL:  query,
 	})
@@ -513,7 +513,7 @@ func TestNormalizeMariaDBLoadDataAnnotation(t *testing.T) {
 
 func TestNormalizeQueryEventLoadDataUsesRowsQueryPipeline(t *testing.T) {
 	query := "  LOAD DATA INFILE '/tmp/slow.csv' INTO TABLE dogfood_cut.slow  "
-	ev, err := NormalizeRawEvent(RawEvent{
+	ev, err := testNormalizeRawEvent(RawEvent{
 		EventType: "QUERY",
 		Query:     query,
 		ThreadID:  1875,
@@ -531,7 +531,7 @@ func TestNormalizeQueryEventLoadDataUsesRowsQueryPipeline(t *testing.T) {
 
 func TestNormalizeRowsQueryEventCamelCase(t *testing.T) {
 	ts := time.Date(2026, 3, 15, 10, 0, 0, 0, time.UTC)
-	ev, err := NormalizeRawEvent(RawEvent{
+	ev, err := testNormalizeRawEvent(RawEvent{
 		Timestamp: ts,
 		EventType: "ROWS_QUERY",
 		QuerySQL:  "UPDATE products SET price = 99.99 WHERE id = 42",
@@ -545,7 +545,7 @@ func TestNormalizeRowsQueryEventCamelCase(t *testing.T) {
 }
 
 func TestNormalizeRowsQueryEventEmptySQL(t *testing.T) {
-	ev, err := NormalizeRawEvent(RawEvent{
+	ev, err := testNormalizeRawEvent(RawEvent{
 		EventType: "ROWS_QUERY",
 		QuerySQL:  "",
 	})
@@ -568,7 +568,7 @@ func TestNormalizeRowsQueryEventTruncation(t *testing.T) {
 		t.Fatalf("test SQL not long enough: %d bytes", originalBytes)
 	}
 
-	ev, err := NormalizeRawEvent(RawEvent{
+	ev, err := testNormalizeRawEvent(RawEvent{
 		EventType: "ROWS_QUERY",
 		QuerySQL:  longSQL,
 	})
@@ -597,7 +597,7 @@ func TestNormalizeRowsQueryEventTruncationUTF8Boundary(t *testing.T) {
 	prefix := strings.Repeat("a", model.MaxStoredSQLBytes-1)
 	longSQL := prefix + "界suffix"
 
-	ev, err := NormalizeRawEvent(RawEvent{
+	ev, err := testNormalizeRawEvent(RawEvent{
 		EventType: "ROWS_QUERY",
 		QuerySQL:  longSQL,
 	})
@@ -616,7 +616,7 @@ func TestNormalizeRowsQueryEventTruncationUTF8Boundary(t *testing.T) {
 }
 
 func TestNormalizeQueryDDLCreateTableAndDatabase(t *testing.T) {
-	createTable, err := NormalizeRawEvent(RawEvent{
+	createTable, err := testNormalizeRawEvent(RawEvent{
 		EventType:     "QUERY",
 		Schema:        "testdb",
 		Query:         "CREATE TABLE users (\n  id INT PRIMARY KEY,\n  name VARCHAR(100)\n)",
@@ -645,7 +645,7 @@ func TestNormalizeQueryDDLCreateTableAndDatabase(t *testing.T) {
 		t.Fatalf("expected schema/positions preserved, got %+v", createTable)
 	}
 
-	createDB, err := NormalizeRawEvent(RawEvent{
+	createDB, err := testNormalizeRawEvent(RawEvent{
 		EventType: "QUERY",
 		Query:     "CREATE DATABASE IF NOT EXISTS dogfood",
 	})
@@ -658,7 +658,7 @@ func TestNormalizeQueryDDLCreateTableAndDatabase(t *testing.T) {
 }
 
 func TestNormalizeQueryDDLGrantAndCreateUser(t *testing.T) {
-	grant, err := NormalizeRawEvent(RawEvent{
+	grant, err := testNormalizeRawEvent(RawEvent{
 		EventType: "QUERY",
 		Query:     "GRANT REPLICATION SLAVE ON *.* TO 'repl'@'127.0.0.1'",
 	})
@@ -669,7 +669,7 @@ func TestNormalizeQueryDDLGrantAndCreateUser(t *testing.T) {
 		t.Fatalf("expected GRANT to be kept as DDL, got %+v", grant)
 	}
 
-	createUser, err := NormalizeRawEvent(RawEvent{
+	createUser, err := testNormalizeRawEvent(RawEvent{
 		EventType: "QUERY",
 		Query:     "CREATE USER 'repl'@'%'",
 	})
@@ -680,7 +680,7 @@ func TestNormalizeQueryDDLGrantAndCreateUser(t *testing.T) {
 		t.Fatalf("expected CREATE USER to be kept as DDL, got %+v", createUser)
 	}
 
-	revoke, err := NormalizeRawEvent(RawEvent{
+	revoke, err := testNormalizeRawEvent(RawEvent{
 		EventType: "QUERY",
 		Query:     "REVOKE ALL PRIVILEGES ON *.* FROM 'repl'@'%'",
 	})
@@ -708,7 +708,7 @@ func TestNormalizeIndependentAdminQueriesAreAdminNotDDL(t *testing.T) {
 		"check table testdb.users",
 	}
 	for _, query := range queries {
-		ev, err := NormalizeRawEvent(RawEvent{EventType: "QUERY", Query: query, ServerFlavor: "mysql"})
+		ev, err := testNormalizeRawEvent(RawEvent{EventType: "QUERY", Query: query, ServerFlavor: "mysql"})
 		if err != nil {
 			t.Fatalf("normalize %q: %v", query, err)
 		}
@@ -721,7 +721,7 @@ func TestNormalizeIndependentAdminQueriesAreAdminNotDDL(t *testing.T) {
 	}
 
 	for _, query := range []string{"FLUSH TABLES WITH READ LOCK", "FLUSH TABLES testdb.users"} {
-		ev, err := NormalizeRawEvent(RawEvent{EventType: "QUERY", Query: query, ServerFlavor: "mysql"})
+		ev, err := testNormalizeRawEvent(RawEvent{EventType: "QUERY", Query: query, ServerFlavor: "mysql"})
 		if err != nil {
 			t.Fatalf("normalize %q: %v", query, err)
 		}
@@ -738,13 +738,14 @@ func TestNormalizeSkipsNonTransactionalQueryWithoutAllocation(t *testing.T) {
 		Query:     "SET timestamp=1710000000",
 	}
 
+	var dst model.NormalizedEvent
 	allocs := testing.AllocsPerRun(1000, func() {
-		ev, err := NormalizeRawEvent(raw)
+		ok, err := NormalizeRawEventPtrInto(&raw, &dst)
 		if err != nil {
 			panic(err)
 		}
-		if ev != nil {
-			panic("expected skipped query event to return nil")
+		if ok {
+			panic("expected skipped query event to return false")
 		}
 	})
 
@@ -766,11 +767,11 @@ func TestNormalizeRowsQueryBytesMatchText(t *testing.T) {
 	long := strings.Repeat("é", model.MaxStoredSQLBytes/2+1)
 	cases := []string{"", "INSERT INTO t VALUES (1)", long, long + "x", "LOAD DATA INFILE 'x' INTO TABLE t", "LOADING DATA", "  load data x"}
 	for _, sql := range cases {
-		text, err := NormalizeRawEvent(RawEvent{EventType: kindRowsQuery, QuerySQL: sql})
+		text, err := testNormalizeRawEvent(RawEvent{EventType: kindRowsQuery, QuerySQL: sql})
 		if err != nil {
 			t.Fatalf("%q: %v", sql, err)
 		}
-		mapped, err := NormalizeRawEvent(RawEvent{EventType: kindRowsQuery, RawQuerySQL: []byte(sql)})
+		mapped, err := testNormalizeRawEvent(RawEvent{EventType: kindRowsQuery, RawQuerySQL: []byte(sql)})
 		if err != nil {
 			t.Fatalf("%q: %v", sql, err)
 		}

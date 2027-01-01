@@ -2,7 +2,8 @@
 package report
 
 const htmlReportTemplate = htmlReportTemplateHead + SharedHTMLThemeCSS +
-	htmlReportTemplateStyles + htmlReportTemplateDetailStyles + htmlReportTemplateBody + htmlReportTemplateScript
+	htmlReportTemplateStyles + htmlReportTemplateDetailStyles +
+	htmlReportTemplateBody + htmlReportTemplateEvidenceTail + htmlReportTemplateScript
 
 const htmlReportTemplateHead = `<!DOCTYPE html>
 <html lang="{{lang}}">

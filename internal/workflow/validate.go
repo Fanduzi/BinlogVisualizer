@@ -1,11 +1,13 @@
 package workflow
 
 import (
+	"binlogviz/internal/analyzer"
 	"binlogviz/internal/clierr"
 	"binlogviz/internal/report"
 	"binlogviz/internal/snapshot"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -24,11 +26,8 @@ func ValidatePlan(plan Plan) error {
 	if plan.Workflow.OutputDir == "" {
 		return clierr.Reasonf(clierr.KindCorrupt, "invalid_plan", "workflow output_dir is required")
 	}
-	if plan.Defaults.Input.FromDir == "" {
-		return clierr.Reasonf(clierr.KindCorrupt, "invalid_plan", "defaults.input.from_dir is required")
-	}
-	if plan.Defaults.Input.Prefix == "" {
-		return clierr.Reasonf(clierr.KindCorrupt, "invalid_plan", "defaults.input.prefix is required")
+	if err := validateDefaultInput(plan); err != nil {
+		return err
 	}
 	if len(plan.Windows) == 0 {
 		return clierr.Reasonf(clierr.KindCorrupt, "invalid_plan", "at least one window is required")
@@ -49,20 +48,95 @@ func ValidatePlan(plan Plan) error {
 	if err := validateTrendJobs(plan.Trend, seen); err != nil {
 		return err
 	}
+	return validateAnalyzeDefaults(plan.Defaults.Analyze)
+}
 
-	if plan.Defaults.Analyze.SQLContext != "" {
-		if _, err := report.ParseSQLContextMode(plan.Defaults.Analyze.SQLContext); err != nil {
+func validateDefaultInput(plan Plan) error {
+	in := plan.Defaults.Input
+	if in.Prefix != "" && in.IndexFile != "" {
+		return clierr.Reasonf(clierr.KindCorrupt, "invalid_plan", "defaults.input.prefix and defaults.input.index_file cannot be combined")
+	}
+	allOverrideDir := len(plan.Windows) > 0
+	allOverrideSelector := len(plan.Windows) > 0
+	for _, w := range plan.Windows {
+		if w.Input == nil || w.Input.FromDir == "" {
+			allOverrideDir = false
+		}
+		if w.Input == nil || (w.Input.Prefix == "" && w.Input.IndexFile == "") {
+			allOverrideSelector = false
+		}
+	}
+	if in.FromDir == "" && !allOverrideDir {
+		return clierr.Reasonf(clierr.KindCorrupt, "invalid_plan", "defaults.input.from_dir is required")
+	}
+	if in.Prefix == "" && in.IndexFile == "" && !allOverrideSelector {
+		return clierr.Reasonf(clierr.KindCorrupt, "invalid_plan", "defaults.input.prefix is required (or specify defaults.input.index_file)")
+	}
+	return nil
+}
+
+func validateAnalyzeDefaults(da AnalyzeDefaults) error {
+	if da.SQLContext != "" {
+		if _, err := report.ParseSQLContextMode(da.SQLContext); err != nil {
 			return clierr.Reasonf(clierr.KindCorrupt, "invalid_plan", "defaults.analyze.sql_context: %w", err)
 		}
 	}
-
-	// Validate large_trx_duration if provided
-	if plan.Defaults.Analyze.LargeTrxDuration != "" {
-		if _, err := time.ParseDuration(plan.Defaults.Analyze.LargeTrxDuration); err != nil {
+	if da.LargeTrxDuration != "" {
+		d, err := time.ParseDuration(da.LargeTrxDuration)
+		if err != nil {
 			return clierr.Reasonf(clierr.KindCorrupt, "invalid_plan", "defaults.analyze.large_trx_duration: %w", err)
 		}
+		if d < 0 {
+			return clierr.Reasonf(clierr.KindCorrupt, "invalid_plan", "defaults.analyze.large_trx_duration must be 0 or more")
+		}
 	}
+	if err := validateAnalyzeCounts(da); err != nil {
+		return err
+	}
+	if da.SchemaFileDB != "" && da.SchemaFile == "" {
+		return clierr.Reasonf(clierr.KindCorrupt, "invalid_plan", "defaults.analyze.schema_file_db requires defaults.analyze.schema_file")
+	}
+	if len(da.DML) > 0 {
+		if _, err := analyzer.ParseDMLKinds(da.DML); err != nil {
+			return clierr.Reasonf(clierr.KindCorrupt, "invalid_plan", "defaults.analyze.dml: %w", err)
+		}
+	}
+	if len(da.ThreadID) > 0 {
+		if _, err := analyzer.ParseThreadIDs(da.ThreadID); err != nil {
+			return clierr.Reasonf(clierr.KindCorrupt, "invalid_plan", "defaults.analyze.thread_id: %w", err)
+		}
+	}
+	if len(da.IncludeGTIDs) > 0 || len(da.ExcludeGTIDs) > 0 {
+		if _, err := analyzer.ParseGTIDSelector(da.IncludeGTIDs, da.ExcludeGTIDs); err != nil {
+			return clierr.Reasonf(clierr.KindCorrupt, "invalid_plan", "defaults.analyze.include_gtids/exclude_gtids: %w", err)
+		}
+	}
+	return nil
+}
 
+func validateAnalyzeCounts(da AnalyzeDefaults) error {
+	counts := []struct {
+		field string
+		value int
+	}{
+		{"top_tables", da.TopTables},
+		{"top_transactions", da.TopTransactions},
+		{"top_minutes", da.TopMinutes},
+		{"top_threads", da.TopThreads},
+		{"top_rows", da.TopRows},
+		{"top_fingerprints", da.TopFingerprints},
+		{"large_trx_rows", da.LargeTrxRows},
+		{"spike_window", da.SpikeWindow},
+		{"spike_min_rows", da.SpikeMinRows},
+	}
+	for _, c := range counts {
+		if c.value < 0 {
+			return clierr.Reasonf(clierr.KindCorrupt, "invalid_plan", "defaults.analyze.%s must be 0 or more", c.field)
+		}
+	}
+	if da.SpikeFactor < 0 {
+		return clierr.Reasonf(clierr.KindCorrupt, "invalid_plan", "defaults.analyze.spike_factor must be 0 or more")
+	}
 	return nil
 }
 
@@ -100,8 +174,28 @@ func validateWindows(plan Plan) (map[string]bool, error) {
 		if !w.End.After(w.Start) {
 			return nil, clierr.Reasonf(clierr.KindCorrupt, "invalid_plan", "window %q: end must be after start", w.Name)
 		}
+		if err := validateWindowInput(plan.Defaults.Input, w); err != nil {
+			return nil, err
+		}
 	}
 	return seen, nil
+}
+
+func validateWindowInput(defaults InputDefaults, w Window) error {
+	if w.Input == nil {
+		return nil
+	}
+	if w.Input.Prefix != "" && w.Input.IndexFile != "" {
+		return clierr.Reasonf(clierr.KindCorrupt, "invalid_plan", "window %q: input.prefix and input.index_file cannot be combined", w.Name)
+	}
+	eff := EffectiveWindowInput(defaults, w.Input)
+	if eff.FromDir == "" {
+		return clierr.Reasonf(clierr.KindCorrupt, "invalid_plan", "window %q: input.from_dir is required", w.Name)
+	}
+	if eff.Prefix == "" && eff.IndexFile == "" {
+		return clierr.Reasonf(clierr.KindCorrupt, "invalid_plan", "window %q: input.prefix or input.index_file is required", w.Name)
+	}
+	return nil
 }
 
 func validateCompareJobs(jobs []CompareJob, seen map[string]bool) error {
@@ -158,30 +252,81 @@ func validateTrendJobs(jobs []TrendJob, seen map[string]bool) error {
 	return nil
 }
 
-// PlanInputWarnings returns non-fatal operator warnings for defaults.input.from_dir.
-// Validate still succeeds; these catch plans that are structurally valid but
-// obviously not runnable (placeholders or a missing input directory).
+// PlanInputWarnings returns non-fatal operator warnings for input paths and
+// optional schema_file references. Validate still succeeds; these catch plans
+// that are structurally valid but obviously not runnable (placeholders or a
+// missing input directory/file).
 func PlanInputWarnings(plan Plan) []string {
-	fromDir := strings.TrimSpace(plan.Defaults.Input.FromDir)
-	if fromDir == "" {
-		return nil
-	}
-
 	var warnings []string
-	if looksLikeInputPlaceholder(fromDir) {
-		warnings = append(warnings, fmt.Sprintf("defaults.input.from_dir looks like a placeholder: %s", fromDir))
+	fromDir := strings.TrimSpace(plan.Defaults.Input.FromDir)
+	if fromDir != "" {
+		warnings = append(warnings, dirWarnings("defaults.input.from_dir", fromDir)...)
+		if indexFile := strings.TrimSpace(plan.Defaults.Input.IndexFile); indexFile != "" {
+			indexPath := indexFile
+			if !filepath.IsAbs(indexPath) {
+				indexPath = filepath.Join(fromDir, indexPath)
+			}
+			warnings = append(warnings, fileWarnings("defaults.input.index_file", indexPath)...)
+		}
 	}
-	info, err := os.Stat(fromDir)
+	if schemaFile := strings.TrimSpace(plan.Defaults.Analyze.SchemaFile); schemaFile != "" {
+		warnings = append(warnings, fileWarnings("defaults.analyze.schema_file", schemaFile)...)
+	}
+	for _, w := range plan.Windows {
+		if w.Input == nil {
+			continue
+		}
+		eff := EffectiveWindowInput(plan.Defaults.Input, w.Input)
+		if w.Input.FromDir != "" {
+			warnings = append(warnings, dirWarnings(fmt.Sprintf("window %q input.from_dir", w.Name), strings.TrimSpace(w.Input.FromDir))...)
+		}
+		if indexFile := strings.TrimSpace(w.Input.IndexFile); indexFile != "" && strings.TrimSpace(eff.FromDir) != "" {
+			indexPath := indexFile
+			if !filepath.IsAbs(indexPath) {
+				indexPath = filepath.Join(strings.TrimSpace(eff.FromDir), indexPath)
+			}
+			warnings = append(warnings, fileWarnings(fmt.Sprintf("window %q input.index_file", w.Name), indexPath)...)
+		}
+	}
+	return warnings
+}
+
+func dirWarnings(label, path string) []string {
+	var warnings []string
+	if looksLikeInputPlaceholder(path) {
+		warnings = append(warnings, fmt.Sprintf("%s looks like a placeholder: %s", label, path))
+	}
+	info, err := os.Stat(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			warnings = append(warnings, fmt.Sprintf("defaults.input.from_dir does not exist: %s", fromDir))
+			warnings = append(warnings, fmt.Sprintf("%s does not exist: %s", label, path))
 		} else {
-			warnings = append(warnings, fmt.Sprintf("defaults.input.from_dir is not readable: %s (%v)", fromDir, err))
+			warnings = append(warnings, fmt.Sprintf("%s is not readable: %s (%v)", label, path, err))
 		}
 		return warnings
 	}
 	if !info.IsDir() {
-		warnings = append(warnings, fmt.Sprintf("defaults.input.from_dir is not a directory: %s", fromDir))
+		warnings = append(warnings, fmt.Sprintf("%s is not a directory: %s", label, path))
+	}
+	return warnings
+}
+
+func fileWarnings(label, path string) []string {
+	var warnings []string
+	if looksLikeInputPlaceholder(path) {
+		warnings = append(warnings, fmt.Sprintf("%s looks like a placeholder: %s", label, path))
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			warnings = append(warnings, fmt.Sprintf("%s does not exist: %s", label, path))
+		} else {
+			warnings = append(warnings, fmt.Sprintf("%s is not readable: %s (%v)", label, path, err))
+		}
+		return warnings
+	}
+	if info.IsDir() {
+		warnings = append(warnings, fmt.Sprintf("%s is a directory: %s", label, path))
 	}
 	return warnings
 }

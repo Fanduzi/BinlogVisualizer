@@ -1427,6 +1427,46 @@
     "description": "Analyze write shape patterns section header",
     "other": "Write Shape Patterns"
   },
+  "report.html.analyze.fingerprint": {
+    "description": "Statement fingerprint column header",
+    "other": "Fingerprint"
+  },
+  "report.html.analyze.statements": {
+    "description": "Statement count column header",
+    "other": "Statements"
+  },
+  "report.html.analyze.share": {
+    "description": "Row share column header",
+    "other": "Share"
+  },
+  "report.html.analyze.tables": {
+    "description": "Touched tables column header",
+    "other": "Tables"
+  },
+  "report.html.analyze.followupHints": {
+    "description": "Follow-up CLI commands section header",
+    "other": "Follow-up CLI Commands"
+  },
+  "report.html.analyze.followupHintsNote": {
+    "description": "Follow-up CLI commands explanatory note",
+    "other": "Copyable commands scoped to the analyzed local binlog files."
+  },
+  "report.html.analyze.followupAnalyzeTable": {
+    "description": "Follow-up hint label for narrowed table analyze",
+    "other": "Narrowed analyze (top table)"
+  },
+  "report.html.analyze.followupAnalyzeWindow": {
+    "description": "Follow-up hint label for busiest minute analyze",
+    "other": "Narrowed analyze (busiest minute)"
+  },
+  "report.html.analyze.followupFlashbackPlan": {
+    "description": "Follow-up hint label for flashback plan preview",
+    "other": "Flashback dry-run plan"
+  },
+  "report.label.flashbackPlan": {
+    "description": "Flashback plan command label in transaction evidence",
+    "other": "Flashback plan"
+  },
   "report.html.analyze.shareOfRowsTitle": {
     "description": "Analyze share of rows tooltip",
     "other": "share of rows across the analyzed window"
@@ -2354,6 +2394,10 @@
   "cmd.workflow.describe.header": {
     "description": "Workflow describe header",
     "other": "Workflow: {{.Name}}\nOutput Root: {{.OutputDir}}\nSnapshot Save: {{.SnapshotSave}}\n\n"
+  },
+  "cmd.workflow.describe.workloadID": {
+    "description": "Workflow describe workload identity line",
+    "other": "Workload ID: {{.WorkloadID}}\n\n"
   },
   "cmd.workflow.describe.analyzeWindows": {
     "description": "Analyze windows section heading",

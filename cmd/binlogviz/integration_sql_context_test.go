@@ -41,7 +41,7 @@ func TestRunAnalysisTextSQLContextModes(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			out, err := captureStdoutRun(t, func() error {
-				return runAnalysisStreamingWithSnapshotDeps([]string{"dummy.binlog"}, analyzer.Options{}, report.Options{SQLContextMode: tt.mode}, "text", &mockParser{}, binlog.NormalizeRawEvent, func(opts analyzer.Options) commandAnalyzer {
+				return runAnalysisStreamingWithSnapshotDeps([]string{"dummy.binlog"}, analyzer.Options{}, report.Options{SQLContextMode: tt.mode}, "text", &mockParser{}, testNormalizeRawEvent, func(opts analyzer.Options) commandAnalyzer {
 					return &fakeStreamingAnalyzer{finalResult: result}
 				}, nil, model.FileCoverage{}, "", "", outputDestination{}, nil, sqlOutput{})
 			})
@@ -102,7 +102,7 @@ func TestRunAnalysisJSONSQLContextModes(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			stdout, err := captureStdoutRun(t, func() error {
-				return runAnalysisStreamingWithSnapshotDeps([]string{"dummy.binlog"}, analyzer.Options{}, report.Options{SQLContextMode: tt.mode}, "json", &mockParser{}, binlog.NormalizeRawEvent, func(opts analyzer.Options) commandAnalyzer {
+				return runAnalysisStreamingWithSnapshotDeps([]string{"dummy.binlog"}, analyzer.Options{}, report.Options{SQLContextMode: tt.mode}, "json", &mockParser{}, testNormalizeRawEvent, func(opts analyzer.Options) commandAnalyzer {
 					return &fakeStreamingAnalyzer{finalResult: result}
 				}, nil, model.FileCoverage{}, "", "", outputDestination{}, nil, sqlOutput{})
 			})

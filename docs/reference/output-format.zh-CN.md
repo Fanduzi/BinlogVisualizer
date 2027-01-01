@@ -556,7 +556,7 @@ report_version 3 用 `matched_gtids` 逐个列出匹配到的事务身份，会�
 
 ### `statement_fingerprints`
 
-`statement_fingerprints` 始终以数组形式存在。它是「语句指纹」章节背后的 `Rows_query` 语句形态排名，与文本章节一样受 `--top` 或 `--top-fingerprints` 限制；`statement_fingerprints_listed` 和 `statement_fingerprints_omitted` 统计这个限制。达到 8192 组追踪上限、有发生次数被丢弃时写出 `statement_fingerprints_overflow`。聚合覆盖整个已选工作负载——包括没有列入 `transactions` 的事务——并遵循同样的过滤条件。binlog 没有携带 `Rows_query` 文本时数组为空；`sql_context.available` 用来区分这种情况和空工作负载。条目按行数、语句次数、指纹文本排序。
+`statement_fingerprints` 始终以数组形式存在。它是「语句指纹」章节背后的 `Rows_query` 语句形态排名，与文本、Markdown 和 HTML 章节一样受 `--top` 或 `--top-fingerprints` 限制；`statement_fingerprints_listed` 和 `statement_fingerprints_omitted` 统计这个限制。达到 8192 组追踪上限、有发生次数被丢弃时写出 `statement_fingerprints_overflow`。聚合覆盖整个已选工作负载——包括没有列入 `transactions` 的事务——并遵循同样的过滤条件。binlog 没有携带 `Rows_query` 文本时数组为空；`sql_context.available` 用来区分这种情况和空工作负载。条目按行数、语句次数、指纹文本排序。
 
 | Field | Type | Required | Notes |
 |------|------|----------|------|

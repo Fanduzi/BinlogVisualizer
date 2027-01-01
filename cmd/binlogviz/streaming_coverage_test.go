@@ -351,7 +351,7 @@ func TestRunAnalysisStopsParsingImmediatelyOnConsumeFailure(t *testing.T) {
 	}
 
 	_, err := captureStdoutRun(t, func() error {
-		return runAnalysisStreamingWithSnapshotDeps([]string{"dummy.binlog"}, analyzer.DefaultOptions(), report.Options{}, "text", parser, binlog.NormalizeRawEvent, func(opts analyzer.Options) commandAnalyzer {
+		return runAnalysisStreamingWithSnapshotDeps([]string{"dummy.binlog"}, analyzer.DefaultOptions(), report.Options{}, "text", parser, testNormalizeRawEvent, func(opts analyzer.Options) commandAnalyzer {
 			return streamAnalyzer
 		}, nil, model.FileCoverage{}, "", "", outputDestination{}, nil, sqlOutput{})
 	})

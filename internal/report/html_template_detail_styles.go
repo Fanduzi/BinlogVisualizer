@@ -268,6 +268,39 @@ const htmlReportTemplateDetailStyles = `  /* ── Interactive Tables ── */
     border-color: var(--primary);
   }
 
+  /* ── Statement Fingerprints & Follow-up CLI Hints ── */
+  .fingerprint-cell {
+    max-width: 520px;
+    white-space: normal;
+  }
+  .fingerprint-sql {
+    display: block;
+    font-family: "JetBrains Mono", "Fira Code", monospace;
+    font-size: 12px;
+    color: var(--text-heading);
+    word-break: break-word;
+  }
+  .fingerprint-sample {
+    margin-top: 4px;
+    font-family: inherit;
+    font-size: 11px;
+    color: var(--muted);
+    word-break: break-word;
+  }
+  .fingerprint-sample code {
+    font-family: "JetBrains Mono", "Fira Code", monospace;
+    color: var(--text);
+  }
+  .followup-row {
+    margin-top: 0;
+  }
+  .followup-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-heading);
+    white-space: nowrap;
+  }
+
   /* ── Drilldown Accordion Cards ── */
   .drilldown-card {
     border-radius: 10px;

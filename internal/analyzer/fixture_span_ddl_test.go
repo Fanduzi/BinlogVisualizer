@@ -14,7 +14,7 @@ func TestOfficialFixtureRecordsQueryDDLAndRealTxnSpans(t *testing.T) {
 	a := New(DefaultOptions())
 
 	if err := p.ParseFiles([]string{path}, func(raw binlog.RawEvent) error {
-		ev, err := binlog.NormalizeRawEvent(raw)
+		ev, err := testNormalizeRawEvent(raw)
 		if err != nil {
 			return err
 		}

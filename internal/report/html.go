@@ -37,84 +37,92 @@ func renderHTML(result model.AnalysisResult, opts Options, built view.View) (str
 }
 
 type htmlReportData struct {
-	GeneratedAt            string
-	TimestampBasis         string
-	StartTime              string
-	EndTime                string
-	Duration               string
-	TotalTxns              int
-	PartialTxns            int
-	UnknownTxns            int
-	TotalRows              int
-	TotalEvents            int
-	DDLCount               int
-	DDLNote                string
-	InputFileSize          string
-	HasInputFileSize       bool
-	CountedEventBytes      string
-	Transactions           []htmlTransactionLookup
-	HasTransactions        bool
-	TransactionEvidence    []htmlTxnDiagnostic
-	HasTransactionEvidence bool
-	Tables                 []htmlTableRow
-	OmittedTables          string
-	ThreadsTitle           string
-	Threads                []htmlThreadRow
-	HasThreads             bool
-	OmittedThreads         string
-	ThreadShowID           bool
-	ThreadShowServer       bool
-	ThreadShowActor        bool
-	ThreadShowSchema       bool
-	ThreadShowRows         bool
-	ThreadShowEvents       bool
-	ThreadShowBytes        bool
-	ThreadShowTxns         bool
-	HasHotRows             bool
-	HotRowsLead            string
-	HotRowsSource          string
-	HotRows                []htmlHotRow
-	HotRowsHidden          string
-	HotRowsOmitted         string
-	HotRowUnavailable      []string
-	HotRowsNote            string
-	TableActivitySeries    template.JS
-	DDLEvents              []htmlDDLEvent
-	HasDDLEvents           bool
-	HotIntervals           []htmlHotInterval
-	HasHotIntervals        bool
-	FileCoverage           htmlFileCoverageData
-	HasFileCoverage        bool
-	FileSegments           []htmlFileSegment
-	HasFileSegments        bool
-	ThroughputLabels       template.JS
-	ThroughputBytes        template.JS
-	ThroughputRows         template.JS
-	TPSLabels              template.JS
-	TPSValues              template.JS
-	Alerts                 []htmlAlert
-	HasAlerts              bool
-	TopAlerts              []htmlAlert
-	Drilldowns             []htmlDrilldown
-	HasDrilldowns          bool
-	MinuteLabels           template.JS
-	MinuteRows             template.JS
-	MinuteTxns             template.JS
-	TableBarNames          template.JS
-	TableBarRows           template.JS
-	OpsPie                 template.JS
-	EChartsJS              template.JS
-	TopN                   int
-	DMLFilter              string
-	ColumnNamesNote        string
-	RowValuesNote          string
-	PrimaryKeyNote         string
-	NoPKTables             []htmlNoPKRow
-	NoPKInsertOnly         string
-	ApplyDelayUnavailable  bool
-	ApplyDelaySource       bool
-	ApplyDelayStats        string
-	ApplyDelayTxns         []htmlApplyDelayTxn
+	GeneratedAt                   string
+	TimestampBasis                string
+	StartTime                     string
+	EndTime                       string
+	Duration                      string
+	TotalTxns                     int
+	PartialTxns                   int
+	UnknownTxns                   int
+	TotalRows                     int
+	TotalEvents                   int
+	DDLCount                      int
+	DDLNote                       string
+	InputFileSize                 string
+	HasInputFileSize              bool
+	CountedEventBytes             string
+	Transactions                  []htmlTransactionLookup
+	HasTransactions               bool
+	TransactionEvidence           []htmlTxnDiagnostic
+	HasTransactionEvidence        bool
+	Tables                        []htmlTableRow
+	OmittedTables                 string
+	ThreadsTitle                  string
+	Threads                       []htmlThreadRow
+	HasThreads                    bool
+	OmittedThreads                string
+	ThreadShowID                  bool
+	ThreadShowServer              bool
+	ThreadShowActor               bool
+	ThreadShowSchema              bool
+	ThreadShowRows                bool
+	ThreadShowEvents              bool
+	ThreadShowBytes               bool
+	ThreadShowTxns                bool
+	HasHotRows                    bool
+	HotRowsLead                   string
+	HotRowsSource                 string
+	HotRows                       []htmlHotRow
+	HotRowsHidden                 string
+	HotRowsOmitted                string
+	HotRowUnavailable             []string
+	HotRowsNote                   string
+	TableActivitySeries           template.JS
+	DDLEvents                     []htmlDDLEvent
+	HasDDLEvents                  bool
+	HotIntervals                  []htmlHotInterval
+	HasHotIntervals               bool
+	FileCoverage                  htmlFileCoverageData
+	HasFileCoverage               bool
+	FileSegments                  []htmlFileSegment
+	HasFileSegments               bool
+	ThroughputLabels              template.JS
+	ThroughputBytes               template.JS
+	ThroughputRows                template.JS
+	TPSLabels                     template.JS
+	TPSValues                     template.JS
+	Alerts                        []htmlAlert
+	HasAlerts                     bool
+	TopAlerts                     []htmlAlert
+	Drilldowns                    []htmlDrilldown
+	HasDrilldowns                 bool
+	StatementFingerprints         []htmlFingerprintRow
+	HasStatementFingerprints      bool
+	ShowStatementFingerprints     bool
+	StatementFingerprintsEmpty    string
+	StatementFingerprintsOmitted  string
+	StatementFingerprintsOverflow string
+	FollowupHints                 []htmlFollowupHint
+	HasFollowupHints              bool
+	MinuteLabels                  template.JS
+	MinuteRows                    template.JS
+	MinuteTxns                    template.JS
+	TableBarNames                 template.JS
+	TableBarRows                  template.JS
+	OpsPie                        template.JS
+	EChartsJS                     template.JS
+	TopN                          int
+	DMLFilter                     string
+	ColumnNamesNote               string
+	RowValuesNote                 string
+	PrimaryKeyNote                string
+	NoPKTables                    []htmlNoPKRow
+	NoPKInsertOnly                string
+	ApplyDelayUnavailable         bool
+	ApplyDelaySource              bool
+	ApplyDelayStats               string
+	ApplyDelayTxns                []htmlApplyDelayTxn
 }
 
 type htmlDrilldown struct {
@@ -218,6 +226,7 @@ type htmlTxnDiagnostic struct {
 	Location             string
 	QuerySummary         string
 	MysqlbinlogCmd       string
+	FlashbackPlanCmd     string
 	ReplayNote           string
 	Identity             string
 	RowText              string
@@ -356,6 +365,7 @@ func buildHTMLTxnDiagnostic(txn model.Transaction, serverVersion string, mode SQ
 		Location:             formatBinlogSpan(txn),
 		QuerySummary:         transactionTextQuery(txn, mode),
 		MysqlbinlogCmd:       mysqlbinlogCmd(txn, serverVersion),
+		FlashbackPlanCmd:     flashbackPlanCmd(txn),
 		ReplayNote:           stdinReplayNote(txn),
 		Identity:             formatTxnIdentity(txn),
 	}

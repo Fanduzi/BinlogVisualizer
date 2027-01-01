@@ -242,7 +242,7 @@ When the binlog is MySQL 8 with `binlog_row_metadata=FULL`, TABLE_MAP optional m
 
 Hot Rows ranks individual primary keys by how many UPDATE and DELETE row images touched them. Each entry has the touch count, the number of distinct transactions, the first and last event time, and the GTID plus file:byte of the first and last transaction (the transaction start, so `mysqlbinlog` or BinlogServer can open that group). Identity comes from the binlog's own metadata when it records one (MySQL 8 `binlog_row_metadata=FULL`'s `SIMPLE_PRIMARY_KEY` or `PRIMARY_KEY_WITH_PREFIX`, using the named columns, not column `@1`); otherwise from the primary key `--schema-file` declares, and that row is marked `[--schema-file]`; a key the binlog also answered stays unmarked. When neither names the key, that table is not ranked and the report says hot-row tracking is unavailable because `binlog_row_metadata` is not FULL. `key_status` and the `no_primary_key` warning still report the binlog metadata alone. A table with no primary key is not ranked in this section. `--top` limits the list; `--top-rows` overrides it; `0` keeps every tracked key. `--sql-context off` hides the key values and keeps the counts. The same filters as Top Tables apply. Tracking keeps at most 8192 primary keys. When a new key arrives after that, it replaces the least-touched key and its touch count starts at the dropped count plus one; the report says the cap was hit and marks that row approximate. A key that was never replaced stays exact. JSON fields: `hot_rows`, `hot_rows_listed`, `hot_rows_omitted`, `hot_row_track_limit`, `hot_rows_overflow`, `hot_rows_note`, `hot_row_unavailable`, `hot_rows_key_source` (the whole ranking came from the definition), `hot_rows[].key_source`.
 
-Statement Fingerprints group the `Rows_query` statement text MySQL logs ahead of each row block (`binlog_rows_query_log_events=ON`): comments are stripped, string/numeric/hex/binary literals and placeholders become `?`, whitespace folds, and literal lists collapse to `(?)`, so `DELETE FROM t WHERE id IN (1, 2, 3)` and `DELETE FROM t WHERE id IN (7)` rank together as one shape. Each group reports statement occurrences, attributed row count, row share, per-table counts, and one bounded sample. Aggregation covers the whole selected workload, including transactions not listed under `--top-transactions`, and respects the same filters. Groups are ranked by rows, then statements, then text. Tracking keeps at most 8192 distinct groups; occurrences beyond the cap are counted in `statement_fingerprints_overflow` instead of being grouped. The text section is opt-in via `--show-fingerprints` or `--details` and says explicitly when the binlog carried no `Rows_query` text. `--sql-context off` hides samples and keeps the counts. JSON fields: `statement_fingerprints`, `statement_fingerprints_listed`, `statement_fingerprints_omitted`, `statement_fingerprints_overflow`. The `fingerprints` CSV/TSV dataset lists the same bounded ranking.
+Statement Fingerprints group the `Rows_query` statement text MySQL logs ahead of each row block (`binlog_rows_query_log_events=ON`): comments are stripped, string/numeric/hex/binary literals and placeholders become `?`, whitespace folds, and literal lists collapse to `(?)`, so `DELETE FROM t WHERE id IN (1, 2, 3)` and `DELETE FROM t WHERE id IN (7)` rank together as one shape. Each group reports statement occurrences, attributed row count, row share, per-table counts, and one bounded sample. Aggregation covers the whole selected workload, including transactions not listed under `--top-transactions`, and respects the same filters. Groups are ranked by rows, then statements, then text. Tracking keeps at most 8192 distinct groups; occurrences beyond the cap are counted in `statement_fingerprints_overflow` instead of being grouped. The text section is opt-in via `--show-fingerprints` or `--details` and says explicitly when the binlog carried no `Rows_query` text. Markdown (`--format markdown`) and HTML (`--format html`) render the Statement Fingerprints table automatically when fingerprints are captured (and render the explicit absent-state note when `--show-fingerprints` or `--details` is set); HTML also provides copy buttons and concise copyable follow-up CLI hints (`analyze` / `flashback --plan`) for local binlog inputs. `--sql-context off` hides samples and keeps the counts. JSON fields: `statement_fingerprints`, `statement_fingerprints_listed`, `statement_fingerprints_omitted`, `statement_fingerprints_overflow`. The `fingerprints` CSV/TSV dataset lists the same bounded ranking.
 
 Position selectors reject discovery and multiple explicit files, reversed/out-of-range/mid-event values, and use `[start, stop)` semantics. Position and time predicates intersect. GTID selectors operate after complete group reconstruction across ordered rotations; anonymous groups match no active selector, including exclude-only selectors. Standalone anonymous DDL and unkeyed context are discarded without preventing a later matching keyed group from being retained. Mixed/conflicting/unresolved flavors fail, and a valid selection with no retained events exits 2 without a report. `--thread-id` selects whole transaction groups by the binlog `thread_id` (the writer's connection id, carried on query events): it is connection-scoped and reused after disconnects, so it identifies sessions, not applications. Transactions with no recorded thread id never match, including under comma-separated multi-id lists.
 
@@ -750,7 +750,7 @@ binlogviz workflow run <plan.yaml> --output-dir ./artifacts
 binlogviz workflow run <plan.yaml> --snapshot-dir /tmp/snapshots
 ```
 
-`workflow run` executes a declarative YAML plan that describes one or more analysis windows, optional compare jobs, and optional trend jobs. It produces a deterministic artifact tree plus a `manifest.json`. The manifest always includes a normalized `workflow_summary` object with `findings`, `recommendations`, and `warnings` arrays. That summary is rebuilt best-effort from successful compare/trend JSON artifacts only, so summary warnings never change workflow or step status semantics.
+`workflow run` executes a declarative YAML plan that describes one or more analysis windows, optional compare jobs, and optional trend jobs. Eligible local-file analyze windows run through the same parallel Map-Reduce engine as `binlogviz analyze` (falling back to ordered streaming automatically when ineligible). It produces a deterministic artifact tree plus a `manifest.json`. The manifest always includes a normalized `workflow_summary` object with `findings`, `recommendations`, and `warnings` arrays. That summary is rebuilt best-effort from successful compare/trend JSON artifacts only, so summary warnings never change workflow or step status semantics.
 
 ### Plan format
 
@@ -759,7 +759,10 @@ The plan file uses YAML with `version: 1`. The root sections are:
 - `version` — required, must be `1`
 - `workflow` — workflow name and output directory
 - `defaults` — shared input source, analyze options, and snapshot settings
-- `windows` — one or more named time windows to analyze
+  - `defaults.input`: `from_dir` plus exactly one of `prefix` or `index_file` (same containment and ordering rules as `analyze --from-dir --index-file`). Remote live replication inputs (`--host`, `--socket`, `--defaults-file`) are intentionally outside `plan.yaml` so workflow manifests, Map-Reduce scanning, and `workflow resume` remain deterministic and credential-free; for remote servers, capture snapshots with `binlogviz analyze --host/--socket/--defaults-file --snapshot-name ...` and feed them to `compare` / `trend`.
+  - `defaults.analyze`: `format` (`json`), `workload_id` (propagated into report/snapshot metadata so generated `compare` and `trend` reports achieve `comparable` verdict instead of `unknown` / `missing_workload_identity`), `sql_context`, `top_tables`, `top_transactions`, `top_minutes`, `top_threads`, `top_rows`, `top_fingerprints`, `detect_spikes`, `large_trx_rows`, `large_trx_duration`, `spike_window`, `spike_factor`, `spike_min_rows`, `include_schema`, `exclude_schema`, `include_table`, `exclude_table`, `schema_file`, `schema_file_db`, `dml`, `thread_id`, `include_gtids`, `exclude_gtids`.
+  - `defaults.snapshot`: `save` (`true`/`false`).
+- `windows` — one or more named time windows (`name`, `start`, `end`, plus optional per-window `workload_id` and `input` overrides)
 - `compare` — optional compare jobs referencing named windows
 - `trend` — optional trend jobs referencing named windows
 
@@ -776,9 +779,16 @@ defaults:
   input:
     from_dir: /var/lib/mysql
     prefix: mysql-bin.
+    # Or use index_file: mysql-bin.index instead of prefix
   analyze:
     format: json
+    workload_id: orders-production
     top_tables: 10
+    # Optional selectors & metadata:
+    # schema_file: ./schema.sql
+    # dml: [insert, update, delete]
+    # thread_id: [42]
+    # include_gtids: ["3e11fa47-71ca-11e1-9e33-c80aa9429562:1-100"]
   snapshot:
     save: true
 windows:

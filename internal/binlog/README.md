@@ -41,8 +41,7 @@ Binlog parsing, raw event extraction, normalization, and parse-progress contract
 - `func NewParser() Parser`
 - `func NewRemoteParser(ctx, FrameSource, RemoteBoundary) Parser` — remote replication frames through the same checked decode; `FrameSource` is the mockable `internal/remote` seam (ADR 0021).
 - `type FrameSource`, `type RemoteBoundary` — the remote input seam and the connect-time end (`File`, `Size`).
-- `func NormalizeRawEvent(RawEvent) (*model.NormalizedEvent, error)` — Preserves available provenance and bounds SQL to 4096 UTF-8-safe bytes. Independent management QUERY becomes `ADMIN`, not `DDL`. Other non-Ignored QUERY becomes `UNCLASSIFIED_QUERY`.
-- `func NormalizeRawEventInto(RawEvent, *model.NormalizedEvent) (bool, error)`
+- `func NormalizeRawEventPtrInto(*RawEvent, *model.NormalizedEvent) (bool, error)` — Preserves available provenance and bounds SQL to 4096 UTF-8-safe bytes. Independent management QUERY becomes `ADMIN`, not `DDL`. Other non-Ignored QUERY becomes `UNCLASSIFIED_QUERY`.
 - `func IsIgnoredQuery(query string) bool` — Session-prefix `SET` that is not `SET ROLE`, `SET DEFAULT ROLE`, or `SET PASSWORD`.
 - `func IsIgnoredQueryEvent(RawEvent) bool` — QUERY event whose SQL is Ignored QUERY. It is still dropped and does not close a group.
 - `func ProbeFile(path string) (FileProbe, error)`

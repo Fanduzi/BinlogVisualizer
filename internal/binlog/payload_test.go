@@ -332,7 +332,7 @@ func eventTypes(raws []RawEvent) []string {
 func countNormalizedRowOps(t *testing.T, raws []RawEvent) (inserts, updates, deletes int) {
 	t.Helper()
 	for _, raw := range raws {
-		ev, err := NormalizeRawEvent(raw)
+		ev, err := testNormalizeRawEvent(raw)
 		if err != nil {
 			t.Fatalf("normalize %s: %v", raw.EventType, err)
 		}
