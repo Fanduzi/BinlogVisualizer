@@ -105,16 +105,23 @@ FLUSH LOGS;`)
 		t.Fatalf("auth failure = %v, want input; stderr=%s", err, stderr)
 	}
 
-	// On a host MySQL 8.0 server (not a container-bridged instance), verify
-	// live Unix domain socket connectivity across analyze, flashback, and redo.
-	if os.Getenv("BINLOGVIZ_E2E_PORT") == "" && e2eDatadirPrefix() == "" {
-		verifyAnalyzeRemoteUnixSocket(t, last)
+	// When a host-accessible Unix socket is available (either via explicit
+	// BINLOGVIZ_E2E_SOCKET from a bind-mounted service container or a direct
+	// host MySQL server), verify live Unix socket connectivity across analyze,
+	// flashback, and redo.
+	if sock := strings.TrimSpace(os.Getenv("BINLOGVIZ_E2E_SOCKET")); sock != "" {
+		verifyAnalyzeRemoteUnixSocket(t, last, sock)
+	} else if os.Getenv("BINLOGVIZ_E2E_PORT") == "" && e2eDatadirPrefix() == "" {
+		verifyAnalyzeRemoteUnixSocket(t, last, "")
 	}
 }
 
-func verifyAnalyzeRemoteUnixSocket(t *testing.T, lastBinlog string) {
+func verifyAnalyzeRemoteUnixSocket(t *testing.T, lastBinlog, sockOverride string) {
 	t.Helper()
-	sock := strings.TrimSpace(e2eMySQL(t, "SELECT @@socket"))
+	sock := sockOverride
+	if sock == "" {
+		sock = strings.TrimSpace(e2eMySQL(t, "SELECT @@socket"))
+	}
 	if sock == "" {
 		t.Fatal("SELECT @@socket returned empty path")
 	}
