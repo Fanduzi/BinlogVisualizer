@@ -92,7 +92,8 @@ func TestContainerDockerfileRuntimeAndTargets(t *testing.T) {
 }
 
 // Every container smoke invocation must run read-only, reject root images,
-// verify --detail-store none succeeds, and verify removed --detail-store duckdb exits 3.
+// verify mcp --allow-dir . --list-tools outputs the 8-tool JSON catalog, and
+// verify removed --detail-store exits 3 as an unknown flag.
 func TestContainerSmokeScriptEnforcesReadOnlyAndPureGoContract(t *testing.T) {
 	path := filepath.Join(repoRoot(t), "scripts", "container_smoke.sh")
 	info, err := os.Stat(path)
@@ -114,9 +115,11 @@ func TestContainerSmokeScriptEnforcesReadOnlyAndPureGoContract(t *testing.T) {
 		"analyze -",
 		"--tz Asia/Shanghai --format json",
 		"+08:00",
+		"mcp --allow-dir . --list-tools",
+		"analyze_binlog",
 		"--detail-store none",
 		"--detail-store duckdb",
-		"has been removed",
+		"unknown flag: --detail-store",
 		"--tmpfs /tmp",
 		"TMPDIR=/tmp",
 	} {
@@ -126,8 +129,8 @@ func TestContainerSmokeScriptEnforcesReadOnlyAndPureGoContract(t *testing.T) {
 	}
 
 	runLines := regexp.MustCompile(`(?m)^docker run\b.*$`).FindAllString(script, -1)
-	if len(runLines) < 6 {
-		t.Fatalf("scripts/container_smoke.sh has %d docker run checks, want at least 6", len(runLines))
+	if len(runLines) < 7 {
+		t.Fatalf("scripts/container_smoke.sh has %d docker run checks, want at least 7", len(runLines))
 	}
 	for _, line := range runLines {
 		if !strings.Contains(line, "--rm") || !strings.Contains(line, "--read-only") {

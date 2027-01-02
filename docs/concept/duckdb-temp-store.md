@@ -1,12 +1,11 @@
 # DuckDB Temp Store (Removed)
 
-> **Status: Removed.** The legacy DuckDB temporary detail store (`--detail-store duckdb` and the `github.com/marcboeker/go-duckdb` CGO dependency) has been removed. BinlogViz now builds and ships as a pure-Go (`CGO_ENABLED=0`) binary using the default bounded streaming and unlinked temp-file spill engine.
+> **Status: Removed completely for v1.0.** The legacy DuckDB temporary detail store (`github.com/marcboeker/go-duckdb` CGO dependency) and the `--detail-store` CLI flag have been completely removed. BinlogViz now builds and ships as a pure-Go (`CGO_ENABLED=0`) binary using the default bounded streaming and unlinked temp-file spill engine.
 
 ## Migration
 
-- Omit `--detail-store` (recommended).
-- `--detail-store none` remains accepted as a transition no-op so existing scripts that pinned the v0.19.0+ default keep working.
-- `--detail-store duckdb` exits with code `3` (`usage`) and an actionable migration message pointing to the default bounded streaming and spill engine.
+- Remove `--detail-store` from any existing scripts or command invocations.
+- Passing `--detail-store` with any value (including `none` or `duckdb`) is no longer accepted and exits with code `3` (`usage`, `unknown flag: --detail-store`).
 
 ## Why It Was Removed
 

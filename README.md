@@ -41,16 +41,16 @@ brew install --cask binlogviz
 
 This path installs the prebuilt release artifact and removes the macOS quarantine attribute during installation. Nothing else is needed: BinlogViz ships as a self-contained pure-Go binary.
 
-### Linux: install.sh or a tarball
+### Linux: packages, install.sh, or a tarball
 
 ```bash
 curl -fsSLO https://raw.githubusercontent.com/Fanduzi/BinlogVisualizer/main/install.sh
 sh ./install.sh            # latest release; pin with --version vX.Y.Z
 ```
 
-`install.sh` downloads the archive for this platform, verifies the sha256 against `checksums.txt` (pass `--no-verify` to skip it on purpose), and installs the binary. It accepts `--version vX.Y.Z`, `--bin-dir DIR`, and `--dry-run`. `/usr/local/bin` needs root: use `sudo`, or `sh ./install.sh --bin-dir ~/.local/bin`.
+`install.sh` verifies sha256 against `checksums.txt` (`--no-verify` skips) and accepts `--version vX.Y.Z`, `--bin-dir DIR` (use `~/.local/bin` without root), and `--dry-run`.
 
-Tarballs for amd64/arm64 on Linux and macOS are on [GitHub Releases](https://github.com/Fanduzi/BinlogVisualizer/releases); each unpacks loose files (binary, READMEs, `LICENSE`, `docs/`, `testdata/`, `incident.yaml`), so unpack into its own directory.
+[GitHub Releases](https://github.com/Fanduzi/BinlogVisualizer/releases) ships native Linux `.deb`/`.rpm` packages (`amd64`/`arm64`), tarballs (unpack into their own directory), an SPDX 2.3 SBOM, and `checksums.txt`. Verify SLSA provenance, SBOM, or GHCR images with `gh attestation verify <file> --repo Fanduzi/BinlogVisualizer`.
 
 ### Container (GHCR)
 
@@ -64,25 +64,11 @@ docker run --rm --read-only -v /path/to/binlogs:/work:ro \
 ### Fallback: Build From Source
 
 ```bash
-git clone https://github.com/Fanduzi/BinlogVisualizer.git
-cd BinlogVisualizer
-
-go build -o binlogviz .
-go install .
-go run . analyze <binlog files...>
+git clone https://github.com/Fanduzi/BinlogVisualizer.git && cd BinlogVisualizer
+go build -o binlogviz .    # or: go install .
 ```
 
-If you build from source without release ldflags, `binlogviz --version` reports `dev` instead of a tagged release version.
-
-### Verify the Binary
-
-```bash
-binlogviz --version
-binlogviz version
-```
-
-- `binlogviz --version` prints only the version string
-- `binlogviz version` prints the ASCII logo plus `binlogviz <version>`
+Source builds without release ldflags report `dev` from `binlogviz --version`; `binlogviz version` prints the logo and version.
 
 ## Quick Start
 
@@ -100,7 +86,7 @@ Release archives ship the same sample and an `incident.yaml` that runs from the 
 ### Inspect one of your own files
 
 ```bash
-binlogviz analyze mysql-bin.000123
+binlogviz analyze mysql-bin.000123          # plain, .gz, or .zst
 cat mysql-bin.000123 | binlogviz analyze -
 ```
 
@@ -158,20 +144,9 @@ binlogviz analyze --from-dir /var/lib/mysql --prefix mysql-bin. --format json > 
 ### Generate a Markdown or HTML report
 
 ```bash
-# Markdown — paste into GitHub issues, wikis, or docs
 binlogviz analyze mysql-bin.000123 --format markdown > report.md
-
-# HTML — on a terminal this writes mysql-bin.000123.html in the current directory
-binlogviz analyze mysql-bin.000123 --format html
-
-# HTML — redirected stdout receives the document instead
-binlogviz analyze mysql-bin.000123 --format html > report.html
-
-# HTML — explicit output path
-binlogviz analyze mysql-bin.000123 --format html --output report.html
-
-# HTML — force stdout even on a terminal
-binlogviz analyze mysql-bin.000123 --format html --output -
+binlogviz analyze mysql-bin.000123 --format html              # writes mysql-bin.000123.html on TTY
+binlogviz analyze mysql-bin.000123 --format html --output -   # or redirect stdout / pass --output report.html
 ```
 
 The HTML report has interactive charts (rows/txns per minute, top tables, operation mix), optional pattern drilldowns, and a five-theme switcher.
@@ -254,6 +229,17 @@ binlogviz workflow run incident.yaml
 
 Comparability, trend ordering, and the `workflow resume`, `status`, `clean`, `export`, `validate`, and `describe` lifecycle are in [Snapshots, Compare, Trend, and Workflow](docs/recipe/compare-trend-workflow.md).
 
+### AI Agents: MCP Server and Skill
+
+Expose 8 read-only, schema-aligned tools over stdio (`--allow-dir` sandbox, opt-in `--allow-remote`) or install the DBA Agent Skill:
+
+```bash
+binlogviz mcp --allow-dir /var/lib/mysql --list-tools
+npx skills add Fanduzi/BinlogVisualizer --skill binlogviz
+```
+
+Setup and sandbox policy: [MCP Server](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/recipe/mcp.md) and [DBA Agent Skill](skills/binlogviz/SKILL.md).
+
 ## How BinlogViz Compares
 
 It sits next to the tools a DBA already has and does not replace them. What differs is what each one takes and gives back:
@@ -280,6 +266,7 @@ binlogviz --lang zh-CN analyze mysql-bin.000123
 
 - **First run:** [Quickstart](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/recipe/quickstart.md), [Analyze Local Binlogs](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/recipe/analyze-local-binlogs.md), [Troubleshoot Common Errors](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/recipe/troubleshoot-common-errors.md)
 - **Recovery:** [Find and Undo Bad Rows](docs/recipe/flashback.md), [Replay as Forward SQL](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/reference/cli.md#redo-command-syntax), [Snapshots, Compare, Trend, and Workflow](docs/recipe/compare-trend-workflow.md)
+- **AI & Agents:** [MCP Server](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/recipe/mcp.md), [DBA Agent Skill](skills/binlogviz/SKILL.md), [Agent Usage Guide](docs/agents/USING-BINLOGVIZ.md)
 - **Contracts:** [CLI Reference](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/reference/cli.md), [Output Format](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/reference/output-format.md), [Input Discovery](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/reference/input-discovery.md), [Analyze Behavior](docs/reference/analyze-behavior.md)
 - **Model and limits:** [Architecture](docs/concept/architecture.md), [Analysis Model](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/concept/analysis-model.md), [Limitations](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/concept/limitations.md)
 - **Policies:** [Compatibility](https://github.com/Fanduzi/BinlogVisualizer/blob/main/COMPATIBILITY.md), [Security](https://github.com/Fanduzi/BinlogVisualizer/blob/main/SECURITY.md)

@@ -308,7 +308,6 @@ func buildMCPAnalyzeOptions(in mcpserver.AnalyzeBinlogInput, loc *time.Location)
 		threadIDs:      in.ThreadIDs,
 		showRows:       in.ShowRows,
 		display:        loc,
-		detailStore:    "none",
 		remote:         in.Remote != nil,
 	}
 	if strings.TrimSpace(in.LargeTrxDuration) != "" {
@@ -364,7 +363,6 @@ func buildMCPFlashbackOptions(in mcpserver.PlanFlashbackInput, loc *time.Locatio
 		conflict:       in.Conflict,
 		plan:           true,
 		display:        loc,
-		detailStore:    "none",
 		remote:         in.Remote != nil,
 	}
 	if in.ConflictLimit != nil {
@@ -394,7 +392,6 @@ func buildMCPRedoOptions(in mcpserver.PlanRedoInput, loc *time.Location) *analyz
 		where:          in.Where,
 		plan:           true,
 		display:        loc,
-		detailStore:    "none",
 		remote:         in.Remote != nil,
 	}
 	applyMCPPositionPointers(opts, in.StartPosition, in.StopPosition)

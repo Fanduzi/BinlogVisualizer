@@ -147,10 +147,6 @@
     "description": "大事务时长阈值标志描述",
     "other": "已提交大事务告警，以及未提交开放 DML 警告的时长阈值"
   },
-  "cmd.analyze.flag.detailStore": {
-    "description": "已弃用的明细存储后端标志描述",
-    "other": "已弃用的过渡兼容选项：仅接受 none（duckdb 已移除）"
-  },
   "cmd.analyze.flag.host": {
     "description": "远程 host 标志描述",
     "other": "从在线服务器读取 binlog 事件：host 或 host:port；设置后进入远程输入模式"

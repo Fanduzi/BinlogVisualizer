@@ -103,7 +103,7 @@ BinlogViz 把报告数据保留在 `stdout`，把面向人的状态输出放在 
 
 BinlogViz 以纯 Go（`CGO_ENABLED=0`）构建。报告直接从有界流式聚合器（`ReportAggregator`）组装；仅当宽 `(表, 分钟)` 活动序列（ADR 0019）或复制延迟样本数超过内联阈值时，才会溢出到匿名临时文件。
 
-历史遗留的 DuckDB 临时明细存储（`--detail-store duckdb`）已经移除；`--detail-store none` 仍作为过渡期空操作保留。详见 [DuckDB 临时存储历史说明](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/concept/duckdb-temp-store.zh-CN.md)。
+历史遗留的 DuckDB 临时明细存储与 `--detail-store` CLI 标志均已彻底移除。详见 [DuckDB 临时存储历史说明](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/concept/duckdb-temp-store.zh-CN.md)。
 
 ## 模块
 

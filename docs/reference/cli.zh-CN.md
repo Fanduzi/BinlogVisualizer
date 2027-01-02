@@ -228,7 +228,6 @@ binlogviz analyze --defaults-file ~/.binlogviz.my.cnf
 | `--show-minutes` | `false` | 在文本报告中展示分钟级活动。 |
 | `--show-patterns` | `false` | 在文本报告中展示写入形态。 |
 | `--show-fingerprints` | `false` | 在文本报告中展示语句指纹排名。 |
-| `--detail-store` | `none` | 已弃用的过渡兼容选项：仅接受 `none`。传入 `duckdb` 会以退出码 `3`（`usage`）失败，并提示迁移至默认的有界流式与 spill 引擎。 |
 | `--detect-spikes` | `false` | 启用写入尖峰检测。 |
 | `--large-trx-rows` | `1000` | 大事务告警的行数阈值。 |
 | `--large-trx-duration` | `30s` | 大事务告警的持续时间阈值。 |

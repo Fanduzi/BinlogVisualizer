@@ -1,12 +1,11 @@
 # DuckDB 临时存储（已移除）
 
-> **状态：已移除。** 历史遗留的 DuckDB 临时明细存储（`--detail-store duckdb` 以及 `github.com/marcboeker/go-duckdb` CGO 依赖）已经移除。BinlogViz 现在以纯 Go（`CGO_ENABLED=0`）构建和分发，统一使用默认的有界流式聚合与匿名临时文件 spill 引擎。
+> **状态：已在 v1.0 彻底移除。** 历史遗留的 DuckDB 临时明细存储（`github.com/marcboeker/go-duckdb` CGO 依赖）以及 `--detail-store` CLI 标志均已彻底移除。BinlogViz 现在以纯 Go（`CGO_ENABLED=0`）构建和分发，统一使用默认的有界流式聚合与匿名临时文件 spill 引擎。
 
 ## 迁移说明
 
-- 推荐直接省略 `--detail-store`。
-- `--detail-store none` 仍作为过渡期空操作保留，以确保显式传过 v0.19.0+ 默认值的脚本继续兼容。
-- `--detail-store duckdb` 会以退出码 `3`（`usage`）失败，并给出指向默认有界流式与 spill 引擎的迁移提示。
+- 请从既有脚本或调用命令中移除 `--detail-store`。
+- 传入任何取值的 `--detail-store`（包括 `none` 或 `duckdb`）都不再被接受，会以退出码 `3`（`usage`，`unknown flag: --detail-store`）失败。
 
 ## 为什么移除
 

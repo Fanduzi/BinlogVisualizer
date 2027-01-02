@@ -100,7 +100,6 @@ type analyzeOptions struct {
 	display                *time.Location
 	topTablesChanged       bool
 	topTransactionsChanged bool
-	detailStore            string
 	remote                 bool
 	remoteHost             string
 	remotePort             uint16
