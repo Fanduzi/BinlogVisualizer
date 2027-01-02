@@ -1,0 +1,63 @@
+# yaml-language-server: $schema=https://nfpm.goreleaser.com/static/schema.json
+name: binlogviz
+arch: "${ARCH}"
+platform: linux
+version: "${VERSION}"
+version_schema: semver
+section: database
+priority: optional
+maintainer: "Fan() <18501341937@163.com>"
+homepage: "https://github.com/Fanduzi/BinlogVisualizer"
+license: "Apache-2.0"
+description: |-
+  Local CLI for MySQL ROW binlog analysis, flashback, and redo
+  BinlogViz analyzes MySQL and MariaDB ROW-format binary logs offline or over
+  the replication protocol, producing structured text, JSON, Markdown, and HTML
+  reports, snapshot comparisons, trends, incident workflows, and guarded
+  flashback/redo SQL plans.
+contents:
+  - src: "${BIN_PATH}"
+    dst: /usr/bin/binlogviz
+    expand: true
+    file_info:
+      mode: 0755
+  - src: LICENSE
+    dst: /usr/share/licenses/binlogviz/LICENSE
+    file_info:
+      mode: 0644
+  - src: README.md
+    dst: /usr/share/doc/binlogviz/README.md
+    file_info:
+      mode: 0644
+  - src: README_ZH.md
+    dst: /usr/share/doc/binlogviz/README_ZH.md
+    file_info:
+      mode: 0644
+  - src: COMPATIBILITY.md
+    dst: /usr/share/doc/binlogviz/COMPATIBILITY.md
+    file_info:
+      mode: 0644
+  - src: docs/agents/USING-BINLOGVIZ.md
+    dst: /usr/share/doc/binlogviz/USING-BINLOGVIZ.md
+    file_info:
+      mode: 0644
+  - src: docs/agents/USING-BINLOGVIZ.zh-CN.md
+    dst: /usr/share/doc/binlogviz/USING-BINLOGVIZ.zh-CN.md
+    file_info:
+      mode: 0644
+  - src: docs/schema/*.json
+    dst: /usr/share/doc/binlogviz/schema/
+    file_info:
+      mode: 0644
+  - src: skills/README.md
+    dst: /usr/share/doc/binlogviz/skills/README.md
+    file_info:
+      mode: 0644
+  - src: skills/binlogviz/SKILL.md
+    dst: /usr/share/doc/binlogviz/skills/binlogviz/SKILL.md
+    file_info:
+      mode: 0644
+  - src: skills/binlogviz/references/exit-codes.md
+    dst: /usr/share/doc/binlogviz/skills/binlogviz/references/exit-codes.md
+    file_info:
+      mode: 0644

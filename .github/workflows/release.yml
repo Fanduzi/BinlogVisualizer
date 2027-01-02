@@ -157,13 +157,155 @@ jobs:
           name: dist-${{ matrix.goos }}-${{ matrix.goarch }}
           path: dist/*.tar.gz
 
+  package-linux:
+    name: package-linux
+    needs: [build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Download Linux amd64 archive
+        uses: actions/download-artifact@v8
+        with:
+          name: dist-linux-amd64
+          path: dist/linux-amd64
+      - name: Download Linux arm64 archive
+        uses: actions/download-artifact@v8
+        with:
+          name: dist-linux-arm64
+          path: dist/linux-arm64
+      - name: Install nfpm and Linux package tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          NFPM_VERSION="2.49.2"
+          NFPM_TARBALL="nfpm_${NFPM_VERSION}_Linux_x86_64.tar.gz"
+          NFPM_SHA256="494554fc9105c0bcea5c5e8e6cb9b4ac155ff5b22f27501c9e9e8d8803ca1c15"
+          NFPM_DIR="${RUNNER_TEMP}/nfpm"
+          mkdir -p "${NFPM_DIR}/bin"
+          curl -fsSL --retry 3 --retry-delay 2 \
+            "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}/${NFPM_TARBALL}" \
+            -o "${NFPM_DIR}/${NFPM_TARBALL}"
+          printf '%s  %s\n' "${NFPM_SHA256}" "${NFPM_DIR}/${NFPM_TARBALL}" | sha256sum -c -
+          tar -xzf "${NFPM_DIR}/${NFPM_TARBALL}" -C "${NFPM_DIR}/bin" nfpm
+          chmod +x "${NFPM_DIR}/bin/nfpm"
+          printf '%s\n' "${NFPM_DIR}/bin" >> "${GITHUB_PATH}"
+          "${NFPM_DIR}/bin/nfpm" --version
+          if ! command -v rpm >/dev/null 2>&1 || ! command -v rpm2cpio >/dev/null 2>&1 || ! command -v cpio >/dev/null 2>&1; then
+            sudo apt-get update && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y rpm cpio
+          fi
+      - name: Build Linux deb and rpm packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF_TYPE:-}" == "tag" ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="0.0.0-ci.${GITHUB_SHA:0:12}"
+          fi
+          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct "${GITHUB_SHA}")"
+          pkg_bin="${RUNNER_TEMP}/pkg-bin"
+          rm -rf "${pkg_bin}" dist/packages
+          mkdir -p "${pkg_bin}/amd64" "${pkg_bin}/arm64" dist/packages
+          shopt -s nullglob
+          amd64_archives=(dist/linux-amd64/*_linux_amd64.tar.gz)
+          arm64_archives=(dist/linux-arm64/*_linux_arm64.tar.gz)
+          if [[ "${#amd64_archives[@]}" -ne 1 ]] || [[ "${#arm64_archives[@]}" -ne 1 ]]; then
+            echo "expected exactly one amd64 archive and one arm64 archive" >&2
+            exit 1
+          fi
+          tar -xzf "${amd64_archives[0]}" -C "${pkg_bin}/amd64" binlogviz
+          tar -xzf "${arm64_archives[0]}" -C "${pkg_bin}/arm64" binlogviz
+          test -x "${pkg_bin}/amd64/binlogviz"
+          test -x "${pkg_bin}/arm64/binlogviz"
+          for arch in amd64 arm64; do
+            VERSION="${VERSION}" ARCH="${arch}" BIN_PATH="${pkg_bin}/${arch}/binlogviz" \
+              nfpm package --config packaging/nfpm.yaml --packager deb \
+                --target "dist/packages/binlogviz_${VERSION}_linux_${arch}.deb"
+            VERSION="${VERSION}" ARCH="${arch}" BIN_PATH="${pkg_bin}/${arch}/binlogviz" \
+              nfpm package --config packaging/nfpm.yaml --packager rpm \
+                --target "dist/packages/binlogviz_${VERSION}_linux_${arch}.rpm"
+          done
+      - name: Smoke test Linux packages
+        env:
+          BINLOGVIZ_SMOKE_EXPECT_COMMIT: ${{ github.sha }}
+          BINLOGVIZ_SMOKE_REQUIRE_COMMIT: "1"
+        run: bash scripts/package_smoke.sh dist/packages/*.deb dist/packages/*.rpm
+      - name: Upload Linux packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: dist-linux-packages
+          path: |
+            dist/packages/*.deb
+            dist/packages/*.rpm
+
+  sbom:
+    name: sbom
+    needs: [build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Prepare SPDX SBOM output path
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF_TYPE:-}" == "tag" ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="ci-${GITHUB_SHA}"
+          fi
+          sbom_dir="${RUNNER_TEMP}/sbom"
+          rm -rf "${sbom_dir}"
+          mkdir -p "${sbom_dir}"
+          printf 'SBOM_VERSION=%s\n' "${VERSION}" >> "${GITHUB_ENV}"
+          printf 'SBOM_PATH=%s/binlogviz_%s_sbom.spdx.json\n' "${sbom_dir}" "${VERSION}" >> "${GITHUB_ENV}"
+      - name: Generate SPDX 2.3 SBOM
+        uses: anchore/sbom-action@v0.24.4
+        with:
+          path: .
+          format: spdx-json
+          output-file: ${{ env.SBOM_PATH }}
+          upload-artifact: false
+          upload-release-assets: false
+      - name: Validate SPDX 2.3 SBOM
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - "${SBOM_PATH}" <<'PY'
+          import json, sys
+          path = sys.argv[1]
+          with open(path, "r", encoding="utf-8") as fh:
+              doc = json.load(fh)
+          spdx_version = doc.get("spdxVersion", "")
+          spdx_id = doc.get("SPDXID", "")
+          packages = doc.get("packages", [])
+          if spdx_version != "SPDX-2.3":
+              raise SystemExit(f"expected spdxVersion SPDX-2.3, got {spdx_version!r}")
+          if spdx_id != "SPDXRef-DOCUMENT":
+              raise SystemExit(f"expected SPDXID SPDXRef-DOCUMENT, got {spdx_id!r}")
+          if not isinstance(packages, list) or len(packages) == 0:
+              raise SystemExit("expected non-empty SPDX packages array")
+          names = {p.get("name", "") for p in packages if isinstance(p, dict)}
+          if not any("go-mysql" in n for n in names):
+              raise SystemExit(f"expected Go module dependencies in SPDX SBOM, got sample: {sorted(names)[:10]}")
+          print(f"sbom: verified {spdx_version} with {len(packages)} packages at {path}")
+          PY
+      - name: Upload SPDX SBOM artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: dist-sbom
+          path: ${{ env.SBOM_PATH }}
+
   release:
     name: github-release
-    needs: [build, validate-homebrew]
+    needs: [build, package-linux, sbom, validate-homebrew]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
@@ -174,10 +316,21 @@ jobs:
         run: |
           set -euo pipefail
           VERSION="${GITHUB_REF_NAME#v}"
+          rm -rf release
           mkdir -p release
-          find dist -type f -name '*.tar.gz' -exec cp {} release/ \;
+          find dist -type f \( -name '*.tar.gz' -o -name '*.deb' -o -name '*.rpm' -o -name '*_sbom.spdx.json' \) -exec cp {} release/ \;
           cd release
-          shasum -a 256 *.tar.gz > "binlogviz_${VERSION}_checksums.txt"
+          LC_ALL=C shasum -a 256 \
+            "binlogviz_${VERSION}_darwin_amd64.tar.gz" \
+            "binlogviz_${VERSION}_darwin_arm64.tar.gz" \
+            "binlogviz_${VERSION}_linux_amd64.tar.gz" \
+            "binlogviz_${VERSION}_linux_arm64.tar.gz" \
+            "binlogviz_${VERSION}_linux_amd64.deb" \
+            "binlogviz_${VERSION}_linux_arm64.deb" \
+            "binlogviz_${VERSION}_linux_amd64.rpm" \
+            "binlogviz_${VERSION}_linux_arm64.rpm" \
+            "binlogviz_${VERSION}_sbom.spdx.json" \
+            > "binlogviz_${VERSION}_checksums.txt"
           ENGLISH_NOTE="${GITHUB_WORKSPACE}/docs/releases/release-notes-v${VERSION}.md"
           CHINESE_NOTE="${GITHUB_WORKSPACE}/docs/releases/release-notes-v${VERSION}.zh-CN.md"
           if [[ ! -f "${ENGLISH_NOTE}" ]]; then
@@ -197,14 +350,36 @@ jobs:
             printf '\n\n---\n\n## 中文\n\n'
             cat "${CHINESE_NOTE}"
           } > "${BODY_FILE}"
+          printf 'RELEASE_VERSION=%s\n' "${VERSION}" >> "$GITHUB_ENV"
           printf 'RELEASE_BODY_PATH=%s/%s\n' "$PWD" "${BODY_FILE}" >> "$GITHUB_ENV"
       - name: Publish GitHub Release
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v3
         with:
           body_path: ${{ env.RELEASE_BODY_PATH }}
           files: |
             release/*.tar.gz
+            release/*.deb
+            release/*.rpm
+            release/*_sbom.spdx.json
             release/*_checksums.txt
+      - name: Attest build provenance for release artifacts
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        uses: actions/attest@v4
+        with:
+          subject-path: |
+            release/*.tar.gz
+            release/*.deb
+            release/*.rpm
+      - name: Attest SPDX SBOM for release artifacts
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        uses: actions/attest@v4
+        with:
+          subject-path: |
+            release/*.tar.gz
+            release/*.deb
+            release/*.rpm
+          sbom-path: release/binlogviz_${{ env.RELEASE_VERSION }}_sbom.spdx.json
 
       - name: Generate Homebrew cask definition
         shell: bash
@@ -267,6 +442,7 @@ jobs:
           EOF
 
       - name: Sync Homebrew tap cask
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
         run: |
@@ -298,6 +474,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v7
       - name: Download Linux amd64 archive
@@ -372,6 +550,7 @@ jobs:
             type=semver,pattern=v{{version}}
             type=semver,pattern=v{{major}}.{{minor}}
       - name: Build and push multi-arch container image to GHCR
+        id: push
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         uses: docker/build-push-action@v7
         with:
@@ -380,8 +559,17 @@ jobs:
           target: release
           platforms: linux/amd64,linux/arm64
           push: true
+          sbom: true
+          provenance: mode=max
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
             VERSION=${{ env.CONTAINER_VERSION }}
             COMMIT=${{ github.sha }}
+      - name: Attest container image provenance
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        uses: actions/attest@v4
+        with:
+          subject-name: ghcr.io/fanduzi/binlogviz
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true

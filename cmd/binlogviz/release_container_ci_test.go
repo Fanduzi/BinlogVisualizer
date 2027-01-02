@@ -184,7 +184,7 @@ func TestReleaseContainerPublishJobContract(t *testing.T) {
 	raw := readContainerFile(t, filepath.Join(repoRoot(t), ".github", "workflows", "release.yml"))
 	wf := parseContainerWorkflow(t, ".github/workflows/release.yml")
 
-	if wf.Permissions["contents"] != "read" || wf.Permissions["packages"] != "" {
+	if wf.Permissions["contents"] != "read" || len(wf.Permissions) != 1 {
 		t.Errorf("release.yml top-level permissions must stay minimal (contents: read only), got %v", wf.Permissions)
 	}
 
@@ -209,8 +209,11 @@ func TestReleaseContainerPublishJobContract(t *testing.T) {
 	if strings.Contains(ciJob(t, raw, "container"), "if: always()") {
 		t.Fatal("release.yml container job must not use if: always()")
 	}
-	if job.Permissions["contents"] != "read" || job.Permissions["packages"] != "write" {
-		t.Errorf("release.yml container job permissions must be contents: read and packages: write, got %v", job.Permissions)
+	if job.Permissions["contents"] != "read" ||
+		job.Permissions["packages"] != "write" ||
+		job.Permissions["id-token"] != "write" ||
+		job.Permissions["attestations"] != "write" {
+		t.Errorf("release.yml container job permissions must include contents: read, packages: write, id-token: write, attestations: write; got %v", job.Permissions)
 	}
 
 	assertReleaseContainerSteps(t, job.Steps)
@@ -226,8 +229,10 @@ type releaseContainerSeen struct {
 	ghcrLogin     bool
 	metadata      bool
 	multiArchPush bool
+	imageAttest   bool
 	smokeIdx      int
 	firstPushIdx  int
+	attestIdx     int
 }
 
 func assertReleaseContainerSteps(t *testing.T, steps []containerStepSpec) {
@@ -244,6 +249,7 @@ func assertReleaseContainerSteps(t *testing.T, steps []containerStepSpec) {
 		actions:      map[string]bool{},
 		smokeIdx:     -1,
 		firstPushIdx: -1,
+		attestIdx:    -1,
 	}
 
 	for i, step := range steps {
@@ -264,11 +270,14 @@ func assertReleaseContainerSteps(t *testing.T, steps []containerStepSpec) {
 	if !seen.localBuild || !seen.smokeRun {
 		t.Errorf("release.yml container job must build and smoke-test linux/amd64 locally: build=%v smoke=%v", seen.localBuild, seen.smokeRun)
 	}
-	if !seen.ghcrLogin || !seen.metadata || !seen.multiArchPush {
-		t.Errorf("release.yml container job must publish multi-arch image to ghcr.io: login=%v meta=%v push=%v", seen.ghcrLogin, seen.metadata, seen.multiArchPush)
+	if !seen.ghcrLogin || !seen.metadata || !seen.multiArchPush || !seen.imageAttest {
+		t.Errorf("release.yml container job must publish and attest multi-arch image to ghcr.io: login=%v meta=%v push=%v attest=%v", seen.ghcrLogin, seen.metadata, seen.multiArchPush, seen.imageAttest)
 	}
 	if seen.smokeIdx < 0 || seen.firstPushIdx < 0 || seen.smokeIdx > seen.firstPushIdx {
 		t.Errorf("release.yml container job must run container_smoke.sh before pushing: smokeIdx=%d pushIdx=%d", seen.smokeIdx, seen.firstPushIdx)
+	}
+	if seen.attestIdx <= seen.firstPushIdx {
+		t.Errorf("release.yml container job must attest image provenance after pushing: pushIdx=%d attestIdx=%d", seen.firstPushIdx, seen.attestIdx)
 	}
 }
 
@@ -304,6 +313,14 @@ func inspectReleaseContainerStep(t *testing.T, idx int, step containerStepSpec, 
 		}
 	case "docker/build-push-action@v7":
 		inspectBuildPushStep(t, idx, step, tagGate, seen)
+	case "actions/attest@v4":
+		assertTagGatedStep(t, step, tagGate)
+		if step.With["subject-name"] == "ghcr.io/fanduzi/binlogviz" &&
+			step.With["subject-digest"] == "${{ steps.push.outputs.digest }}" &&
+			step.With["push-to-registry"] == "true" {
+			seen.imageAttest = true
+			seen.attestIdx = idx
+		}
 	}
 
 	if strings.Contains(step.Run, "amd64") && strings.Contains(step.Run, "arm64") && strings.Contains(step.Run, "tar -xzf") {
@@ -323,8 +340,11 @@ func inspectBuildPushStep(t *testing.T, idx int, step containerStepSpec, tagGate
 		if seen.firstPushIdx < 0 {
 			seen.firstPushIdx = idx
 		}
-		if step.With["target"] == "release" &&
+		if step.ID == "push" &&
+			step.With["target"] == "release" &&
 			step.With["platforms"] == "linux/amd64,linux/arm64" &&
+			step.With["sbom"] == "true" &&
+			step.With["provenance"] == "mode=max" &&
 			strings.Contains(step.With["tags"], "steps.meta.outputs.tags") {
 			seen.multiArchPush = true
 		}
@@ -355,12 +375,22 @@ func TestReleasePublishGateBlocksManualTagDispatch(t *testing.T) {
 		"job release": strings.TrimSpace(wf.Jobs["release"].If),
 	}
 	for _, name := range []string{
+		"Publish GitHub Release",
+		"Attest build provenance for release artifacts",
+		"Attest SPDX SBOM for release artifacts",
+		"Sync Homebrew tap cask",
+	} {
+		step := findWorkflowStep(t, wf.Jobs["release"].Steps, name)
+		gates["release step "+name] = strings.TrimSpace(step.If)
+	}
+	for _, name := range []string{
 		"Log in to GitHub Container Registry",
 		"Compute container tags and labels",
 		"Build and push multi-arch container image to GHCR",
+		"Attest container image provenance",
 	} {
 		step := findWorkflowStep(t, wf.Jobs["container"].Steps, name)
-		gates["step "+name] = strings.TrimSpace(step.If)
+		gates["container step "+name] = strings.TrimSpace(step.If)
 	}
 
 	cases := []struct {
@@ -400,11 +430,14 @@ func TestReleaseBranchArchiveVersionIsSlashSafe(t *testing.T) {
 	raw := readContainerFile(t, filepath.Join(repoRoot(t), ".github", "workflows", "release.yml"))
 	wf := parseContainerWorkflow(t, ".github/workflows/release.yml")
 	targets := []struct {
-		job  string
-		step string
+		job   string
+		step  string
+		ciVer string
 	}{
-		{job: "build", step: "Build archive"},
-		{job: "container", step: "Stage pre-verified Linux binaries"},
+		{job: "build", step: "Build archive", ciVer: `VERSION="ci-${GITHUB_SHA}"`},
+		{job: "package-linux", step: "Build Linux deb and rpm packages", ciVer: `VERSION="0.0.0-ci.${GITHUB_SHA:0:12}"`},
+		{job: "sbom", step: "Prepare SPDX SBOM output path", ciVer: `VERSION="ci-${GITHUB_SHA}"`},
+		{job: "container", step: "Stage pre-verified Linux binaries", ciVer: `VERSION="ci-${GITHUB_SHA}"`},
 	}
 
 	for _, target := range targets {
@@ -412,7 +445,7 @@ func TestReleaseBranchArchiveVersionIsSlashSafe(t *testing.T) {
 		for _, want := range []string{
 			`if [[ "${GITHUB_REF_TYPE:-}" == "tag" ]]; then`,
 			`VERSION="${GITHUB_REF_NAME#v}"`,
-			`VERSION="ci-${GITHUB_SHA}"`,
+			target.ciVer,
 		} {
 			if !strings.Contains(step.Run, want) {
 				t.Errorf("release.yml %s/%q missing %q", target.job, target.step, want)
