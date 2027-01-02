@@ -89,6 +89,12 @@ archives:
         dst: docs/schema/version.json
       - src: docs/schema/flashback-verify.json
         dst: docs/schema/flashback-verify.json
+      - src: skills/README.md
+        dst: skills/README.md
+      - src: skills/binlogviz/SKILL.md
+        dst: skills/binlogviz/SKILL.md
+      - src: skills/binlogviz/references/exit-codes.md
+        dst: skills/binlogviz/references/exit-codes.md
 
 checksum:
   name_template: "{{ .ProjectName }}_{{ .Version }}_checksums.txt"

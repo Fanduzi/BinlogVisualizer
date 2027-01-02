@@ -5,6 +5,7 @@ This file records user-visible changes for tagged releases.
 ## [Unreleased]
 
 - Added pure-Go read-only stdio MCP server subcommand (`binlogviz mcp`) backed by `github.com/modelcontextprotocol/go-sdk` with 8 schema-aligned tools (`analyze_binlog`, `compare_reports`, `trend_snapshots`, `plan_flashback`, `plan_redo`, `list_snapshots`, `show_snapshot`, `describe_workflow`), `--list-tools` discovery probe, required `--allow-dir` path allowlist (lexical + symlink containment, stdin/device rejection, optional `--allow-any-path` and `--snapshot-dir`), opt-in `--allow-remote` streaming without exposing `password` or `detail_store` in tool schemas, `--max-output-bytes` fail-closed response capping, `--max-concurrent` concurrency limiting, credential redaction, and bilingual MCP setup docs (`docs/recipe/mcp{,.zh-CN}.md`, `docs/reference/cli{,.zh-CN}.md`).
+- Added the root installable DBA agent skill (`skills/README.md`, `skills/binlogviz/SKILL.md`, and `skills/binlogviz/references/exit-codes.md`) for `npx skills add Fanduzi/BinlogVisualizer --skill binlogviz` and offline release archives, covering MCP-first / CLI-fallback MySQL and MariaDB `ROW` binlog triage, compare/trend workflows, safe read-only flashback/redo planning, and automated skill and archive guard tests.
 
 ## v0.49.0
 

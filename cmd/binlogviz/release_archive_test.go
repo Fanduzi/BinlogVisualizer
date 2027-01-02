@@ -59,6 +59,9 @@ func TestReleaseArchiveListsBinarySampleAndWorkflowPlan(t *testing.T) {
 		"docs/recipe/compare-trend-workflow.zh-CN.md",
 		"docs/concept/architecture.md",
 		"docs/concept/architecture.zh-CN.md",
+		"skills/README.md",
+		"skills/binlogviz/SKILL.md",
+		"skills/binlogviz/references/exit-codes.md",
 	}
 	for _, name := range required {
 		if !tarListingContains(listing, name) {
@@ -110,6 +113,22 @@ func TestReleaseArchiveListsBinarySampleAndWorkflowPlan(t *testing.T) {
 	}
 	if st.Size() != 1500 {
 		t.Fatalf("bundled sample must be the 1500-byte ROW fixture, got %d bytes", st.Size())
+	}
+}
+
+func TestReleaseArchiveFilesMatchGoReleaser(t *testing.T) {
+	shipped, err := releaseArchiveFiles(repoRoot(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"skills/README.md",
+		"skills/binlogviz/SKILL.md",
+		"skills/binlogviz/references/exit-codes.md",
+	} {
+		if _, ok := shipped[want]; !ok {
+			t.Errorf("release archive file list missing %q", want)
+		}
 	}
 }
 
