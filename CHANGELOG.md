@@ -4,6 +4,8 @@ This file records user-visible changes for tagged releases.
 
 ## [Unreleased]
 
+- Added pure-Go read-only stdio MCP server subcommand (`binlogviz mcp`) backed by `github.com/modelcontextprotocol/go-sdk` with 8 schema-aligned tools (`analyze_binlog`, `compare_reports`, `trend_snapshots`, `plan_flashback`, `plan_redo`, `list_snapshots`, `show_snapshot`, `describe_workflow`), `--list-tools` discovery probe, required `--allow-dir` path allowlist (lexical + symlink containment, stdin/device rejection, optional `--allow-any-path` and `--snapshot-dir`), opt-in `--allow-remote` streaming without exposing `password` or `detail_store` in tool schemas, `--max-output-bytes` fail-closed response capping, `--max-concurrent` concurrency limiting, credential redaction, and bilingual MCP setup docs (`docs/recipe/mcp{,.zh-CN}.md`, `docs/reference/cli{,.zh-CN}.md`).
+
 ## v0.49.0
 
 Release date: 2027-01-02

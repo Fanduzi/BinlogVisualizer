@@ -3158,5 +3158,41 @@
   "report.text.hotRowsFromSchema": {
     "description": "Hot Rows source line when the keys came from --schema-file",
     "other": "primary keys come from --schema-file (the binlog has no row metadata)"
+  },
+  "cmd.mcp.short": {
+    "description": "MCP command short description",
+    "other": "Run the read-only stdio MCP server"
+  },
+  "cmd.mcp.long": {
+    "description": "MCP command long description",
+    "other": "Run BinlogViz as a read-only Model Context Protocol (MCP) server over stdio. Local file access requires --allow-dir (or explicit --allow-any-path); remote read-only COM_BINLOG_DUMP streaming stays disabled unless --allow-remote is passed. Pass --list-tools to print the tool catalog and active policy as JSON and exit immediately."
+  },
+  "cmd.mcp.flag.allowDir": {
+    "description": "MCP allow-dir flag description",
+    "other": "Allow read-only access inside this local directory (repeatable; required unless --allow-any-path is set)"
+  },
+  "cmd.mcp.flag.allowAnyPath": {
+    "description": "MCP allow-any-path flag description",
+    "other": "Explicitly disable the --allow-dir path allowlist for local read-only file access"
+  },
+  "cmd.mcp.flag.snapshotDir": {
+    "description": "MCP snapshot-dir flag description",
+    "other": "Explicit snapshot store directory authorized for snapshot, compare, and trend tools"
+  },
+  "cmd.mcp.flag.allowRemote": {
+    "description": "MCP allow-remote flag description",
+    "other": "Explicitly allow read-only remote COM_BINLOG_DUMP streaming (credentials come only from BINLOGVIZ_MYSQL_PASSWORD or an allowlisted --defaults-file)"
+  },
+  "cmd.mcp.flag.maxOutputBytes": {
+    "description": "MCP max-output-bytes flag description",
+    "other": "Fail-closed maximum response payload size in bytes for any MCP tool call"
+  },
+  "cmd.mcp.flag.maxConcurrent": {
+    "description": "MCP max-concurrent flag description",
+    "other": "Maximum number of concurrent heavy analysis tool executions"
+  },
+  "cmd.mcp.flag.listTools": {
+    "description": "MCP list-tools flag description",
+    "other": "Print the registered MCP tool catalog and active sandbox policy as JSON and exit 0"
   }
 }

@@ -1,6 +1,6 @@
 # CLI Reference
 
-This document defines the user-facing contract for the `binlogviz` root command, `binlogviz analyze`, `binlogviz flashback`, `binlogviz redo`, `binlogviz compare`, `binlogviz trend`, `binlogviz snapshot`, `binlogviz schema`, `binlogviz workflow run`, `binlogviz workflow resume`, `binlogviz workflow status`, `binlogviz workflow clean`, `binlogviz workflow export`, `binlogviz workflow validate`, and `binlogviz workflow describe`.
+This document defines the user-facing contract for the `binlogviz` root command, `binlogviz analyze`, `binlogviz flashback`, `binlogviz redo`, `binlogviz compare`, `binlogviz trend`, `binlogviz snapshot`, `binlogviz schema`, `binlogviz mcp`, `binlogviz workflow run`, `binlogviz workflow resume`, `binlogviz workflow status`, `binlogviz workflow clean`, `binlogviz workflow export`, `binlogviz workflow validate`, and `binlogviz workflow describe`.
 
 If you want the fastest operator path instead of the full contract, start with [Quickstart](../recipe/quickstart.md) or [Analyze Local Binlogs](../recipe/analyze-local-binlogs.md).
 
@@ -25,6 +25,8 @@ binlogviz redo --host HOST --user USER
 binlogviz redo --socket /var/run/mysqld/mysqld.sock --user USER
 binlogviz schema
 binlogviz schema redo-plan
+binlogviz mcp --allow-dir DIR
+binlogviz mcp --allow-dir DIR --list-tools
 binlogviz compare <current.json> <baseline.json>
 binlogviz compare --current-snapshot CURRENT --baseline-snapshot BASELINE
 binlogviz trend <snapshot...>
@@ -1188,3 +1190,34 @@ binlogviz schema redo-plan
 ```
 
 `schema` prints the Draft 2020-12 JSON Schema for any versioned JSON output, derived directly from the Go types the commands marshal (ADR 0017). Running `binlogviz schema` with no argument prints every schema name (one per line): `analyze`, `flashback-plan`, `redo-plan`, `compare`, `trend`, `snapshot-list`, `snapshot-show`, `workflow-validate`, `workflow-describe`, `workflow-status`, `workflow-clean`, `workflow-export`, `version`, and `flashback-verify`. The identical files ship under `docs/schema/<name>.json`. Passing an unknown schema name exits 3 (`usage`).
+
+## `mcp` Command Syntax
+
+```bash
+binlogviz mcp --allow-dir /var/lib/mysql
+binlogviz mcp --allow-dir /var/lib/mysql --snapshot-dir /var/lib/binlogviz/snapshots
+binlogviz mcp --allow-dir . --list-tools
+binlogviz mcp --allow-dir /etc/binlogviz --allow-remote
+```
+
+`mcp` runs BinlogViz as a pure-Go, read-only Model Context Protocol (MCP) server over stdio. It exposes 8 read-only tools (`analyze_binlog`, `compare_reports`, `trend_snapshots`, `plan_flashback`, `plan_redo`, `list_snapshots`, `show_snapshot`, and `describe_workflow`) backed by in-memory service calls aligned with the published Draft 2020-12 JSON schemas.
+
+Running `binlogviz mcp` without at least one `--allow-dir` and without `--allow-any-path` exits `3` (`usage`) immediately and never waits on stdin. See [Read-Only Stdio MCP Server](../recipe/mcp.md) for client setup and security details.
+
+### Flags
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--allow-dir` | none (required unless `--allow-any-path`) | Repeatable local read-only directory allowlist. Every file and directory parameter is validated via `filepath.Abs` lexical containment and `filepath.EvalSymlinks` physical containment. Out-of-bounds paths return `kind: "refused"`, `details.reason: "path_not_allowed"`. |
+| `--allow-any-path` | `false` | Explicit opt-in to disable the `--allow-dir` allowlist for local read-only file access. Stdin aliases (`-`, `/dev/stdin`) and non-regular devices remain refused. |
+| `--snapshot-dir` | none | Optional explicit snapshot store directory authorized for `list_snapshots`, `show_snapshot`, `compare_reports`, and `trend_snapshots`. |
+| `--allow-remote` | `false` | Explicit opt-in to allow read-only remote `COM_BINLOG_DUMP` streaming. Disabled by default (`kind: "refused"`, `details.reason: "remote_disabled"`). Credentials come only from host `BINLOGVIZ_MYSQL_PASSWORD` or an allowlisted `--defaults-file`; `password` is never exposed in any tool schema. |
+| `--max-output-bytes` | `262144` | Fail-closed maximum response payload size in bytes for any MCP tool call (`kind: "resource"`, `details.reason: "mcp_output_limit"`). Must be positive. |
+| `--max-concurrent` | `2` | Maximum number of concurrent heavy analysis tool executions. Must be positive. |
+| `--list-tools` | `false` | Print the JSON catalog of registered MCP tools and active sandbox policy to stdout and exit `0` immediately. |
+
+### Output channels
+
+- Normal serving mode: `stdin` and `stdout` carry MCP JSON-RPC frames exclusively; tool execution never writes progress bars or diagnostics to `stdout`.
+- `--list-tools` mode: writes the JSON discovery document to `stdout` and exits `0`.
+- Startup validation errors exit non-zero (`3` for usage, `4` for inaccessible `--allow-dir`, `8` for stdout write failures) and respect `--error-format`.

@@ -1,6 +1,6 @@
 # CLI 参考
 
-本文档定义 `binlogviz` 根命令、`binlogviz analyze`、`binlogviz flashback`、`binlogviz redo`、`binlogviz compare`、`binlogviz trend`、`binlogviz snapshot`、`binlogviz schema`、`binlogviz workflow run`、`binlogviz workflow resume`、`binlogviz workflow status`、`binlogviz workflow clean`、`binlogviz workflow export`、`binlogviz workflow validate` 和 `binlogviz workflow describe` 的用户可见契约。
+本文档定义 `binlogviz` 根命令、`binlogviz analyze`、`binlogviz flashback`、`binlogviz redo`、`binlogviz compare`、`binlogviz trend`、`binlogviz snapshot`、`binlogviz schema`、`binlogviz mcp`、`binlogviz workflow run`、`binlogviz workflow resume`、`binlogviz workflow status`、`binlogviz workflow clean`、`binlogviz workflow export`、`binlogviz workflow validate` 和 `binlogviz workflow describe` 的用户可见契约。
 
 如果你想先走最短运维路径，而不是直接看完整契约，请先阅读[快速开始](../recipe/quickstart.zh-CN.md)或[分析本地 Binlog](../recipe/analyze-local-binlogs.zh-CN.md)。
 
@@ -25,6 +25,8 @@ binlogviz redo --host HOST --user USER
 binlogviz redo --socket /var/run/mysqld/mysqld.sock --user USER
 binlogviz schema
 binlogviz schema redo-plan
+binlogviz mcp --allow-dir DIR
+binlogviz mcp --allow-dir DIR --list-tools
 binlogviz compare <current.json> <baseline.json>
 binlogviz compare --current-snapshot CURRENT --baseline-snapshot BASELINE
 binlogviz trend <snapshot...>
@@ -1169,3 +1171,34 @@ binlogviz schema redo-plan
 ```
 
 `schema` 打印任意带版本 JSON 输出的 Draft 2020-12 JSON Schema，直接由命令序列化的 Go 类型推导生成（ADR 0017）。不带参数运行 `binlogviz schema` 会逐行打印所有 Schema 名称：`analyze`、`flashback-plan`、`redo-plan`、`compare`、`trend`、`snapshot-list`、`snapshot-show`、`workflow-validate`、`workflow-describe`、`workflow-status`、`workflow-clean`、`workflow-export`、`version` 和 `flashback-verify`。相同的文件随发布归档提供于 `docs/schema/<name>.json`。未知名称以退出码 3（`usage`）退出。
+
+## `mcp` 命令语法
+
+```bash
+binlogviz mcp --allow-dir /var/lib/mysql
+binlogviz mcp --allow-dir /var/lib/mysql --snapshot-dir /var/lib/binlogviz/snapshots
+binlogviz mcp --allow-dir . --list-tools
+binlogviz mcp --allow-dir /etc/binlogviz --allow-remote
+```
+
+`mcp` 通过 stdio 以纯 Go 只读方式运行 Model Context Protocol（MCP）服务器，暴露 8 个只读工具（`analyze_binlog`、`compare_reports`、`trend_snapshots`、`plan_flashback`、`plan_redo`、`list_snapshots`、`show_snapshot`、`describe_workflow`），全部在进程内直接调用核心包并输出符合已发布 Draft 2020-12 JSON Schema 的结构化结果。
+
+如果调用 `binlogviz mcp` 时既未传入 `--allow-dir` 也未传入 `--allow-any-path`，命令会立即以退出码 `3`（`usage`）退出，绝不阻塞等待 stdin。客户端接入与安全模型详见[只读 Stdio MCP 服务器](../recipe/mcp.zh-CN.md)。
+
+### Flags
+
+| Flag | 默认值 | 说明 |
+|------|--------|------|
+| `--allow-dir` | 无（未开启 `--allow-any-path` 时必填） | 可重复指定的本地只读目录白名单。所有文件与目录参数均经过 `filepath.Abs` 词法包含与 `filepath.EvalSymlinks` 物理包含校验，越界返回 `kind: "refused"`、`details.reason: "path_not_allowed"`。 |
+| `--allow-any-path` | `false` | 显式关闭 `--allow-dir` 白名单限制，允许只读访问任意本地路径。stdin 别名（`-`、`/dev/stdin`）与非普通设备文件仍被拒绝。 |
+| `--snapshot-dir` | 无 | 可选的显式快照存储目录，授权给 `list_snapshots`、`show_snapshot`、`compare_reports` 与 `trend_snapshots`。 |
+| `--allow-remote` | `false` | 显式开启只读远程 `COM_BINLOG_DUMP` 流式读取。默认禁用（`kind: "refused"`、`details.reason: "remote_disabled"`）。凭据仅来自宿主机 `BINLOGVIZ_MYSQL_PASSWORD` 或白名单内的 `--defaults-file`；任何工具 Schema 均不暴露 `password`。 |
+| `--max-output-bytes` | `262144` | 单次 MCP 工具响应的最大字节上限，超限时 fail-closed 返回 `kind: "resource"`、`details.reason: "mcp_output_limit"`。必须为正整数。 |
+| `--max-concurrent` | `2` | 重型分析工具的最大并发执行数。必须为正整数。 |
+| `--list-tools` | `false` | 将已注册的 MCP 工具目录与生效策略以 JSON 打印到 stdout 并立即以退出码 `0` 退出。 |
+
+### 输出通道
+
+- 正常服务模式：`stdin` 与 `stdout` 专用于 MCP JSON-RPC 帧；工具执行期间绝不向 `stdout` 写入进度条或诊断杂音。
+- `--list-tools` 模式：向 `stdout` 输出 JSON 发现文档并以 `0` 退出。
+- 启动校验错误以非零退出码返回（参数错误 `3`、不可访问的 `--allow-dir` 为 `4`、stdout 写失败为 `8`），并遵循 `--error-format`。

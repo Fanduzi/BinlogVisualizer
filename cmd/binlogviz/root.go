@@ -96,6 +96,7 @@ func NewRootCommand() *cobra.Command {
 	cmd.AddCommand(newVersionCommand())
 	cmd.AddCommand(newWorkflowCommand())
 	cmd.AddCommand(newSchemaCommand())
+	cmd.AddCommand(newMCPCommand())
 
 	// Add global flags
 	cmd.PersistentFlags().StringVar(&langFlag, "lang", "", "Language for output (e.g., en, zh-CN)")
