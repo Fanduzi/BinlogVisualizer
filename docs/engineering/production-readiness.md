@@ -1,6 +1,6 @@
 # BinlogViz 生产级验收清单
 
-基线已从 `e09ac79`（v0.46.0）刷新至当前开发主干（v0.48.1 之后、v0.49.0 纯 Go 与 GA 契约收口阶段，2027-01-02）。
+基线已从 `e09ac79`（v0.46.0）刷新至 `v1.0` GA 收口主干（含纯 Go 只读 MCP Server、可安装 DBA Agent Skill、Linux `.deb`/`.rpm` + SPDX 2.3 SBOM + SLSA/OCI 供应链证明，以及彻底移除 `--detail-store`，2027-01-02）。
 
 状态口径：
 - **MET**：有自动检查，今天每个 PR 或每次 push main 都在 CI 里跑并且通过。
@@ -9,12 +9,12 @@
 
 `ci.yml` 在每个 PR 和 push main 时运行这些任务：
 
-- `verify` 在 `CGO_ENABLED=0` 下运行 `go test -count=1 ./...`、`goreleaser check`，以纯 Go 静态方式（`CGO_ENABLED=0 -buildvcs=false -trimpath` 加 commit ldflags）构建并用 `readelf -d` 确认无动态库依赖，打包后用 `release_smoke.sh` 核对包报告的 commit。
+- `verify` 在 `CGO_ENABLED=0` 下运行 `go test -count=1 ./...`、`goreleaser check`，以纯 Go 静态方式（`CGO_ENABLED=0 -buildvcs=false -trimpath` 加 commit ldflags）构建并用 `readelf -d` 确认无动态库依赖，打包后用 `release_smoke.sh` 核对包报告的 commit，并用 `packaging/nfpm.yaml` 构建本地 Linux `.deb`/`.rpm` 包及运行 `scripts/package_smoke.sh` 校验内容、静态链接与 commit 身份。
 - `darwin verify` 在 macOS 上以 `CGO_ENABLED=0` 运行 `go test -count=1 ./...`。
-- `vet and race` 运行 `go vet ./...` 和 `go test -race -count=1 -timeout 40m ./...`。
-- `landing overflow` 用 Playwright 检查落地页在 320、768、1280 px 视口下的横向溢出。
+- `vet and race` 运行 `go vet ./...` 和 `go test -race -count=1 -timeout 40m ./...`（含 `internal/mcpserver` 与 `cmd/binlogviz` MCP 并发与安全边界竞态测试）。
+- `landing overflow` 用 Playwright 检查落地页在 320、390、768、1280 px 视口下的横向溢出与双语演示加载。
 - `release-prep self-test` 验证发布准备检查能区分完整和不完整的发布。
-- `container smoke` 以 `CGO_ENABLED=0` 构建非 root `gcr.io/distroless/static-debian12:nonroot` 容器镜像，并用 `scripts/container_smoke.sh` 在 `--read-only` 下验证 stdin（`--tmpfs /tmp`）、`--tz`、`--detail-store none` 以及已移除 `--detail-store duckdb` 的退出码 3 拒绝。
+- `container smoke` 以 `CGO_ENABLED=0` 构建非 root `gcr.io/distroless/static-debian12:nonroot` 容器镜像，并用 `scripts/container_smoke.sh` 在 `--read-only` 下验证 `version --format json`、本地只读挂载与 stdin（`--tmpfs /tmp`）、`--tz Asia/Shanghai`、`binlogviz mcp --allow-dir . --list-tools`（8 工具只读目录）以及已彻底移除的 `--detail-store`（`none`/`duckdb`）均以退出码 3（`unknown flag`）拒绝。
 - `MySQL 5.7 compatibility` 在固定的 `mysql:5.7.44`（按 sha256 digest 锁定）上检查旧版 SQL mode 与 MINIMAL 元数据兼容性。
 - `flashback e2e` 在固定的 `mysql:8.0.46` 服务容器上验证撤销、重放、远程 TCP/Unix socket（`--socket` 与 `--defaults-file`）读取、拆分输出、`--where` 和 `internal/guard` 的 `OnServer` 测试。
 - `flashback e2e (MySQL 8.4)` 在固定的 `mysql:8.4.13` 上运行端到端测试和 guard SQL 测试，并验证严格远程 TLS（`verify_ca`、`verify_identity`）及 mTLS（含 `--defaults-file`）。
@@ -62,6 +62,7 @@
 | D3 | 每个子命令的 `--help` 都能自解释，并带 Example | `TestEveryCommandHasExample` 走命令树（不写死名单），缺 Example、Example 里没有该命令的可执行行，或 `--help` 没印出来，就失败。`TestCommandExamplesRun` 在仓库夹具上执行每条 Example | MET | — |
 | D4 | 没有交互提示；默认安全；有 dry-run | `TestCommandsDoNotPrompt`：每个命令在非 TTY、stdin 阻塞时限时返回，输出里没有确认提示；用法里把 `-` 写成 stdin 时，stdin 已关闭则立刻报没有数据，不提问。`TestNoInteractivePromptAPI` 禁止提示库、`fmt.Scan` 和 `ReadPassword`（读 stdin 只允许 `analyze_stdin.go`）。`TestFlashbackPlanRefusalPrintsReasons`、`TestRedoPlanRefusalPrintsSchemaValidPlan`、`TestRedoPlanStatementFormatRefusalMatchesSchema`：exit 6/7/9 时 `flashback --plan` 与 `redo --plan` 的 stdout 仍是带 `plan_version` 且通过 Draft 2020-12 校验的 JSON，里面有 `would_refuse` 和 `refusal`；`--error-format json` 的 stderr 为纯单行 JSON 错误对象（无实验警告噪声）。`install.sh --dry-run`；`workflow clean` 默认只预览 | MET | — |
 | D5 | 有机器可读的输出 schema（JSON Schema 或 describe 命令），显示时区可选（`--tz`） | `TestJSONOutputMatchesSchema` 用 `schemaOutputs()`（共 14 份 Draft 2020-12 schema，含 `flashback-plan` v3 与新增 `redo-plan` v1，与 `TestEveryJSONOutputIsVersioned` 同一份名单）跑每条 JSON 命令，拿成功时的 stdout 对 `docs/schema/<name>.json` 做校验；名单里多一个名字、少一个 runner 或少一个文件就失败。`TestJSONFailureOutputMatchesSchema` 用同一份名单跑每条命令的一次失败：失败时写到 stdout 的 JSON 文档必须通过该命令的 schema（`workflow describe` 与 `workflow validate` 打印 `{schema_version, valid:false, error}`；describe 的 schema 是成功形状与这个失败形状的 `oneOf`，成功文档仍要求 `output_dir`、`snapshot_save`、`workflow_name`）。失败时 stdout 为空的命令，用例要求 stdout 为空。名单里少一条失败用例就失败。`TestPublishedSchemaMatchesGenerator` 要求文件、生成器和 `binlogviz schema <name>` 的字节一致。`TestSchemaRejectsDroppedProperty` 从 analyze schema 删掉 `summary` 后真实输出必须校验失败。`TestSchemaRejectsUnknownField` 给输出加一个 schema 里没有的字段必须失败。`TestDisplayTimezone` 用 `Asia/Kolkata`（+05:30）、`America/New_York`（夏令时）和 `Etc/UTC` 跑 analyze 的 JSON/文本/Markdown/HTML，时刻不变、偏移正确，并检查 snapshot list/show、workflow describe、compare/trend HTML；非法或空的 `--tz` 退出码 3、kind `usage`。`TestDefaultOutputByteIdentical` 在不传 `--tz` 时比较 `TZ=UTC` 与 `TZ=America/New_York` 的 analyze JSON/文本/Markdown，必须逐字节相同且仍是 `Z` / ` UTC`。`TestStartEndTimezone` 证明不带 `--tz` 时 `YYYY-MM-DD HH:MM:SS` 仍按机器本地时区；设置了 `--tz` 时无时区的值按 `--tz` 解释，包括 `--tz UTC`（与 `Etc/UTC` 同一时刻）；`±HH:MM` 和结尾 ` UTC` 是该时刻。`TestZonelessWindowAcrossHosts` 在 Atlantic/Azores、Asia/Shanghai、America/New_York 上核对 analyze 快照窗口和 flashback undo。`TestDSTGapAndOverlapRefused` 与 `TestInvalidUTCOffsetRefused` 要求空档、重叠和非法偏移退出码 3。`TestSnapshotSaveStoresUTC` 要求 `snapshot save` 把 `+14:00` 报告写成 UTC 并能 compare、trend。`TestSnapshotListWindowFollowsTimezone` 核对 list 的 window start。`TestCompareHTMLMinuteFollowsTimezone` 核对 compare HTML 的 Minute 单元格。`TestDraft202012Schemas` 用外部 Draft 2020-12 校验器检查 `docs/schema`。`TestSnapshotFileStaysUTC` 证明快照文件始终是 UTC。都在 `go test ./...`（verify）里跑 | MET | — |
+| D6 | 纯 Go 只读 stdio MCP Server 与可安装 DBA Agent Skill 有安全沙箱与防漂移门禁 | `binlogviz mcp`（`internal/mcpserver` + `cmd/binlogviz/mcp*.go`）提供 8 个与 JSON Schema 对齐的只读工具（`analyze_binlog`、`compare_reports`、`trend_snapshots`、`plan_flashback`、`plan_redo`、`list_snapshots`、`show_snapshot`、`describe_workflow`）、`--list-tools` 探测、必需 `--allow-dir` 词法+符号链接逃逸拦截、stdin/设备拒绝、默认关闭且显式 `--allow-remote` 才开启的只读远程流、Schema 禁止 `password`/`detail_store` 字段、`--max-output-bytes`/`--max-concurrent` 闭环限流与凭据脱敏，由 `internal/mcpserver/*_test.go` 与 `cmd/binlogviz/mcp*_test.go` 在 `verify` 与 `vet and race`（`-race`）全量验证；根目录可安装技能 `skills/binlogviz/`（`SKILL.md`、`references/exit-codes.md`、`skills/README.md`）由 `cmd/binlogviz/skills_test.go` 锁定 Frontmatter、Token 预算、无陈旧引用/版本硬编码、相对链接封闭性及与 MCP 工具/标志目录实时对齐 | MET | — |
 
 ## E. 大输入与资源上界
 
@@ -74,7 +75,7 @@
 
 | # | 要求 | 验证 | 状态 | 阻塞 |
 |---|---|---|---|---|
-| F1 | 4 个平台的包带 checksums；`install.sh` 校验 sha256，没有校验工具时直接失败；Homebrew cask 与多架构 GHCR 容器镜像同步 | `release.yml`（且仅 `github.event_name == 'push'` 发布，手动 dispatch 不发布）；`TestInstallScriptInstallsVerifiedArchive`、`…RefusesBadDownloads`、`…FailsClosedWithoutShaTool`；`release_smoke.sh`（CI verify）；`container-smoke` 与 `scripts/container_smoke.sh` 验证纯 Go 非 root `distroless/static-debian12:nonroot` 容器镜像 | MET | — |
+| F1 | 10 项发布产物带 checksums、SPDX 2.3 SBOM 与 SLSA/OCI 证明；`install.sh` 校验 sha256，无校验工具时直接失败；Linux `.deb`/`.rpm`、Homebrew cask 与多架构 GHCR 容器镜像同步 | `release.yml`（且仅 `github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')` 发布与签名证明，手动 dispatch 不发布）：发布 4 份 `.tar.gz`、4 份 Linux `.deb`/`.rpm`（`packaging/nfpm.yaml` + `scripts/package_smoke.sh`）、SPDX 2.3 SBOM（固定 `anchore/sbom-action@v0.24.4`）与 SHA-256 `checksums.txt`，通过 `actions/attest@v4` 为 Release 归档/包签发 SLSA Build Provenance 与 SPDX 2.3 SBOM 证明，并为 `ghcr.io/fanduzi/binlogviz` 多架构镜像附加 BuildKit SBOM/provenance 及 OCI 证明；由 `TestReleasePackagesAndSupplyChainContract`、`TestReleaseContainerPublishJobContract`、`TestReleasePublishGateBlocksManualTagDispatch`、`TestInstallScriptInstallsVerifiedArchive`、`…RefusesBadDownloads`、`…FailsClosedWithoutShaTool`、`release_smoke.sh`、`package_smoke.sh` 与 `container_smoke.sh` 锁住 | MET | — |
 | F2 | 发布出来的二进制报告正确的 commit | `release.yml` 4 个构建 job 均在原生 runner 上以 `CGO_ENABLED=0 -buildvcs=false -trimpath` 和 `-X binlogviz/internal/version.Commit=${GITHUB_SHA}` / `CommitTime` 构建（Linux 产物经 `readelf -d` 校验无动态库依赖），并以 `BINLOGVIZ_SMOKE_EXPECT_COMMIT=${GITHUB_SHA}`、`BINLOGVIZ_SMOKE_REQUIRE_COMMIT=1` 跑 `release_smoke.sh`，commit 不对或为空就挡住发布。CI `verify` 每个 PR 用同样的纯 Go `-buildvcs=false -trimpath` 加 ldflags 构建、`readelf -d` 校验静态链接，再以 `BINLOGVIZ_SMOKE_EXPECT_COMMIT=${{ github.sha }}` 跑包的 smoke | MET | — |
 | F3 | 打 tag 触发的发布，只发布已经过了 flashback e2e 的 commit | `release.yml` 的 `ci` job 以 `uses: ./.github/workflows/ci.yml` 在 tag 所在 commit 上跑完整 CI（含上述兼容性、端到端和差分测试），4 个 build job 都 `needs: [test, ci]`，没过就不打包、不发布（失败的 commit 会留下一个没有 release 的 `v*` tag）。`TestReleaseWaitsForFlashbackE2E`（`go test ./...`，每个 PR）锁住这条依赖：`ci.yml` 可被调用且保留 flashback-e2e，`release.yml` 调用它且 build 依赖它；`TestFlashbackE2EJobCannotBeSilenced` 另锁住 e2e 不能被 `if:`/`continue-on-error:` 静默、build/release 不能 `if: always()` 绕过；`TestVetRaceAndGuardWiringPresent` 锁住 vet-race 与 guard SQL 接线 | MET | — |
 | F4 | CI 里跑 `go vet` 和 `-race` | `ci.yml` 的 `vet and race` job：`go vet ./...` 和 `go test -race -count=1 ./...`，每个 PR 和 push main 都跑；E1 的内存测试在 -race 下按 `TestEveryMemoryTestRunsInCIVerify` 的约定 Skip，仍由 `verify` 的普通 `go test ./...` 覆盖 | MET | — |
@@ -83,12 +84,12 @@
 
 | # | 要求 | 验证 | 状态 | 阻塞 |
 |---|---|---|---|---|
-| G1 | 发布包里带 README、agent 使用指南与全部 JSON Schema，文档里的链接在包内包外都能打开；公开契约文档完整 | `TestReleaseArchiveListsBinarySampleAndWorkflowPlan`、`TestReleaseArchiveReadmeLinksStayInside`、`install_docs_test.go`、`TestCLIReferenceDocumentsPublicFlags`、`TestTopFlagInheritanceDocumented`；根目录新增 `COMPATIBILITY.md` 固化 v1.x SemVer、CLI/退出码、JSON Schema 与弃用策略 | MET | — |
+| G1 | 发布包与 Linux 包里带 README、agent 使用指南、离线 `skills/` 技能与全部 JSON Schema，文档里的链接在包内包外都能打开；公开契约文档完整且无遗留 `--detail-store` | `TestReleaseArchiveListsBinarySampleAndWorkflowPlan`、`TestReleaseArchiveFilesMatchGoReleaser`、`TestReleaseArchiveReadmeLinksStayInside`、`TestReadmeStaysConcise`、`TestLandingPageHasNoReleaseHistory`、`TestSkills*`、`install_docs_test.go`、`TestCLIReferenceDocumentsPublicFlags`、`TestTopFlagInheritanceDocumented`、`TestAnalyzeCLIRejectsRemovedDetailStoreFlag`；根目录 `COMPATIBILITY.md` 固化 v1.x SemVer、`binlogviz mcp`、CLI/退出码、JSON Schema、弃用策略与供应链验证面 | MET | — |
 
 ## 计数
 
-共 24 项：**MET 24 / PARTIAL 0 / NOT MET 0**，还剩 0 项。
+共 25 项：**MET 25 / PARTIAL 0 / NOT MET 0**，还剩 0 项。
 
 清单上的项都已 MET。
 
-自 v0.46.0 以来的主要加固：v0.47.0 补充本地位点窗口融合并行、`--defaults-file` 与每日 7 目标 fuzz-nightly；v0.48.0 补充 Unix 域套接字 `--socket`、多架构非 root distroless GHCR 镜像并清零 `test_files` 代码健康基线；v0.48.1 修复拆分输出/XA 一阶段提交/4 处 `--where` 误判等高优先级缺陷；v0.49.0 收口移除遗留 DuckDB 并全链路切换为纯 Go 静态构建（`CGO_ENABLED=0`、`distroless/static-debian12:nonroot`）、打通 workflow 本地窗口 Map-Reduce 并行分析与 `plan.yaml` 扩展及 Markdown/HTML 语句指纹渲染、支持 `.gz`/`.zst` 压缩 binlog 透明读取与 MySQL 8.0+ 加密 binlog（`0xfd'bin'`，exit 9）显式检测、消除 C1 的 MySQL 8.0 版本漂移（锁定 `mysql:8.0.46` 并保持 Unix socket 实测）、毕业 `flashback`/`redo` 并新增 `redo --plan` 与 `redo-plan` Schema、固化 `--top` 继承契约并发布 `COMPATIBILITY.md`。
+自 v0.46.0 至 v1.0 GA 收口的主要加固：v0.47.0 补充本地位点窗口融合并行、`--defaults-file` 与每日 7 目标 fuzz-nightly；v0.48.0 补充 Unix 域套接字 `--socket`、多架构非 root distroless GHCR 镜像并清零 `test_files` 代码健康基线；v0.48.1 修复拆分输出/XA 一阶段提交/4 处 `--where` 误判等高优先级缺陷；v0.49.0 移除遗留 DuckDB 并全链路切换为纯 Go 静态构建（`CGO_ENABLED=0`、`distroless/static-debian12:nonroot`）、打通 workflow 本地窗口 Map-Reduce 与 Markdown/HTML 语句指纹渲染、支持 `.gz`/`.zst` 压缩 binlog 透明读取与 MySQL 8.0+ 加密 binlog（`0xfd'bin'`，exit 9）显式检测、锁定 `mysql:8.0.46` 并保持 Unix socket 实测、毕业 `flashback`/`redo` 并新增 `redo --plan` 与 `COMPATIBILITY.md`；v1.0 GA 收口新增纯 Go 只读 stdio MCP Server（`binlogviz mcp`，8 个 schema 对齐工具与 `--allow-dir` 沙箱）、根仓库可安装 DBA Agent Skill（`skills/binlogviz/`）、Linux `.deb`/`.rpm` + SPDX 2.3 SBOM + `actions/attest@v4` SLSA/OCI 供应链证明，彻底移除 `--detail-store` CLI 标志，并同步刷新 `COMPATIBILITY.md`、双语 README、版本无关落地页与发布技能。

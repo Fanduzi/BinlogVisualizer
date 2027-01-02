@@ -41,16 +41,16 @@ brew install --cask binlogviz
 
 这条路径会安装预编译 release artifact，并在安装时移除 macOS quarantine 属性。不需要其他依赖：BinlogViz 以自包含纯 Go 二进制分发。
 
-### Linux：install.sh 或 tarball
+### Linux：原生包、install.sh 或 tarball
 
 ```bash
 curl -fsSLO https://raw.githubusercontent.com/Fanduzi/BinlogVisualizer/main/install.sh
 sh ./install.sh            # latest release; pin with --version vX.Y.Z
 ```
 
-`install.sh` 会下载本平台的归档，用 `checksums.txt` 校验 sha256（确实要跳过时传 `--no-verify`），然后安装二进制。它支持 `--version vX.Y.Z`、`--bin-dir DIR` 和 `--dry-run`。写入 `/usr/local/bin` 需要 root：用 `sudo`，或者用 `sh ./install.sh --bin-dir ~/.local/bin` 装到自己有权限的目录。
+`install.sh` 会按 `checksums.txt` 校验 sha256（`--no-verify` 跳过），支持 `--version vX.Y.Z`、`--bin-dir DIR`（无 root 可用 `~/.local/bin`）与 `--dry-run`。
 
-Linux 和 macOS 的 amd64/arm64 归档见 [GitHub Releases](https://github.com/Fanduzi/BinlogVisualizer/releases)；每个归档解压出来是散落的文件（二进制、两份 README、`LICENSE`、`docs/`、`testdata/`、`incident.yaml`），所以先解压到单独的目录。
+[GitHub Releases](https://github.com/Fanduzi/BinlogVisualizer/releases) 同步提供 Linux 原生 `.deb`/`.rpm` 包（`amd64`/`arm64`）、tarball（建议解压到单独目录）、SPDX 2.3 SBOM 与 `checksums.txt`；可用 `gh attestation verify <file> --repo Fanduzi/BinlogVisualizer` 验证 SLSA 溯源、SBOM 与 GHCR 镜像。
 
 ### 容器（GHCR）
 
@@ -64,25 +64,11 @@ docker run --rm --read-only -v /path/to/binlogs:/work:ro \
 ### 备选：从源码构建
 
 ```bash
-git clone https://github.com/Fanduzi/BinlogVisualizer.git
-cd BinlogVisualizer
-
-go build -o binlogviz .
-go install .
-go run . analyze <binlog files...>
+git clone https://github.com/Fanduzi/BinlogVisualizer.git && cd BinlogVisualizer
+go build -o binlogviz .    # 或：go install .
 ```
 
-如果你从源码构建且没有注入 release ldflags，那么 `binlogviz --version` 会显示 `dev`，而不是某个发布版本号。
-
-### 验证二进制
-
-```bash
-binlogviz --version
-binlogviz version
-```
-
-- `binlogviz --version` 只输出版本号
-- `binlogviz version` 输出 ASCII Logo 加 `binlogviz <version>`
+未注入 release ldflags 的源码构建在 `binlogviz --version` 中显示 `dev`；`binlogviz version` 会输出 Logo 与版本号。
 
 ## 快速开始
 
@@ -100,7 +86,7 @@ Release 归档也带这份样本，以及解压后即可运行的 `incident.yaml
 ### 检查你自己的文件
 
 ```bash
-binlogviz analyze mysql-bin.000123
+binlogviz analyze mysql-bin.000123          # 明文、.gz 或 .zst
 cat mysql-bin.000123 | binlogviz analyze -
 ```
 
@@ -158,20 +144,9 @@ binlogviz analyze --from-dir /var/lib/mysql --prefix mysql-bin. --format json > 
 ### 生成 Markdown 或 HTML 报告
 
 ```bash
-# Markdown — 粘贴到 GitHub issue、wiki 或文档
 binlogviz analyze mysql-bin.000123 --format markdown > report.md
-
-# HTML — 在终端里运行会写入当前目录的 mysql-bin.000123.html
-binlogviz analyze mysql-bin.000123 --format html
-
-# HTML — 重定向后文档走 stdout，不生成文件
-binlogviz analyze mysql-bin.000123 --format html > report.html
-
-# HTML — 指定输出路径
-binlogviz analyze mysql-bin.000123 --format html --output report.html
-
-# HTML — 即使有终端也强制走 stdout
-binlogviz analyze mysql-bin.000123 --format html --output -
+binlogviz analyze mysql-bin.000123 --format html              # 终端下写入 mysql-bin.000123.html
+binlogviz analyze mysql-bin.000123 --format html --output -   # 或重定向 stdout / 指定 --output report.html
 ```
 
 HTML 报告包含交互式图表（每分钟行数/事务数、热点表、操作类型分布）、可选模式钻取，以及五主题切换器。
@@ -254,6 +229,17 @@ binlogviz workflow run incident.yaml
 
 可比性、trend 排序，以及 `workflow resume`、`status`、`clean`、`export`、`validate`、`describe` 的生命周期见 [快照、对比、趋势与 workflow](docs/recipe/compare-trend-workflow.zh-CN.md)。
 
+### AI 代理：MCP 服务器与技能
+
+通过纯 Go 只读 stdio MCP 服务器暴露 8 个对齐 Schema 的工具（必需 `--allow-dir` 沙箱，可选 `--allow-remote`），或安装 DBA Agent Skill：
+
+```bash
+binlogviz mcp --allow-dir /var/lib/mysql --list-tools
+npx skills add Fanduzi/BinlogVisualizer --skill binlogviz
+```
+
+接入与沙箱策略见 [MCP 服务器](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/recipe/mcp.zh-CN.md) 与 [DBA Agent Skill](skills/binlogviz/SKILL.md)。
+
 ## 和其它工具怎么分工
 
 它和 DBA 手上已有的工具并排使用，不替代它们。区别在于各自收什么、给什么：
@@ -280,6 +266,7 @@ binlogviz --lang zh-CN analyze mysql-bin.000123
 
 - **第一次跑：** [快速开始](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/recipe/quickstart.zh-CN.md)、[分析本地 binlog](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/recipe/analyze-local-binlogs.zh-CN.md)、[常见错误排查](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/recipe/troubleshoot-common-errors.zh-CN.md)
 - **恢复数据：** [找到并撤销误改的行](docs/recipe/flashback.zh-CN.md)、[重放为前滚 SQL](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/reference/cli.zh-CN.md#redo-command-syntax)、[快照、对比、趋势与 workflow](docs/recipe/compare-trend-workflow.zh-CN.md)
+- **AI 与代理：** [MCP 服务器](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/recipe/mcp.zh-CN.md)、[DBA Agent Skill](skills/binlogviz/SKILL.md)、[Agent 使用指南](docs/agents/USING-BINLOGVIZ.zh-CN.md)
 - **精确契约：** [CLI 参考](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/reference/cli.zh-CN.md)、[输出格式](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/reference/output-format.zh-CN.md)、[输入发现](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/reference/input-discovery.zh-CN.md)、[Analyze 行为细节](docs/reference/analyze-behavior.zh-CN.md)
 - **模型与边界：** [产品架构](docs/concept/architecture.zh-CN.md)、[分析模型](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/concept/analysis-model.zh-CN.md)、[限制与边界](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/concept/limitations.zh-CN.md)
 - **策略：** [兼容性策略](https://github.com/Fanduzi/BinlogVisualizer/blob/main/COMPATIBILITY.md)、[安全策略](https://github.com/Fanduzi/BinlogVisualizer/blob/main/SECURITY.md)

@@ -54,6 +54,5 @@ func registerAnalyzeFlags(cmd *cobra.Command, opts *analyzeOptions) {
 	cmd.Flags().StringVar(&opts.schemaFile, "schema-file", "", i18n.T("cmd.analyze.flag.schemaFile"))
 	cmd.Flags().StringVar(&opts.schemaFileDB, "schema-file-db", "", i18n.T("cmd.analyze.flag.schemaFileDB"))
 	cmd.Flags().StringSliceVar(&opts.excludeTables, "exclude-table", nil, i18n.T("cmd.analyze.flag.excludeTable"))
-	cmd.Flags().StringVar(&opts.detailStore, "detail-store", "none", i18n.T("cmd.analyze.flag.detailStore"))
 	registerRemoteFlags(cmd, opts)
 }

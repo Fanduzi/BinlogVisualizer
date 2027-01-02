@@ -138,13 +138,6 @@ func validateAnalyzeOptions(opts *analyzeOptions) error {
 		return err
 	}
 	opts.threadIDList = threadIDs
-	switch {
-	case opts.detailStore == "none":
-	case strings.EqualFold(strings.TrimSpace(opts.detailStore), "duckdb"):
-		return clierr.Errorf(clierr.KindUsage, "--detail-store duckdb has been removed; omit --detail-store (or pass --detail-store none) to use the default bounded streaming and spill engine")
-	default:
-		return clierr.Errorf(clierr.KindUsage, "invalid --detail-store %q: expected none (duckdb has been removed)", opts.detailStore)
-	}
 	if err := validateNonNegativeCounts(opts); err != nil {
 		return err
 	}

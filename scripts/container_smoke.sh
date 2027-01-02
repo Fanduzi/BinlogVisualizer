@@ -89,15 +89,61 @@ if "+08:00" not in raw:
     raise SystemExit("analyze --tz Asia/Shanghai --format json: missing +08:00 offset")
 PY
 
-# 5. --detail-store none succeeds as a transition no-op under read-only rootfs.
+# 5. mcp --allow-dir . --list-tools outputs the 8-tool JSON catalog cleanly under read-only rootfs.
+docker run --rm --read-only \
+  "${image}" mcp --allow-dir . --list-tools > "${workdir}/mcp-tools.json"
+python3 - "${workdir}/mcp-tools.json" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as fh:
+    doc = json.load(fh)
+
+if not isinstance(doc, dict):
+    raise SystemExit("mcp --list-tools: expected JSON object")
+
+server = doc.get("server", {})
+if server.get("transport") != "stdio":
+    raise SystemExit(f"mcp --list-tools: expected stdio transport, got {server.get('transport')!r}")
+
+policy = doc.get("policy", {})
+if policy.get("allow_remote") is not False:
+    raise SystemExit(f"mcp --list-tools: expected allow_remote=False, got {policy.get('allow_remote')!r}")
+
+tools = doc.get("tools")
+if not isinstance(tools, list) or len(tools) != 8:
+    raise SystemExit(f"mcp --list-tools: expected 8 tools, got {len(tools) if isinstance(tools, list) else type(tools).__name__}")
+
+expected = {
+    "analyze_binlog",
+    "compare_reports",
+    "trend_snapshots",
+    "plan_flashback",
+    "plan_redo",
+    "list_snapshots",
+    "show_snapshot",
+    "describe_workflow",
+}
+got = {t.get("name") for t in tools if isinstance(t, dict)}
+if got != expected:
+    raise SystemExit(f"mcp --list-tools: tools mismatch got={sorted(got)} want={sorted(expected)}")
+PY
+
+# 6. Removed --detail-store flag (none) fails cleanly as unknown flag with exit 3.
+set +e
 docker run --rm --read-only \
   -v "${fixture}:/work/minimal.binlog:ro" \
-  "${image}" analyze /work/minimal.binlog --detail-store none > "${workdir}/none.txt"
-test -s "${workdir}/none.txt"
-grep -q "=== Summary ===" "${workdir}/none.txt"
-grep -q "testdb.users" "${workdir}/none.txt"
+  "${image}" analyze /work/minimal.binlog --detail-store none > "${workdir}/none.out" 2> "${workdir}/none.err"
+none_rc=$?
+set -e
+if [[ "${none_rc}" -ne 3 ]]; then
+  echo "expected exit 3 for removed --detail-store none, got ${none_rc}" >&2
+  cat "${workdir}/none.err" >&2
+  exit 1
+fi
+grep -q "unknown flag: --detail-store" "${workdir}/none.err"
 
-# 6. Removed --detail-store duckdb fails loudly with exit 3 and migration guidance.
+# 7. Removed --detail-store flag (duckdb) fails cleanly as unknown flag with exit 3.
 set +e
 docker run --rm --read-only \
   -v "${fixture}:/work/minimal.binlog:ro" \
@@ -109,6 +155,6 @@ if [[ "${duckdb_rc}" -ne 3 ]]; then
   cat "${workdir}/duckdb.err" >&2
   exit 1
 fi
-grep -q "has been removed" "${workdir}/duckdb.err"
+grep -q "unknown flag: --detail-store" "${workdir}/duckdb.err"
 
 echo "smoke: all container checks passed"

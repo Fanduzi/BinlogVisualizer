@@ -1040,7 +1040,7 @@
         <section id="overview" class="hero">
           <div class="container hero-content">
             <div class="hero-badge">
-              <span class="eyebrow" data-i18n="hero.badge">Local-first CLI · Multi-GB/s parallel engine · MySQL &amp; MariaDB ROW binlogs</span>
+              <span class="eyebrow" data-i18n="hero.badge">Pure-Go static CLI · Multi-GB/s parallel engine · MySQL &amp; MariaDB ROW binlogs</span>
             </div>
             <h1 data-i18n="hero.title">Turn MySQL ROW binlogs
 into incident-ready reports</h1>
@@ -1115,7 +1115,7 @@ validate one file, widen to an incident window, undo the rows that should not ha
               <div class="card">
                 <div class="card-icon">🗂</div>
                 <h3 data-i18n="workflows.cards.single.title">Validate one file quickly</h3>
-                <p data-i18n="workflows.cards.single.desc">Start with a local file or stdin. Analyze, flashback, and redo also read live servers via <code>--host</code>, Unix <code>--socket</code>, or <code>--defaults-file</code> (<code>.my.cnf</code>), with strict TLS (<code>verify_ca</code> or <code>verify_identity</code>) and mutual TLS (mTLS).</p>
+                <p data-i18n="workflows.cards.single.desc">Start with a local plain or transparent <code>.gz</code>/<code>.zst</code> binlog, or stdin. Analyze, flashback, and redo also read live servers via <code>--host</code>, Unix <code>--socket</code>, or <code>--defaults-file</code> (<code>.my.cnf</code>), with strict TLS (<code>verify_ca</code> or <code>verify_identity</code>) and mTLS.</p>
               </div>
               <div class="card">
                 <div class="card-icon">⏱</div>
@@ -1125,7 +1125,7 @@ validate one file, widen to an incident window, undo the rows that should not ha
               <div class="card">
                 <div class="card-icon">📄</div>
                 <h3 data-i18n="workflows.cards.handoff.title">Undo or replay the bad rows</h3>
-                <p data-i18n="workflows.cards.handoff.desc">Print sealed, atomic SQL that reverses or replays selected INSERT, UPDATE, and DELETE row images for MySQL and MariaDB—pushing time and table filters down before row decoding so unrelated tables are skipped. You review the script and apply it yourself; the tool never connects to write.</p>
+                <p data-i18n="workflows.cards.handoff.desc">GA <code>flashback</code> and <code>redo</code> print sealed, atomic SQL to reverse or replay selected INSERT, UPDATE, and DELETE row images for MySQL and MariaDB, plus JSON <code>--plan</code> previews—pushing filters down before decoding. You review and apply; the tool never writes.</p>
               </div>
             </div>
           </div>
@@ -1140,7 +1140,7 @@ while keeping exact fallback decoding for flashback, redo, and row-image capture
 
             <div class="workflow-panel">
               <div class="workflow-steps">
-                <div class="step" data-i18n="how.step1">Provide input<span>mmap local files, directory range, pipe, or live server</span></div>
+                <div class="step" data-i18n="how.step1">Provide input<span>mmap local files, .gz/.zst archives, pipe, or live server</span></div>
                 <span class="step-arrow">→</span>
                 <div class="step" data-i18n="how.step2">Scan in parallel<span>transaction-boundary chunks, native wire scan, pushdown filters</span></div>
                 <span class="step-arrow">→</span>
@@ -1150,11 +1150,11 @@ while keeping exact fallback decoding for flashback, redo, and row-image capture
               <div class="split-grid">
                 <div class="card">
                   <h3 data-i18n="how.points.stream.title">Multi-GB/s parallel engine, bounded memory</h3>
-                  <p data-i18n="how.points.stream.desc">The fused engine indexes local files at transaction boundaries and scans them across CPU cores with hardware CRC32 checks. It handles MySQL zstd-compressed transactions on the same path. Pipes and live server dumps use streaming reads.</p>
+                  <p data-i18n="how.points.stream.desc">Ships as a single pure-Go static binary with zero runtime dependencies. The fused engine scans local files across CPU cores with hardware CRC32 checks and handles zstd transactions; <code>.gz</code>/<code>.zst</code> archives, pipes, and live dumps use bounded streaming.</p>
                 </div>
                 <div class="card">
-                  <h3 data-i18n="how.points.io.title">Automation-safe I/O contract</h3>
-                  <p data-i18n="how.points.io.desc">Reports stay on stdout while progress and runtime status stay on stderr, so redirecting output into files or pipelines remains predictable.</p>
+                  <h3 data-i18n="how.points.io.title">Automation-safe I/O &amp; read-only MCP</h3>
+                  <p data-i18n="how.points.io.desc">Reports stay on stdout and diagnostics on stderr. For AI assistants, <code>binlogviz mcp</code> serves 8 read-only tools over stdio with <code>--allow-dir</code> sandboxing alongside an installable DBA Agent Skill.</p>
                 </div>
               </div>
             </div>
@@ -1299,13 +1299,13 @@ while keeping exact fallback decoding for flashback, redo, and row-image capture
               </div>
               <div class="surface-card">
                 <div class="surface-icon">📦</div>
-                <h3 data-i18n="trust.cards.release.title">Predictable failures</h3>
-                <p data-i18n="trust.cards.release.desc">Every error has a kind and a documented exit code, so a script can tell a filter that matched nothing from a truncated file.</p>
+                <h3 data-i18n="trust.cards.release.title">Predictable failures &amp; verifiable builds</h3>
+                <p data-i18n="trust.cards.release.desc">Documented exit codes for every failure class, plus signed SLSA provenance, SPDX SBOM, SHA-256 checksums, and native Linux <code>.deb</code>/<code>.rpm</code> packages.</p>
               </div>
               <div class="surface-card">
                 <div class="surface-icon">🧭</div>
                 <h3 data-i18n="trust.cards.scope.title">Focused scope</h3>
-                <p data-i18n="trust.cards.scope.desc">A binlog analysis CLI, not a general observability platform. It runs locally and needs no hosted service.</p>
+                <p data-i18n="trust.cards.scope.desc">A focused, zero-dependency pure-Go CLI and read-only MCP server—not a hosted observability platform. Runs locally or in a read-only distroless container.</p>
               </div>
             </div>
           </div>
@@ -1315,30 +1315,32 @@ while keeping exact fallback decoding for flashback, redo, and row-image capture
           <div class="container">
             <p class="section-label" data-i18n="install.label">Install & Start</p>
             <h2 class="section-title" data-i18n="install.title">Install once, validate one file, widen only when the question demands it</h2>
-            <p class="section-sub" data-i18n="install.sub">Install the binary, analyze one binlog, then move to directory ranges and named snapshots when you need a baseline to compare against.</p>
+            <p class="section-sub" data-i18n="install.sub">Install the static binary (Homebrew, .deb/.rpm, install.sh, or container), analyze one binlog, then widen to snapshots, compare, or read-only MCP.</p>
 
             <div class="install-grid">
               <div class="workflow-panel">
                 <h3 data-i18n="install.quick.title">Quick start</h3>
                 <div class="code-block">
-                  <code data-i18n="install.quick.code"><span class="token-comment"># macOS only (Homebrew cask)</span>
+                  <code data-i18n="install.quick.code"><span class="token-comment"># macOS (Homebrew cask) — pure-Go static binary</span>
 <span class="token-prompt">$</span> <span class="token-command">brew tap</span> <span class="token-string">Fanduzi/binlogviz</span>
 <span class="token-prompt">$</span> <span class="token-command">brew install</span> <span class="token-string">--cask binlogviz</span>
 
-<span class="token-comment"># Linux: install.sh writes to /usr/local/bin, which needs root</span>
+<span class="token-comment"># Linux: install.sh (or native .deb/.rpm + SLSA/SBOM on Releases)</span>
 <span class="token-prompt">$</span> <span class="token-command">curl</span> <span class="token-string">-fsSLO https://raw.githubusercontent.com/Fanduzi/BinlogVisualizer/main/install.sh</span>
-<span class="token-prompt">$</span> <span class="token-command">sudo sh ./install.sh</span>
-<span class="token-comment"># or, without root, a directory you own</span>
-<span class="token-prompt">$</span> <span class="token-command">sh ./install.sh</span> <span class="token-flag">--bin-dir</span> <span class="token-string">~/.local/bin</span>
+<span class="token-prompt">$</span> <span class="token-command">sudo sh ./install.sh</span> <span class="token-comment"># or: sh ./install.sh --bin-dir ~/.local/bin</span>
 
 <span class="token-comment"># Container (linux/amd64, linux/arm64, non-root read-only)</span>
 <span class="token-prompt">$</span> <span class="token-command">docker run</span> <span class="token-flag">--rm --read-only</span> <span class="token-string">ghcr.io/fanduzi/binlogviz:latest --version</span>
+
+<span class="token-comment"># AI assistants: read-only stdio MCP server + DBA Agent Skill</span>
+<span class="token-prompt">$</span> <span class="token-command">binlogviz mcp</span> <span class="token-flag">--allow-dir</span> <span class="token-string">/var/lib/mysql</span> <span class="token-flag">--list-tools</span>
+<span class="token-prompt">$</span> <span class="token-command">npx skills add</span> <span class="token-string">Fanduzi/BinlogVisualizer</span> <span class="token-flag">--skill</span> <span class="token-string">binlogviz</span>
 
 <span class="token-comment"># verify install with the sample ROW binlog</span>
 <span class="token-prompt">$</span> <span class="token-command">curl</span> <span class="token-string">-fsSLO https://raw.githubusercontent.com/Fanduzi/BinlogVisualizer/main/cmd/binlogviz/testdata/minimal.binlog</span>
 <span class="token-prompt">$</span> <span class="token-command">binlogviz analyze</span> <span class="token-string">minimal.binlog</span>
 
-<span class="token-comment"># save current + baseline snapshots, inspect them as JSON, then open a visual compare report</span>
+<span class="token-comment"># save current + baseline snapshots, inspect JSON, then open visual compare</span>
 <span class="token-prompt">$</span> <span class="token-command">binlogviz analyze</span> <span class="token-flag">--from-dir</span> <span class="token-string">/var/lib/mysql</span> <span class="token-flag">--prefix</span> <span class="token-string">mysql-bin.</span> <span class="token-flag">--start</span> <span class="token-string">"2026-03-15T10:00:00Z"</span> <span class="token-flag">--end</span> <span class="token-string">"2026-03-15T10:30:00Z"</span> <span class="token-flag">--format</span> <span class="token-string">json</span> <span class="token-flag">--snapshot-name</span> <span class="token-string">incident-current</span> <span class="token-flag">--workload-id</span> <span class="token-string">orders-production</span>
 <span class="token-prompt">$</span> <span class="token-command">binlogviz analyze</span> <span class="token-flag">--from-dir</span> <span class="token-string">/var/lib/mysql</span> <span class="token-flag">--prefix</span> <span class="token-string">mysql-bin.</span> <span class="token-flag">--start</span> <span class="token-string">"2026-03-08T10:00:00Z"</span> <span class="token-flag">--end</span> <span class="token-string">"2026-03-08T10:30:00Z"</span> <span class="token-flag">--format</span> <span class="token-string">json</span> <span class="token-flag">--snapshot-name</span> <span class="token-string">baseline-weekly-orders</span> <span class="token-flag">--workload-id</span> <span class="token-string">orders-production</span>
 <span class="token-prompt">$</span> <span class="token-command">binlogviz snapshot</span> <span class="token-string">show</span> <span class="token-string">incident-current</span> <span class="token-flag">--format</span> <span class="token-string">json</span>
@@ -1435,7 +1437,7 @@ Built for DBA investigation, incident review, and shareable reporting.</p>
             homeLabel: 'BinlogViz home'
           },
           hero: {
-            badge: 'Local-first CLI · Multi-GB/s parallel engine · MySQL &amp; MariaDB ROW binlogs',
+            badge: 'Pure-Go static CLI · Multi-GB/s parallel engine · MySQL &amp; MariaDB ROW binlogs',
             title: 'Turn MySQL ROW binlogs\ninto incident-ready reports',
             sub: 'BinlogViz helps DBAs and on-call engineers move from raw binlog events to a clear account of what was written, where, and when.\nFind hot tables, large transactions, and write spikes, then compare the incident window against a baseline. Reads ROW images from MySQL 5.7, 8.0, 8.4 LTS, and 9.x, and MariaDB 10.11 and 11.8.',
             primary: 'Install BinlogViz',
@@ -1465,21 +1467,21 @@ Built for DBA investigation, incident review, and shareable reporting.</p>
             title: 'Start where real binlog investigations actually begin',
             sub: 'The value of BinlogViz is clearest at the moment somebody already has binlogs and needs answers fast:\nvalidate one file, widen to an incident window, undo the rows that should not have been written, then export something a teammate can read without replaying the whole investigation.',
             cards: {
-              single: { title: 'Validate one file quickly', desc: 'Start with a local file or stdin. Analyze, flashback, and redo also read live servers via <code>--host</code>, Unix <code>--socket</code>, or <code>--defaults-file</code> (<code>.my.cnf</code>), with strict TLS (<code>verify_ca</code> or <code>verify_identity</code>) and mutual TLS (mTLS).' },
+              single: { title: 'Validate one file quickly', desc: 'Start with a local plain or transparent <code>.gz</code>/<code>.zst</code> binlog, or stdin. Analyze, flashback, and redo also read live servers via <code>--host</code>, Unix <code>--socket</code>, or <code>--defaults-file</code> (<code>.my.cnf</code>), with strict TLS (<code>verify_ca</code> or <code>verify_identity</code>) and mTLS.' },
               window: { title: 'Constrain the incident window', desc: 'Filter by time, position, schema, table, DML, GTID, or thread ID during parallel fused analysis of local files.' },
-              handoff: { title: 'Undo or replay the bad rows', desc: 'Print sealed, atomic SQL that reverses or replays selected INSERT, UPDATE, and DELETE row images for MySQL and MariaDB—pushing time and table filters down before row decoding so unrelated tables are skipped. You review the script and apply it yourself; the tool never connects to write.' }
+              handoff: { title: 'Undo or replay the bad rows', desc: 'GA <code>flashback</code> and <code>redo</code> print sealed, atomic SQL to reverse or replay selected INSERT, UPDATE, and DELETE row images for MySQL and MariaDB, plus JSON <code>--plan</code> previews—pushing filters down before decoding. You review and apply; the tool never writes.' }
             }
           },
           how: {
             label: 'How It Works',
             title: 'Map local files across cores, scan wire bytes natively, render in the right surface',
             sub: 'BinlogViz combines a zero-allocation native wire scanner with transaction-boundary Map-Reduce for local files,\nwhile keeping exact fallback decoding for flashback, redo, and row-image capture.',
-            step1: 'Provide input<span>mmap local files, directory range, pipe, or live server</span>',
+            step1: 'Provide input<span>mmap local files, .gz/.zst archives, pipe, or live server</span>',
             step2: 'Scan in parallel<span>transaction-boundary chunks, native wire scan, pushdown filters</span>',
             step3: 'Get a report<span>deterministic reduce, alerts, charts, SQL exports</span>',
             points: {
-              stream: { title: 'Multi-GB/s parallel engine, bounded memory', desc: 'The fused engine indexes local files at transaction boundaries and scans them across CPU cores with hardware CRC32 checks. It handles MySQL zstd-compressed transactions on the same path. Pipes and live server dumps use streaming reads.' },
-              io: { title: 'Automation-safe I/O contract', desc: 'Reports stay on stdout while progress and runtime status stay on stderr, so redirecting output into files or pipelines remains predictable.' }
+              stream: { title: 'Multi-GB/s parallel engine, bounded memory', desc: 'Ships as a single pure-Go static binary with zero runtime dependencies. The fused engine scans local files across CPU cores with hardware CRC32 checks and handles zstd transactions; <code>.gz</code>/<code>.zst</code> archives, pipes, and live dumps use bounded streaming.' },
+              io: { title: 'Automation-safe I/O &amp; read-only MCP', desc: 'Reports stay on stdout and diagnostics on stderr. For AI assistants, <code>binlogviz mcp</code> serves 8 read-only tools over stdio with <code>--allow-dir</code> sandboxing alongside an installable DBA Agent Skill.' }
             }
           },
           outputs: {
@@ -1531,17 +1533,17 @@ Built for DBA investigation, incident review, and shareable reporting.</p>
             cards: {
               docs: { title: 'Documented behavior', desc: 'CLI flags, output formats, exit codes, and limitations are documented, and <code>binlogviz schema</code> prints the JSON Schema of every JSON output.' },
               contract: { title: 'One analysis, four formats', desc: 'Text for the terminal, JSON for scripts, Markdown for a ticket, HTML for review in a browser. Every format reports the same findings.' },
-              release: { title: 'Predictable failures', desc: 'Every error has a kind and a documented exit code, so a script can tell a filter that matched nothing from a truncated file.' },
-              scope: { title: 'Focused scope', desc: 'A binlog analysis CLI, not a general observability platform. It runs locally and needs no hosted service.' }
+              release: { title: 'Predictable failures &amp; verifiable builds', desc: 'Documented exit codes for every failure class, plus signed SLSA provenance, SPDX SBOM, SHA-256 checksums, and native Linux <code>.deb</code>/<code>.rpm</code> packages.' },
+              scope: { title: 'Focused scope', desc: 'A focused, zero-dependency pure-Go CLI and read-only MCP server—not a hosted observability platform. Runs locally or in a read-only distroless container.' }
             }
           },
           install: {
             label: 'Install & Start',
             title: 'Install once, validate one file, widen only when the question demands it',
-            sub: 'Install the binary, analyze one binlog, then move to directory ranges and named snapshots when you need a baseline to compare against.',
+            sub: 'Install the static binary (Homebrew, .deb/.rpm, install.sh, or container), analyze one binlog, then widen to snapshots, compare, or read-only MCP.',
             quick: {
               title: 'Quick start',
-              code: '<span class="token-comment"># macOS only (Homebrew cask)</span>\n<span class="token-prompt">$</span> <span class="token-command">brew tap</span> <span class="token-string">Fanduzi/binlogviz</span>\n<span class="token-prompt">$</span> <span class="token-command">brew install</span> <span class="token-string">--cask binlogviz</span>\n\n<span class="token-comment"># Linux: install.sh writes to /usr/local/bin, which needs root</span>\n<span class="token-prompt">$</span> <span class="token-command">curl</span> <span class="token-string">-fsSLO https://raw.githubusercontent.com/Fanduzi/BinlogVisualizer/main/install.sh</span>\n<span class="token-prompt">$</span> <span class="token-command">sudo sh ./install.sh</span>\n<span class="token-comment"># or, without root, a directory you own</span>\n<span class="token-prompt">$</span> <span class="token-command">sh ./install.sh</span> <span class="token-flag">--bin-dir</span> <span class="token-string">~/.local/bin</span>\n\n<span class="token-comment"># Container (linux/amd64, linux/arm64, non-root read-only)</span>\n<span class="token-prompt">$</span> <span class="token-command">docker run</span> <span class="token-flag">--rm --read-only</span> <span class="token-string">ghcr.io/fanduzi/binlogviz:latest --version</span>\n\n<span class="token-comment"># verify install with the sample ROW binlog</span>\n<span class="token-prompt">$</span> <span class="token-command">curl</span> <span class="token-string">-fsSLO https://raw.githubusercontent.com/Fanduzi/BinlogVisualizer/main/cmd/binlogviz/testdata/minimal.binlog</span>\n<span class="token-prompt">$</span> <span class="token-command">binlogviz analyze</span> <span class="token-string">minimal.binlog</span>\n\n<span class="token-comment"># save current + baseline snapshots, inspect them as JSON, then open a visual compare report</span>\n<span class="token-prompt">$</span> <span class="token-command">binlogviz analyze</span> <span class="token-flag">--from-dir</span> <span class="token-string">/var/lib/mysql</span> <span class="token-flag">--prefix</span> <span class="token-string">mysql-bin.</span> <span class="token-flag">--start</span> <span class="token-string">"2026-03-15T10:00:00Z"</span> <span class="token-flag">--end</span> <span class="token-string">"2026-03-15T10:30:00Z"</span> <span class="token-flag">--format</span> <span class="token-string">json</span> <span class="token-flag">--snapshot-name</span> <span class="token-string">incident-current</span> <span class="token-flag">--workload-id</span> <span class="token-string">orders-production</span>\n<span class="token-prompt">$</span> <span class="token-command">binlogviz analyze</span> <span class="token-flag">--from-dir</span> <span class="token-string">/var/lib/mysql</span> <span class="token-flag">--prefix</span> <span class="token-string">mysql-bin.</span> <span class="token-flag">--start</span> <span class="token-string">"2026-03-08T10:00:00Z"</span> <span class="token-flag">--end</span> <span class="token-string">"2026-03-08T10:30:00Z"</span> <span class="token-flag">--format</span> <span class="token-string">json</span> <span class="token-flag">--snapshot-name</span> <span class="token-string">baseline-weekly-orders</span> <span class="token-flag">--workload-id</span> <span class="token-string">orders-production</span>\n<span class="token-prompt">$</span> <span class="token-command">binlogviz snapshot</span> <span class="token-string">show</span> <span class="token-string">incident-current</span> <span class="token-flag">--format</span> <span class="token-string">json</span>\n<span class="token-prompt">$</span> <span class="token-command">binlogviz compare</span> <span class="token-flag">--current-snapshot</span> <span class="token-string">incident-current</span> <span class="token-flag">--baseline-snapshot</span> <span class="token-string">baseline-weekly-orders</span> <span class="token-flag">--format</span> <span class="token-string">html</span> &gt; <span class="token-string">compare.html</span>'
+              code: '<span class="token-comment"># macOS (Homebrew cask) — pure-Go static binary</span>\n<span class="token-prompt">$</span> <span class="token-command">brew tap</span> <span class="token-string">Fanduzi/binlogviz</span>\n<span class="token-prompt">$</span> <span class="token-command">brew install</span> <span class="token-string">--cask binlogviz</span>\n\n<span class="token-comment"># Linux: install.sh (or native .deb/.rpm + SLSA/SBOM on Releases)</span>\n<span class="token-prompt">$</span> <span class="token-command">curl</span> <span class="token-string">-fsSLO https://raw.githubusercontent.com/Fanduzi/BinlogVisualizer/main/install.sh</span>\n<span class="token-prompt">$</span> <span class="token-command">sudo sh ./install.sh</span> <span class="token-comment"># or: sh ./install.sh --bin-dir ~/.local/bin</span>\n\n<span class="token-comment"># Container (linux/amd64, linux/arm64, non-root read-only)</span>\n<span class="token-prompt">$</span> <span class="token-command">docker run</span> <span class="token-flag">--rm --read-only</span> <span class="token-string">ghcr.io/fanduzi/binlogviz:latest --version</span>\n\n<span class="token-comment"># AI assistants: read-only stdio MCP server + DBA Agent Skill</span>\n<span class="token-prompt">$</span> <span class="token-command">binlogviz mcp</span> <span class="token-flag">--allow-dir</span> <span class="token-string">/var/lib/mysql</span> <span class="token-flag">--list-tools</span>\n<span class="token-prompt">$</span> <span class="token-command">npx skills add</span> <span class="token-string">Fanduzi/BinlogVisualizer</span> <span class="token-flag">--skill</span> <span class="token-string">binlogviz</span>\n\n<span class="token-comment"># verify install with the sample ROW binlog</span>\n<span class="token-prompt">$</span> <span class="token-command">curl</span> <span class="token-string">-fsSLO https://raw.githubusercontent.com/Fanduzi/BinlogVisualizer/main/cmd/binlogviz/testdata/minimal.binlog</span>\n<span class="token-prompt">$</span> <span class="token-command">binlogviz analyze</span> <span class="token-string">minimal.binlog</span>\n\n<span class="token-comment"># save current + baseline snapshots, inspect JSON, then open visual compare</span>\n<span class="token-prompt">$</span> <span class="token-command">binlogviz analyze</span> <span class="token-flag">--from-dir</span> <span class="token-string">/var/lib/mysql</span> <span class="token-flag">--prefix</span> <span class="token-string">mysql-bin.</span> <span class="token-flag">--start</span> <span class="token-string">"2026-03-15T10:00:00Z"</span> <span class="token-flag">--end</span> <span class="token-string">"2026-03-15T10:30:00Z"</span> <span class="token-flag">--format</span> <span class="token-string">json</span> <span class="token-flag">--snapshot-name</span> <span class="token-string">incident-current</span> <span class="token-flag">--workload-id</span> <span class="token-string">orders-production</span>\n<span class="token-prompt">$</span> <span class="token-command">binlogviz analyze</span> <span class="token-flag">--from-dir</span> <span class="token-string">/var/lib/mysql</span> <span class="token-flag">--prefix</span> <span class="token-string">mysql-bin.</span> <span class="token-flag">--start</span> <span class="token-string">"2026-03-08T10:00:00Z"</span> <span class="token-flag">--end</span> <span class="token-string">"2026-03-08T10:30:00Z"</span> <span class="token-flag">--format</span> <span class="token-string">json</span> <span class="token-flag">--snapshot-name</span> <span class="token-string">baseline-weekly-orders</span> <span class="token-flag">--workload-id</span> <span class="token-string">orders-production</span>\n<span class="token-prompt">$</span> <span class="token-command">binlogviz snapshot</span> <span class="token-string">show</span> <span class="token-string">incident-current</span> <span class="token-flag">--format</span> <span class="token-string">json</span>\n<span class="token-prompt">$</span> <span class="token-command">binlogviz compare</span> <span class="token-flag">--current-snapshot</span> <span class="token-string">incident-current</span> <span class="token-flag">--baseline-snapshot</span> <span class="token-string">baseline-weekly-orders</span> <span class="token-flag">--format</span> <span class="token-string">html</span> &gt; <span class="token-string">compare.html</span>'
             },
             first: {
               title: 'What a good first session looks like',
@@ -1594,7 +1596,7 @@ Built for DBA investigation, incident review, and shareable reporting.</p>
             homeLabel: 'BinlogViz 首页'
           },
           hero: {
-            badge: '本地 CLI · 多 GB/s 并行引擎 · MySQL 与 MariaDB ROW binlog',
+            badge: '纯 Go 静态 CLI · 多 GB/s 并行引擎 · MySQL 与 MariaDB ROW binlog',
             title: '把 MySQL ROW binlog\n变成可交付的事件报告',
             sub: 'BinlogViz 帮助 DBA 和值班工程师把原始 binlog 事件整理成一份报告，说清楚什么时候、哪些表、写了多少。\n定位热点表、大事务和写入尖峰，再用基线对比事故窗口。支持读取 MySQL 5.7、8.0、8.4 LTS、9.x 和 MariaDB 10.11、11.8 的 ROW 行镜像。',
             primary: '安装 BinlogViz',
@@ -1624,21 +1626,21 @@ Built for DBA investigation, incident review, and shareable reporting.</p>
             title: '从真实 binlog 排查最常开始的地方切入',
             sub: 'BinlogViz 的价值最清楚地体现在：你已经拿到了 binlog，现在需要尽快得到答案。\n先验证一个文件，再扩大到事故窗口，把不该写进去的行撤回来，最后导出一个不用重演调查过程也能看懂的结果。',
             cards: {
-              single: { title: '先快速验证一个文件', desc: '可从本地文件或 stdin 开始。analyze、flashback 和 redo 也支持通过 <code>--host</code>、Unix <code>--socket</code> 或 <code>--defaults-file</code>（<code>.my.cnf</code>）读取在线库只读转储，支持严格 TLS 校验（<code>verify_ca</code> 或 <code>verify_identity</code>）和双向 TLS（mTLS）。' },
+              single: { title: '先快速验证一个文件', desc: '从本地明文或透明解压的 <code>.gz</code>/<code>.zst</code> binlog 或 stdin 起步。analyze、flashback 与 redo 也支持通过 <code>--host</code>、Unix <code>--socket</code> 或 <code>--defaults-file</code>（<code>.my.cnf</code>）只读拉取在线库，支持严格 TLS（<code>verify_ca</code> / <code>verify_identity</code>）与 mTLS。' },
               window: { title: '收窄事故时间窗口', desc: '并行融合引擎分析本地文件时，支持按时间、位置、库、表、DML、GTID 或线程 ID 过滤。' },
-              handoff: { title: '撤销或重放误写的行', desc: '为 MySQL 与 MariaDB 打印密封的原子回滚或前滚 SQL，只反转或重放选中的 INSERT、UPDATE、DELETE 行镜像，并在逐行解码前先下推时间与表过滤以跳过无关表。脚本给你审、由你执行，工具本身不会连库写入。' }
+              handoff: { title: '撤销或重放误写的行', desc: 'GA 级 <code>flashback</code> 与 <code>redo</code> 为 MySQL 与 MariaDB 生成密封的原子回滚或前滚 SQL，并提供 JSON <code>--plan</code> 干跑预览，解码前下推过滤无关表。脚本由你审阅与执行，工具绝不连库写入。' }
             }
           },
           how: {
             label: '工作方式',
             title: '多核并行切分、原生字节直扫、在合适的表面上渲染答案',
             sub: 'BinlogViz 将零分配原生协议扫描器与面向本地文件的事务边界 Map-Reduce 相结合，\n同时为 flashback、redo 和行镜像采集保留完整的精确解码路径。',
-            step1: '提供输入<span>本地文件 mmap、目录范围、管道或存活服务器</span>',
+            step1: '提供输入<span>本地文件 mmap、.gz/.zst 压缩包、管道或在线服务器</span>',
             step2: '并行直扫<span>事务边界分片、原生字节扫描、过滤条件下推</span>',
             step3: '得到报告<span>确定性归约、告警、图表、SQL 导出</span>',
             points: {
-              stream: { title: '多 GB/s 并行引擎，内存有界', desc: '融合引擎按事务边界为本地文件建立索引，使用多核并行扫描并进行硬件 CRC32 校验。MySQL 的 zstd 压缩事务也走同一条路径。管道和在线服务器转储使用流式读取。' },
-              io: { title: '自动化友好的 I/O 契约', desc: '最终报告输出到 stdout，进度和运行状态输出到 stderr，因此重定向和脚本化更稳定。' }
+              stream: { title: '多 GB/s 并行引擎，内存有界', desc: '单文件纯 Go 静态二进制，零运行时依赖。融合引擎按事务边界多核并行扫描本地文件并做硬件 CRC32 校验，支持 zstd 事务；<code>.gz</code>/<code>.zst</code> 压缩文件、管道与在线转储走有界流式读取。' },
+              io: { title: '自动化友好的 I/O 与只读 MCP', desc: '报告走 stdout，进度与告警走 stderr。面向 AI 助手，<code>binlogviz mcp</code> 通过 stdio 暴露 8 个带 <code>--allow-dir</code> 沙箱的只读工具，并配套可安装的 DBA Agent Skill。' }
             }
           },
           outputs: {
@@ -1690,17 +1692,17 @@ Built for DBA investigation, incident review, and shareable reporting.</p>
             cards: {
               docs: { title: '行为已文档化', desc: 'CLI 参数、输出格式、退出码和限制都有文档，<code>binlogviz schema</code> 会打印每种 JSON 输出的 JSON Schema。' },
               contract: { title: '一次分析，四种格式', desc: '终端看 Text，脚本读 JSON，工单贴 Markdown，浏览器里看 HTML。每种格式给出的结论都一样。' },
-              release: { title: '可预期的失败', desc: '每个错误都有类别和有文档的退出码，脚本能区分过滤条件没匹配到和文件被截断。' },
-              scope: { title: '边界清晰', desc: '专注 binlog 分析的 CLI，不是泛化的可观测平台。本地运行，不依赖任何托管服务。' }
+              release: { title: '可预期失败与可验证构建', desc: '每类错误都有明确的退出码，并随发布提供签名 SLSA 溯源、SPDX SBOM、SHA-256 校验与原生 Linux <code>.deb</code>/<code>.rpm</code> 安装包。' },
+              scope: { title: '边界清晰', desc: '专注 binlog 分析的零依赖纯 Go CLI 与只读 MCP 服务器，而非托管平台。本地直接运行，也支持非 root 只读 distroless 容器。' }
             }
           },
           install: {
             label: '安装与开始',
             title: '安装一次，先验证一个文件，只有在问题变大时才扩大范围',
-            sub: '安装二进制，先分析一个 binlog；需要基线对比时，再切到目录范围和命名快照。',
+            sub: '安装静态二进制（Homebrew、.deb/.rpm、install.sh 或容器），先分析一个 binlog，再按需扩展到快照对比或只读 MCP。',
             quick: {
               title: '快速开始',
-              code: '<span class="token-comment"># 仅 macOS（Homebrew cask）</span>\n<span class="token-prompt">$</span> <span class="token-command">brew tap</span> <span class="token-string">Fanduzi/binlogviz</span>\n<span class="token-prompt">$</span> <span class="token-command">brew install</span> <span class="token-string">--cask binlogviz</span>\n\n<span class="token-comment"># Linux：install.sh 默认写入 /usr/local/bin，需要 root</span>\n<span class="token-prompt">$</span> <span class="token-command">curl</span> <span class="token-string">-fsSLO https://raw.githubusercontent.com/Fanduzi/BinlogVisualizer/main/install.sh</span>\n<span class="token-prompt">$</span> <span class="token-command">sudo sh ./install.sh</span>\n<span class="token-comment"># 没有 root 时装到你自己有权限的目录</span>\n<span class="token-prompt">$</span> <span class="token-command">sh ./install.sh</span> <span class="token-flag">--bin-dir</span> <span class="token-string">~/.local/bin</span>\n\n<span class="token-comment"># 容器（linux/amd64、linux/arm64，非 root 只读）</span>\n<span class="token-prompt">$</span> <span class="token-command">docker run</span> <span class="token-flag">--rm --read-only</span> <span class="token-string">ghcr.io/fanduzi/binlogviz:latest --version</span>\n\n<span class="token-comment"># 用样例 ROW binlog 验证安装</span>\n<span class="token-prompt">$</span> <span class="token-command">curl</span> <span class="token-string">-fsSLO https://raw.githubusercontent.com/Fanduzi/BinlogVisualizer/main/cmd/binlogviz/testdata/minimal.binlog</span>\n<span class="token-prompt">$</span> <span class="token-command">binlogviz analyze</span> <span class="token-string">minimal.binlog</span>\n\n<span class="token-comment"># 保存 current + baseline 快照，查看 JSON 元数据，再打开 visual compare 报告</span>\n<span class="token-prompt">$</span> <span class="token-command">binlogviz analyze</span> <span class="token-flag">--from-dir</span> <span class="token-string">/var/lib/mysql</span> <span class="token-flag">--prefix</span> <span class="token-string">mysql-bin.</span> <span class="token-flag">--start</span> <span class="token-string">"2026-03-15T10:00:00Z"</span> <span class="token-flag">--end</span> <span class="token-string">"2026-03-15T10:30:00Z"</span> <span class="token-flag">--format</span> <span class="token-string">json</span> <span class="token-flag">--snapshot-name</span> <span class="token-string">incident-current</span> <span class="token-flag">--workload-id</span> <span class="token-string">orders-production</span>\n<span class="token-prompt">$</span> <span class="token-command">binlogviz analyze</span> <span class="token-flag">--from-dir</span> <span class="token-string">/var/lib/mysql</span> <span class="token-flag">--prefix</span> <span class="token-string">mysql-bin.</span> <span class="token-flag">--start</span> <span class="token-string">"2026-03-08T10:00:00Z"</span> <span class="token-flag">--end</span> <span class="token-string">"2026-03-08T10:30:00Z"</span> <span class="token-flag">--format</span> <span class="token-string">json</span> <span class="token-flag">--snapshot-name</span> <span class="token-string">baseline-weekly-orders</span> <span class="token-flag">--workload-id</span> <span class="token-string">orders-production</span>\n<span class="token-prompt">$</span> <span class="token-command">binlogviz snapshot</span> <span class="token-string">show</span> <span class="token-string">incident-current</span> <span class="token-flag">--format</span> <span class="token-string">json</span>\n<span class="token-prompt">$</span> <span class="token-command">binlogviz compare</span> <span class="token-flag">--current-snapshot</span> <span class="token-string">incident-current</span> <span class="token-flag">--baseline-snapshot</span> <span class="token-string">baseline-weekly-orders</span> <span class="token-flag">--format</span> <span class="token-string">html</span> &gt; <span class="token-string">compare.html</span>'
+              code: '<span class="token-comment"># macOS（Homebrew cask）—— 纯 Go 静态二进制</span>\n<span class="token-prompt">$</span> <span class="token-command">brew tap</span> <span class="token-string">Fanduzi/binlogviz</span>\n<span class="token-prompt">$</span> <span class="token-command">brew install</span> <span class="token-string">--cask binlogviz</span>\n\n<span class="token-comment"># Linux：install.sh（Release 同步提供原生 .deb/.rpm 与 SLSA/SBOM）</span>\n<span class="token-prompt">$</span> <span class="token-command">curl</span> <span class="token-string">-fsSLO https://raw.githubusercontent.com/Fanduzi/BinlogVisualizer/main/install.sh</span>\n<span class="token-prompt">$</span> <span class="token-command">sudo sh ./install.sh</span> <span class="token-comment"># 无 root 可用：sh ./install.sh --bin-dir ~/.local/bin</span>\n\n<span class="token-comment"># 容器（linux/amd64、linux/arm64，非 root 只读）</span>\n<span class="token-prompt">$</span> <span class="token-command">docker run</span> <span class="token-flag">--rm --read-only</span> <span class="token-string">ghcr.io/fanduzi/binlogviz:latest --version</span>\n\n<span class="token-comment"># AI 助手：只读 stdio MCP 服务器 + DBA Agent Skill</span>\n<span class="token-prompt">$</span> <span class="token-command">binlogviz mcp</span> <span class="token-flag">--allow-dir</span> <span class="token-string">/var/lib/mysql</span> <span class="token-flag">--list-tools</span>\n<span class="token-prompt">$</span> <span class="token-command">npx skills add</span> <span class="token-string">Fanduzi/BinlogVisualizer</span> <span class="token-flag">--skill</span> <span class="token-string">binlogviz</span>\n\n<span class="token-comment"># 用样例 ROW binlog 验证安装</span>\n<span class="token-prompt">$</span> <span class="token-command">curl</span> <span class="token-string">-fsSLO https://raw.githubusercontent.com/Fanduzi/BinlogVisualizer/main/cmd/binlogviz/testdata/minimal.binlog</span>\n<span class="token-prompt">$</span> <span class="token-command">binlogviz analyze</span> <span class="token-string">minimal.binlog</span>\n\n<span class="token-comment"># 保存 current + baseline 快照，查看 JSON，再打开 visual compare</span>\n<span class="token-prompt">$</span> <span class="token-command">binlogviz analyze</span> <span class="token-flag">--from-dir</span> <span class="token-string">/var/lib/mysql</span> <span class="token-flag">--prefix</span> <span class="token-string">mysql-bin.</span> <span class="token-flag">--start</span> <span class="token-string">"2026-03-15T10:00:00Z"</span> <span class="token-flag">--end</span> <span class="token-string">"2026-03-15T10:30:00Z"</span> <span class="token-flag">--format</span> <span class="token-string">json</span> <span class="token-flag">--snapshot-name</span> <span class="token-string">incident-current</span> <span class="token-flag">--workload-id</span> <span class="token-string">orders-production</span>\n<span class="token-prompt">$</span> <span class="token-command">binlogviz analyze</span> <span class="token-flag">--from-dir</span> <span class="token-string">/var/lib/mysql</span> <span class="token-flag">--prefix</span> <span class="token-string">mysql-bin.</span> <span class="token-flag">--start</span> <span class="token-string">"2026-03-08T10:00:00Z"</span> <span class="token-flag">--end</span> <span class="token-string">"2026-03-08T10:30:00Z"</span> <span class="token-flag">--format</span> <span class="token-string">json</span> <span class="token-flag">--snapshot-name</span> <span class="token-string">baseline-weekly-orders</span> <span class="token-flag">--workload-id</span> <span class="token-string">orders-production</span>\n<span class="token-prompt">$</span> <span class="token-command">binlogviz snapshot</span> <span class="token-string">show</span> <span class="token-string">incident-current</span> <span class="token-flag">--format</span> <span class="token-string">json</span>\n<span class="token-prompt">$</span> <span class="token-command">binlogviz compare</span> <span class="token-flag">--current-snapshot</span> <span class="token-string">incident-current</span> <span class="token-flag">--baseline-snapshot</span> <span class="token-string">baseline-weekly-orders</span> <span class="token-flag">--format</span> <span class="token-string">html</span> &gt; <span class="token-string">compare.html</span>'
             },
             first: {
               title: '一个好的首轮会话应该长这样',

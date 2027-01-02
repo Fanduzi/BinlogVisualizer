@@ -38,6 +38,7 @@ All top-level commands ship under the `v1` stability contract:
 - `trend`
 - `snapshot` (`save`, `list`, `show`, `rename`, `delete`)
 - `workflow` (`run`, `resume`, `status`, `clean`, `export`, `validate`, `describe`)
+- `mcp` (strictly read-only stdio MCP server exposing 8 schema-aligned tools: `analyze_binlog`, `compare_reports`, `trend_snapshots`, `plan_flashback`, `plan_redo`, `list_snapshots`, `show_snapshot`, `describe_workflow`; `--list-tools` discovery probe; required `--allow-dir` lexical + symlink sandbox with optional `--allow-any-path` and `--snapshot-dir`; opt-in `--allow-remote`; fail-closed `--max-output-bytes` and `--max-concurrent` bounds; zero `password` or `detail_store` fields in tool schemas)
 - `schema`
 - `version`
 
@@ -47,7 +48,7 @@ All top-level commands ship under the `v1` stability contract:
 
 - **Display timezone (`--tz`)**: Absent or `--tz UTC` preserves historical UTC output (`Z` in JSON; ` UTC` in text/Markdown/HTML). Saved snapshots are always persisted in UTC regardless of `--tz`.
 - **`--top` inheritance**: On `analyze`, `--top` (default `10`; `--top 0` resolves to the default `10`, not unlimited) sets the inherited default limit for all five ranking flags — `--top-tables`, `--top-transactions`, `--top-threads`, `--top-rows`, and `--top-fingerprints` — as well as text detail sections, replica apply-delay slowest transactions, and `--diagnostics summary` `ddl_events`. Setting any `--top-*` flag explicitly overrides `--top` independently; explicit `0` means unlimited for those five flags. JSON `tables` always retains complete table aggregates regardless of `--top`/`--top-tables`.
-- **`--detail-store` transition compatibility**: The pre-1.0 DuckDB detail store was removed before `v1.0` so BinlogViz ships as a pure-Go (`CGO_ENABLED=0`) binary. `--detail-store none` remains accepted as a transition no-op, while `--detail-store duckdb` exits `3` (`usage`) with migration guidance to the default bounded streaming and spill engine.
+- **`--detail-store` removed**: The pre-1.0 DuckDB detail store and the `--detail-store` CLI flag were completely removed for `v1.0` so BinlogViz ships strictly as a pure-Go (`CGO_ENABLED=0`) binary backed by the bounded streaming and unlinked temp-file spill engine. Passing `--detail-store` (with `none`, `duckdb`, or any other value) is no longer accepted and exits `3` (`usage`, `unknown flag: --detail-store`).
 - **Non-interactive execution**: No command prompts on stdin or requires a TTY. Reading `-` (stdin) fails immediately with a typed error if stdin is a terminal or empty.
 
 ### Stdout and Stderr Channel Contract
@@ -66,7 +67,7 @@ Exit codes and `error.kind` strings are frozen across `v1.x` (see [docs/referenc
 | `0` | — | Success |
 | `1` | `error` | General failure with no narrower classification |
 | `2` | `no_data` | Valid input with zero selected/emitted events or statements |
-| `3` | `usage` | Invalid command, flag, argument, or flag combination (including removed pre-1.0 `--detail-store duckdb`) |
+| `3` | `usage` | Invalid command, unknown flag (including removed pre-1.0 `--detail-store`), argument, or flag combination |
 | `4` | `input` | Missing or unreadable file, directory, option file, snapshot, duplicate sequence collision in `--from-dir --prefix` discovery (`details.reason: "duplicate_sequence"`), or remote connection/stream error |
 | `5` | `corrupt` | Non-binlog, empty/truncated/corrupt binlog or `.gz`/`.zst` compressed archive (`details.reason: "corrupt_archive"`), invalid JSON/YAML, or invalid workflow plan/manifest |
 | `6` | `refused` | Fail-closed safety refusal (`flashback`, `flashback verify`, `redo`, `workflow resume`/`clean`) |
@@ -118,7 +119,6 @@ Note on `flashback-plan`, `redo-plan`, and `workflow-describe`: graduating `flas
 
 - Deprecated commands, flags, or modes are marked in `--help`, `CHANGELOG.md`, and reference documentation for at least one minor release before removal.
 - Deprecated interfaces are **not removed within `v1.x`**; removal happens only in the next major release (`v2.0.0`).
-- Transition compatibility flags (such as the `--detail-store none` no-op retained after removing `--detail-store duckdb` prior to `v1.0`) follow the same notice policy and remain accepted throughout `v1.x`.
 - Security fixes, trust-boundary checks, and data-integrity refusals are exempt from deprecation waiting periods when keeping the old behavior would risk silent data corruption or security exposure.
 
 ## 5. Supported Engines and Non-Goals Boundary
@@ -132,9 +132,21 @@ Note on `flashback-plan`, `redo-plan`, and `workflow-describe`: graduating `flas
   - Lossless archival of unbounded raw SQL text.
   - Interactive confirmation prompts or TUI workflows.
 
+## 6. Release Surfaces and Supply-Chain Verification
+
+Each tagged GitHub Release publishes a deterministic 10-asset manifest built natively in pure Go (`CGO_ENABLED=0`) plus attested multi-arch container images:
+
+- **Platform archives (4)**: `binlogviz_<version>_{darwin,linux}_{amd64,arm64}.tar.gz` (plus macOS Homebrew Cask sync on `Fanduzi/homebrew-binlogviz`), bundling the static binary, sample ROW binlogs, `incident.yaml`, bilingual docs, all 14 Draft 2020-12 JSON Schemas, and the offline DBA Agent Skill (`skills/binlogviz/`).
+- **Linux packages (4)**: `binlogviz_<version>_linux_{amd64,arm64}.{deb,rpm}` installing `/usr/bin/binlogviz`, license, bilingual docs, `COMPATIBILITY.md`, JSON schemas, and `skills/` under `/usr/share/doc/binlogviz/`.
+- **SPDX 2.3 SBOM and checksums (2)**: `binlogviz_<version>_sbom.spdx.json` and `binlogviz_<version>_checksums.txt` (SHA-256 over all 9 release artifacts).
+- **GitHub Artifact Attestations**: Signed SLSA Build Provenance and SPDX 2.3 SBOM attestations on all release tarballs and `.deb`/`.rpm` packages, plus BuildKit SBOM/provenance and OCI registry provenance attestations on `ghcr.io/fanduzi/binlogviz` (`linux/amd64`, `linux/arm64`), verifiable via `gh attestation verify`.
+- **Installable DBA Agent Skill**: `skills/binlogviz/SKILL.md` (installable via `npx skills add Fanduzi/BinlogVisualizer --skill binlogviz` and bundled offline in archives and Linux packages).
+
 ## Related Contracts
 
 - [CLI Reference](docs/reference/cli.md)
+- [MCP Server Setup](docs/recipe/mcp.md)
+- [DBA Agent Skill](skills/binlogviz/SKILL.md)
 - [Output Format Reference](docs/reference/output-format.md)
 - [Exit Codes and JSON Errors](docs/reference/exit-codes.md)
 - [Limitations](docs/concept/limitations.md)

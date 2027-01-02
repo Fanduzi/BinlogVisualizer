@@ -103,7 +103,7 @@ In discovery mode, the command prints the resolved ordered binlog file list to `
 
 BinlogViz runs as a pure-Go (`CGO_ENABLED=0`) binary. Reports are assembled directly from bounded streaming aggregates (`ReportAggregator`), while wide `(table, minute)` activity series (ADR 0019) and replica apply-delay percentiles spill to unlinked temporary files only when cardinality exceeds inline bounds.
 
-The legacy DuckDB temporary detail store (`--detail-store duckdb`) has been removed; `--detail-store none` remains accepted as a transition no-op. See the [historical DuckDB note](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/concept/duckdb-temp-store.md).
+The legacy DuckDB temporary detail store and the `--detail-store` CLI flag have been completely removed. See the [historical DuckDB note](https://github.com/Fanduzi/BinlogVisualizer/blob/main/docs/concept/duckdb-temp-store.md).
 
 ## Modules
 

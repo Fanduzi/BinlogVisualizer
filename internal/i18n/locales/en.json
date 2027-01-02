@@ -147,10 +147,6 @@
     "description": "Large transaction duration threshold flag description",
     "other": "Duration threshold for committed large-transaction alerts and open uncommitted DML warnings"
   },
-  "cmd.analyze.flag.detailStore": {
-    "description": "Deprecated detail store backend flag description",
-    "other": "Deprecated transition no-op: only none is accepted (duckdb has been removed)"
-  },
   "cmd.analyze.flag.host": {
     "description": "Remote host flag description",
     "other": "Read binlog events from a live server: host or host:port; selects remote input mode"
