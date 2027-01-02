@@ -37,8 +37,8 @@ make release-check-test
 Then build and smoke-test a packaged archive the way `ci.yml` does
 (`scripts/pack_release_archive.sh`, then `scripts/release_smoke.sh`). The
 `flashback e2e` job must be green on the same commit. After any change to
-`release.yml`, `.goreleaser.yml`, `install.sh` or the packing script, run
-`release.yml` with `workflow_dispatch` first.
+`release.yml`, `.goreleaser.yml`, `packaging/nfpm.yaml`, `install.sh`, or the
+packing/smoke scripts, run `release.yml` with `workflow_dispatch` first.
 
 ## 2. The prep PR
 
@@ -72,12 +72,25 @@ git push origin vX.Y.Z
 
 ## 4. Verify
 
-- The `release.yml` run is green: ci, release-prep, validate-homebrew,
-  all four builds, and release.
-- `gh release view vX.Y.Z` lists 4 archives and `binlogviz_X.Y.Z_checksums.txt`.
-- One downloaded archive passes its checksum, and `binlogviz --version`
-  reports X.Y.Z.
+- The `release.yml` run is green: `ci`, `release-prep`, `validate-homebrew`,
+  all four builds, `package-linux`, `sbom`, `container`, and `github-release`.
+- `gh release view vX.Y.Z` lists 10 assets:
+  - 4 platform archives (`binlogviz_X.Y.Z_{darwin,linux}_{amd64,arm64}.tar.gz`)
+  - 4 Linux packages (`binlogviz_X.Y.Z_linux_{amd64,arm64}.{deb,rpm}`)
+  - `binlogviz_X.Y.Z_sbom.spdx.json` (SPDX 2.3 SBOM)
+  - `binlogviz_X.Y.Z_checksums.txt` (SHA-256 manifest covering all 9 files above)
+- One downloaded archive (and, on Linux, `.deb`/`.rpm` package) passes its
+  checksum, and `binlogviz --version` reports X.Y.Z.
+- Verify SLSA Build Provenance, SPDX SBOM, and GHCR container attestations:
+  ```bash
+  gh attestation verify binlogviz_X.Y.Z_linux_amd64.tar.gz --repo Fanduzi/BinlogVisualizer
+  gh attestation verify binlogviz_X.Y.Z_linux_amd64.deb --repo Fanduzi/BinlogVisualizer
+  gh attestation verify binlogviz_X.Y.Z_linux_amd64.rpm --repo Fanduzi/BinlogVisualizer
+  gh attestation verify binlogviz_X.Y.Z_linux_amd64.tar.gz --repo Fanduzi/BinlogVisualizer \
+    --predicate-type https://spdx.dev/Document/v2.3
+  gh attestation verify oci://ghcr.io/fanduzi/binlogviz:vX.Y.Z --repo Fanduzi/BinlogVisualizer
+  ```
 - `Casks/binlogviz.rb` in `Fanduzi/homebrew-binlogviz` has version X.Y.Z and
-  matching darwin sha256 values.
+  matching darwin and linux sha256 values.
 - The `Cloudflare Pages` check succeeded, and https://binlogviz.pages.dev is
   live with no version string.

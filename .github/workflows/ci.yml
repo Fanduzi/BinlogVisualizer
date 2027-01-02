@@ -55,6 +55,37 @@ jobs:
           BINLOGVIZ_SMOKE_EXPECT_COMMIT: ${{ github.sha }}
           BINLOGVIZ_SMOKE_REQUIRE_COMMIT: "1"
         run: bash scripts/release_smoke.sh dist/binlogviz_ci_linux_amd64.tar.gz
+      - name: Build local Linux packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          NFPM_VERSION="2.49.2"
+          NFPM_TARBALL="nfpm_${NFPM_VERSION}_Linux_x86_64.tar.gz"
+          NFPM_SHA256="494554fc9105c0bcea5c5e8e6cb9b4ac155ff5b22f27501c9e9e8d8803ca1c15"
+          NFPM_DIR="${RUNNER_TEMP}/nfpm"
+          mkdir -p "${NFPM_DIR}/bin" dist/packages
+          curl -fsSL --retry 3 --retry-delay 2 \
+            "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}/${NFPM_TARBALL}" \
+            -o "${NFPM_DIR}/${NFPM_TARBALL}"
+          printf '%s  %s\n' "${NFPM_SHA256}" "${NFPM_DIR}/${NFPM_TARBALL}" | sha256sum -c -
+          tar -xzf "${NFPM_DIR}/${NFPM_TARBALL}" -C "${NFPM_DIR}/bin" nfpm
+          chmod +x "${NFPM_DIR}/bin/nfpm"
+          if ! command -v rpm >/dev/null 2>&1 || ! command -v rpm2cpio >/dev/null 2>&1 || ! command -v cpio >/dev/null 2>&1; then
+            sudo apt-get update && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y rpm cpio
+          fi
+          PKG_VERSION="0.0.0-ci.${GITHUB_SHA:0:12}"
+          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct "${GITHUB_SHA}")"
+          VERSION="${PKG_VERSION}" ARCH="amd64" BIN_PATH="dist/binlogviz" \
+            "${NFPM_DIR}/bin/nfpm" package --config packaging/nfpm.yaml --packager deb \
+              --target "dist/packages/binlogviz_${PKG_VERSION}_linux_amd64.deb"
+          VERSION="${PKG_VERSION}" ARCH="amd64" BIN_PATH="dist/binlogviz" \
+            "${NFPM_DIR}/bin/nfpm" package --config packaging/nfpm.yaml --packager rpm \
+              --target "dist/packages/binlogviz_${PKG_VERSION}_linux_amd64.rpm"
+      - name: Smoke test Linux packages
+        env:
+          BINLOGVIZ_SMOKE_EXPECT_COMMIT: ${{ github.sha }}
+          BINLOGVIZ_SMOKE_REQUIRE_COMMIT: "1"
+        run: bash scripts/package_smoke.sh dist/packages/*.deb dist/packages/*.rpm
 
   release-prep-selftest:
     name: release-prep self-test

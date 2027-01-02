@@ -4,11 +4,11 @@
 
 | File | Responsibility |
 |------|----------------|
-| `ci.yml` | Runs on pushes to `main`, pull requests, and release workflow calls. Runs Go tests on Linux and macOS, checks GoReleaser, smoke-tests a packaged archive, builds and smoke-tests the minimal read-only container image (`container-smoke`), runs vet and race tests, and checks landing-page overflow and release-prep. Runs pinned MySQL 8.0.46 (with host-shared Unix socket e2e), pinned 8.4.13, and pinned 9.7.4 flashback apply round trips and guard SQL integration tests, MySQL 8.4 strict remote TLS e2e (`verify_ca`, `verify_identity`, and `REQUIRE X509` mutual TLS), MariaDB 10.11 and 11.8 atomic flashback apply and live `analyze --host`, `--start-gtid`, and `flashback --host` e2e tests, MySQL 5.7.44 compatibility tests, and differential tests on MySQL 8.0 and 8.4 and MariaDB 11.8.10. The database e2e and differential jobs fail on skips or missing required passes. |
+| `ci.yml` | Runs on pushes to `main`, pull requests, and release workflow calls. Runs Go tests on Linux and macOS, checks GoReleaser, smoke-tests a packaged archive and local Linux `.deb`/`.rpm` packages (`packaging/nfpm.yaml`, `scripts/package_smoke.sh`), builds and smoke-tests the minimal read-only container image (`container-smoke`), runs vet and race tests, and checks landing-page overflow and release-prep. Runs pinned MySQL 8.0.46 (with host-shared Unix socket e2e), pinned 8.4.13, and pinned 9.7.4 flashback apply round trips and guard SQL integration tests, MySQL 8.4 strict remote TLS e2e (`verify_ca`, `verify_identity`, and `REQUIRE X509` mutual TLS), MariaDB 10.11 and 11.8 atomic flashback apply and live `analyze --host`, `--start-gtid`, and `flashback --host` e2e tests, MySQL 5.7.44 compatibility tests, and differential tests on MySQL 8.0 and 8.4 and MariaDB 11.8.10. The database e2e and differential jobs fail on skips or missing required passes. |
 | `lint.yml` | Runs on pushes to `main` and pull requests. Checks for new golangci-lint findings, enforces the codehealth baseline and checks that generated files match their generators. |
 | `difftest-nightly.yml` | Runs the expanded differential corpus on MySQL 8.0 and 8.4 and MariaDB 11.8.10 every night and on manual dispatch. |
 | `fuzz-nightly.yml` | Runs every Go fuzz target for 30 seconds on Ubuntu every night and on manual dispatch, with an optional `fuzztime` input. Uploads crasher files when a run fails. |
-| `release.yml` | Runs on `v*` tags and on manual dispatch. Builds and smoke-tests archives after reusable CI and release-prep pass, and checks Homebrew tap write access. Packages the pre-verified Linux binaries into the minimal read-only container image and smoke-tests `linux/amd64` locally. Tag runs publish the archives, checksums, and bilingual notes to GitHub Releases, synchronize the Homebrew cask, and push multi-arch (`linux/amd64`, `linux/arm64`) images to `ghcr.io/fanduzi/binlogviz`. |
+| `release.yml` | Runs on `v*` tags and on manual dispatch. Builds and smoke-tests archives after reusable CI and release-prep pass, checks Homebrew tap write access, packages pre-verified Linux binaries into `.deb` and `.rpm` packages (`package-linux`) and smoke-tests them, generates and validates an SPDX 2.3 SBOM (`sbom`), and builds and smoke-tests the `linux/amd64` minimal read-only container image locally (`container`). Tag push runs publish all 10 release assets (4 `.tar.gz` archives, 4 `.deb`/`.rpm` packages, SPDX 2.3 SBOM, and SHA-256 checksums) and bilingual notes to GitHub Releases, attach SLSA Build Provenance and SPDX SBOM attestations via `actions/attest@v4`, synchronize the Homebrew cask, and push attested multi-arch (`linux/amd64`, `linux/arm64`) images to `ghcr.io/fanduzi/binlogviz`. |
 
 ## Notes
 
@@ -23,7 +23,10 @@
 - Cloudflare Pages is an external GitHub integration, not a repository workflow. A successful deployment check on the release-preparation commit publishes `docs/landing/`, including the demo media, to `https://binlogviz.pages.dev`.
 - GitHub Release publishing and Homebrew tap synchronization cannot be atomic across repositories. Before publishing, the workflow validates the tap token's real write access by creating and deleting a temporary branch ref; if the later tap push still fails, rerun the failed job instead of moving or recreating the tag.
 - The `container-smoke` job in `ci.yml` builds the default `source` stage in `Dockerfile` (Go 1.26.10 `CGO_ENABLED=0` build on `gcr.io/distroless/static-debian12:nonroot`) with `COMMIT` and `COMMIT_TIME` build args and runs `scripts/container_smoke.sh` under `--read-only` (including stdin piping with `--tmpfs /tmp`, `--tz Asia/Shanghai`, `--detail-store none`, and exit-3 refusal for removed `--detail-store duckdb`).
-- The `container` job in `release.yml` waits for `build`, extracts the pre-verified static `linux/amd64` and `linux/arm64` binaries from the build artifacts into a staging context (`amd64/binlogviz`, `arm64/binlogviz`), builds the `Dockerfile` `release` stage for `linux/amd64`, and runs `scripts/container_smoke.sh`. On `push` runs to `refs/tags/v*` only, it logs in to `ghcr.io` with `GITHUB_TOKEN` (scoped via job-level `packages: write`), computes `vX.Y.Z`, `vX.Y`, and `latest` tags with `docker/metadata-action@v6`, and pushes the multi-arch `linux/amd64,linux/arm64` image to `ghcr.io/fanduzi/binlogviz` via `docker/build-push-action@v7`.
+- The `package-linux` job in `release.yml` waits for `build`, extracts the pre-verified static `linux/amd64` and `linux/arm64` binaries from the build artifacts, installs SHA-256-verified `nfpm` v2.49.2, packages `binlogviz_${VERSION}_linux_{amd64,arm64}.{deb,rpm}` from `packaging/nfpm.yaml`, runs `scripts/package_smoke.sh` (verifying `dpkg-deb`/`rpm` metadata and contents plus host-arch extraction, zero `readelf -d` `(NEEDED)` entries, and `version --format json` commit identity), and uploads `dist-linux-packages`. Non-tag dry-run executions use slash-safe SemVer `0.0.0-ci.<12-char-sha>`.
+- The `sbom` job in `release.yml` waits for `build`, generates an SPDX 2.3 JSON SBOM (`binlogviz_${VERSION}_sbom.spdx.json`) from a clean repository checkout using pinned `anchore/sbom-action@v0.24.4` (`format: spdx-json`, `upload-artifact: false`, `upload-release-assets: false`), validates `SPDX-2.3` structure and Go module entries, and uploads `dist-sbom`.
+- The `container` job in `release.yml` waits for `build`, extracts the pre-verified static `linux/amd64` and `linux/arm64` binaries from the build artifacts into a staging context (`amd64/binlogviz`, `arm64/binlogviz`), builds the `Dockerfile` `release` stage for `linux/amd64`, and runs `scripts/container_smoke.sh`. On `push` runs to `refs/tags/v*` only, it logs in to `ghcr.io` with `GITHUB_TOKEN`, computes `vX.Y.Z`, `vX.Y`, and `latest` tags with `docker/metadata-action@v6`, pushes the multi-arch `linux/amd64,linux/arm64` image to `ghcr.io/fanduzi/binlogviz` via `docker/build-push-action@v7` with `sbom: true` and `provenance: mode=max`, and attaches a signed provenance attestation to the OCI registry via `actions/attest@v4` (`push-to-registry: true`, scoped via job-level `contents: read`, `packages: write`, `id-token: write`, `attestations: write`).
+- Top-level `permissions` in `release.yml` stay minimal (`contents: read`). Write permissions (`contents: write`, `id-token: write`, `attestations: write` on `release`; `packages: write`, `id-token: write`, `attestations: write` on `container`) are scoped to those jobs only, and every publishing and attestation step is gated by `github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')`.
 - `fuzz-nightly.yml` runs at 03:17 UTC and on manual dispatch. The optional `fuzztime` input defaults to `30s` per target and accepts a whole number followed by `s` or `m`. A crasher stops the run. On failure, the workflow collects files under `testdata/fuzz` across packages in the `fuzz-crashers` artifact and retains it for 14 days.
   - `./cmd/binlogviz`: `FuzzReadIndexFilePaths`
   - `./internal/analyzer`: `FuzzFingerprintLiteralTupleParity`
@@ -56,22 +59,25 @@ Before pushing a new release tag:
   - `validate-homebrew` passes
   - both darwin build jobs pass
   - both Linux pure-Go static build jobs pass
-  - the `container` job builds and smoke-tests `linux/amd64` without pushing to GHCR
+  - the `package-linux` job builds and smoke-tests all 4 `.deb`/`.rpm` packages
+  - the `sbom` job generates and validates the SPDX 2.3 SBOM
+  - the `container` job builds and smoke-tests `linux/amd64` without pushing or attesting on GHCR
   - the `github-release` job is skipped when running manually
 - Keep Linux release packaging pure Go (`CGO_ENABLED=0`, zero dynamic shared-library dependencies verified with `readelf -d`) so release binaries run across Linux distributions without glibc version coupling.
 - Keep `-buildvcs=false` with explicit `-ldflags` commit identity (`Version`, `Commit`, `CommitTime`) across release and container builds so build stamping stays deterministic.
 - Keep Linux and Darwin archives on the same extra-file set from `scripts/pack_release_archive.sh` (binary, `testdata/minimal.binlog`, `testdata/sample-binlog/mysql-bin.000001`, archive-relative `incident.yaml`).
 - Keep release artifact names in sync across:
   - `release.yml`
+  - `packaging/nfpm.yaml`
   - `.goreleaser.yml`
   - `install.sh`
   - install examples in `README.md` and `README_ZH.md`
 
 After pushing the version tag:
 
-- Confirm the tag-triggered `release.yml` run succeeds, including all four build jobs, `container`, and `github-release`.
-- Confirm `ghcr.io/fanduzi/binlogviz` published the `vX.Y.Z`, `vX.Y`, and `latest` multi-arch (`linux/amd64`, `linux/arm64`) tags.
-- Confirm the GitHub Release is public and contains four platform archives plus the checksum manifest.
-- Download one archive for the current host, verify its checksum, and confirm `binlogviz --version` reports the tag version.
-- Confirm `Fanduzi/homebrew-binlogviz/Casks/binlogviz.rb` has the target version and the same four checksums.
+- Confirm the tag-triggered `release.yml` run succeeds, including all four build jobs, `package-linux`, `sbom`, `container`, and `github-release`.
+- Confirm `ghcr.io/fanduzi/binlogviz` published the `vX.Y.Z`, `vX.Y`, and `latest` multi-arch (`linux/amd64`, `linux/arm64`) tags and passes `gh attestation verify oci://ghcr.io/fanduzi/binlogviz:vX.Y.Z --repo Fanduzi/BinlogVisualizer`.
+- Confirm the GitHub Release is public and contains all 10 assets: 4 platform `.tar.gz` archives, 4 Linux `.deb`/`.rpm` packages, `binlogviz_X.Y.Z_sbom.spdx.json`, and `binlogviz_X.Y.Z_checksums.txt`.
+- Download one archive (and `.deb`/`.rpm` on Linux) for the current host, verify its checksum and GitHub attestations (`gh attestation verify <file> --repo Fanduzi/BinlogVisualizer` and `--predicate-type https://spdx.dev/Document/v2.3`), and confirm `binlogviz --version` reports the tag version.
+- Confirm `Fanduzi/homebrew-binlogviz/Casks/binlogviz.rb` has the target version and the same four `.tar.gz` checksums.
 - Recheck that the public landing page loads.

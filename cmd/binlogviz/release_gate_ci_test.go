@@ -74,7 +74,7 @@ func TestFlashbackE2EJobCannotBeSilenced(t *testing.T) {
 	if strings.Contains(e2e, "continue-on-error") {
 		t.Fatal("flashback-e2e must fail the workflow, not continue-on-error")
 	}
-	for _, name := range []string{"build", "release"} {
+	for _, name := range []string{"build", "package-linux", "sbom", "release"} {
 		if strings.Contains(ciJob(t, release, name), "if: always()") {
 			t.Fatalf("release.yml's %s job has if: always(), so it runs even when the ci gate failed", name)
 		}
