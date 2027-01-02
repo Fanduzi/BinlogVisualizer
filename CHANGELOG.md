@@ -4,18 +4,27 @@ This file records user-visible changes for tagged releases.
 
 ## [Unreleased]
 
-- Removed the legacy DuckDB temporary detail store (`internal/detailstore`, `github.com/marcboeker/go-duckdb`, and its transitive CGO dependencies). `--detail-store none` remains accepted as a transition no-op, while `--detail-store duckdb` now exits `3` (`usage`) with migration guidance to the default bounded streaming and spill engine.
-- Switched all repository builds, CI verification, `.goreleaser.yml`, `Dockerfile` (`gcr.io/distroless/static-debian12:nonroot`), and `.github/workflows/release.yml` to pure Go (`CGO_ENABLED=0`), replacing `manylinux2014` CGO cross-containers with static Linux binaries while preserving release archive names, checksums, Homebrew cask sync, and multi-arch GHCR container publishing.
-- Connected `workflow run` and `workflow resume` local-file analysis windows to the parallel Map-Reduce engine (preserving ordered streaming fallback for ineligible inputs) and aligned workflow analyze artifacts with `analyze` format/file-coverage diagnostics.
-- Extended `workflow` `plan.yaml` with `workload_id` (default and per-window override, enabling `comparable` verdicts in workflow-generated `compare` and `trend` reports), `index_file` (default and per-window input override), `schema_file`/`schema_file_db`, `dml`, `thread_id`, `include_gtids`/`exclude_gtids`, and `top_threads`/`top_rows`/`top_fingerprints`, plus additive `workload_id` fields in `workflow describe` and its published JSON Schema.
-- Completed ADR 0026 Statement Fingerprints rendering in `--format markdown` and `--format html` reports (respecting `--top-fingerprints`, `--sql-context off`, overflow reporting, escaping/XSS safety, and EN/`zh-CN` localization) and added concise copyable follow-up CLI hints (`analyze` / `flashback --plan`) in HTML reports for local binlog inputs.
-- Added transparent local `.gz` (gzip) and `.zst` (zstd) compressed binlog reading across `analyze`, `flashback`, `redo`, `workflow`, and piped stdin (`-`) via magic-byte detection, cleanly bypassing `mmap` Map-Reduce chunking into the bounded streaming parser, extending `--from-dir --prefix` discovery to sort archived and uncompressed rotations in numeric sequence order while refusing duplicate sequence collisions (`exit 4`, `details.reason: "duplicate_sequence"`), and classifying corrupt or truncated compressed streams (`exit 5`, `details.reason: "corrupt_archive"`).
-- Added explicit detection for MySQL 8.0+ at-rest encrypted binlogs (`binlog_encryption=ON`, header magic `0xfd'bin'`, raw or inside `.gz`/`.zst` archives), returning structured `unsupported` exit code `9` (`details.reason: "encrypted_binlog"`) with actionable guidance to stream decrypted events via `--host`, `--socket`, or `--defaults-file`.
-- Graduated `flashback`, `flashback verify`, and `redo` to GA: removed the unconditional `[experimental]` stderr warning line and `[experimental]` help prefixes while preserving SQL review headers, `flashback verify` digest checks, and fail-closed refusals.
+## v0.49.0
+
+Release date: 2027-01-02
+
+Highlights:
+
+- Removed the legacy DuckDB temporary detail store (`internal/detailstore`, `github.com/marcboeker/go-duckdb`, and its transitive CGO dependencies) and switched all repository builds, CI verification, `.goreleaser.yml`, `Dockerfile` (`gcr.io/distroless/static-debian12:nonroot`), and `.github/workflows/release.yml` to pure Go (`CGO_ENABLED=0`), replacing `manylinux2014` CGO cross-containers with static Linux binaries while preserving release archive names, checksums, Homebrew cask sync, and multi-arch GHCR container publishing. `--detail-store none` remains accepted as a transition no-op, while `--detail-store duckdb` now exits `3` (`usage`) with migration guidance to the default bounded streaming and spill engine.
+- Graduated `flashback`, `flashback verify`, and `redo` to GA (removing the unconditional `[experimental]` stderr warning line and `[experimental]` help prefixes while preserving SQL review headers, `flashback verify` digest checks, and fail-closed refusals), added `redo --plan` JSON dry-run preview (`plan_version` `1`, `docs/schema/redo-plan.json`, `binlogviz schema redo-plan`), and added root `COMPATIBILITY.md` defining the `v1.x` Semantic Versioning policy, CLI/stream/exit-code (0–11) stability guarantees, JSON schema evolution rules, deprecation policy, and explicit `--top` inheritance contract across all five `--top-*` flags.
 - **Breaking (`flashback --plan`)**: Removed the pre-1.0 `"experimental"` key from `flashback --plan` JSON output and bumped `plan_version` from `2` to `3` per ADR 0010, regenerating `docs/schema/flashback-plan.json`.
-- Added `redo --plan` JSON dry-run preview (`plan_version` `1`, reporting transactions, statements, passthrough statements, rows, per-table counts, refusal details, and warning codes), published Draft 2020-12 schema `docs/schema/redo-plan.json`, and registered `binlogviz schema redo-plan`.
-- Added root `COMPATIBILITY.md` defining the v1.x Semantic Versioning policy, CLI/stream/exit-code (0–11) stability guarantees, JSON schema evolution rules, deprecation policy, and explicit `--top` inheritance contract across all five `--top-*` flags.
+- Added transparent local `.gz` (gzip) and `.zst` (zstd) compressed binlog reading across `analyze`, `flashback`, `redo`, `workflow`, and piped stdin (`-`) via magic-byte detection (routing to the bounded streaming parser, sorting mixed `--from-dir --prefix` rotations in numeric sequence order with `exit 4` `duplicate_sequence` collision refusal and `exit 5` `corrupt_archive` classification), plus explicit detection for MySQL 8.0+ at-rest encrypted binlogs (`binlog_encryption=ON`, header magic `0xfd'bin'`, raw or inside `.gz`/`.zst` archives) exiting `9` (`unsupported`, `details.reason: "encrypted_binlog"`).
+- Connected `workflow run` and `workflow resume` local-file analysis windows to the parallel Map-Reduce engine (with ordered streaming fallback and `analyze` format/file-coverage diagnostic parity), extended `workflow` `plan.yaml` with `workload_id` (and additive `workflow describe` fields), `index_file`, `schema_file`/`schema_file_db`, `dml`, `thread_id`, `include_gtids`/`exclude_gtids`, and `top_threads`/`top_rows`/`top_fingerprints`, and completed ADR 0026 Statement Fingerprints rendering in `--format markdown` and `--format html` reports plus copyable local follow-up CLI hints in HTML reports.
+
+Fixes:
+
+- Added the bilingual incident walkthrough demo (`docs/landing/media/binlogviz-{en,zh-CN}.{jpg,mp4}` and 720p variants) with localized poster-first deferred playback and asset/overflow checks on the version-free landing page.
 - Pinned the MySQL 8.0 CI e2e job to `mysql:8.0.46` (with host-mounted Unix socket verification) and refreshed `docs/engineering/production-readiness.md`.
+
+Related notes:
+
+- [v0.49.0 release notes](docs/releases/release-notes-v0.49.0.md)
+- [v0.49.0 中文发行说明](docs/releases/release-notes-v0.49.0.zh-CN.md)
 
 ## v0.48.1
 
