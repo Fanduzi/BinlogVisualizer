@@ -4,12 +4,23 @@ This file records user-visible changes for tagged releases.
 
 ## [Unreleased]
 
+## v1.0.0
+
+Release date: 2027-01-03
+
+Highlights:
+
 - Added pure-Go read-only stdio MCP server subcommand (`binlogviz mcp`) backed by `github.com/modelcontextprotocol/go-sdk` with 8 schema-aligned tools (`analyze_binlog`, `compare_reports`, `trend_snapshots`, `plan_flashback`, `plan_redo`, `list_snapshots`, `show_snapshot`, `describe_workflow`), `--list-tools` discovery probe, required `--allow-dir` path allowlist (lexical + symlink containment, stdin/device rejection, optional `--allow-any-path` and `--snapshot-dir`), opt-in `--allow-remote` streaming without exposing `password` or `detail_store` in tool schemas, `--max-output-bytes` fail-closed response capping, `--max-concurrent` concurrency limiting, credential redaction, and bilingual MCP setup docs (`docs/recipe/mcp{,.zh-CN}.md`, `docs/reference/cli{,.zh-CN}.md`).
 - Added the root installable DBA agent skill (`skills/README.md`, `skills/binlogviz/SKILL.md`, and `skills/binlogviz/references/exit-codes.md`) for `npx skills add Fanduzi/BinlogVisualizer --skill binlogviz` and offline release archives, covering MCP-first / CLI-fallback MySQL and MariaDB `ROW` binlog triage, compare/trend workflows, safe read-only flashback/redo planning, and automated skill and archive guard tests.
 - Added Linux `.deb` and `.rpm` (`amd64` and `arm64`) release packaging via `packaging/nfpm.yaml`, synced `.goreleaser.yml` `nfpms`, and automated package verification (`scripts/package_smoke.sh`) in `ci.yml` and `release.yml`, installing `/usr/bin/binlogviz` alongside license, bilingual docs, `COMPATIBILITY.md`, JSON schemas, and the offline `skills/` bundle.
 - Added SPDX 2.3 SBOM generation (`binlogviz_<version>_sbom.spdx.json` via pinned `anchore/sbom-action@v0.24.4`), expanded `binlogviz_<version>_checksums.txt` and GitHub Release uploads to all 10 release assets (4 `.tar.gz`, 4 `.deb`/`.rpm`, SPDX 2.3 SBOM, and checksums), and preserved Homebrew Cask SHA-256 sync.
 - Added GitHub Artifact Attestations (`actions/attest@v4`) for SLSA Build Provenance and SPDX 2.3 SBOM on GitHub Release artifacts plus BuildKit SBOM/provenance (`sbom: true`, `provenance: mode=max`) and OCI registry provenance attestations on `ghcr.io/fanduzi/binlogviz` multi-arch container images, strictly gated on `push` to `refs/tags/v*` with minimal job-scoped permissions.
 - **Breaking (`analyze`)**: Completely removed the deprecated `--detail-store` CLI flag (both `none` and `duckdb` are now rejected as `unknown flag: --detail-store` with exit `3` / `usage`), aligned `scripts/container_smoke.sh` to verify `binlogviz mcp --allow-dir . --list-tools` and `--detail-store` rejection under read-only distroless containers, and finalized `v1.0` GA contracts and documentation across `COMPATIBILITY.md`, `README.md`, `README_ZH.md`, `docs/landing/index.html`, `docs/engineering/production-readiness.md`, `docs/releases/README.md`, and `.agents/skills/binlogviz-release/SKILL.md`.
+
+Related notes:
+
+- [v1.0.0 release notes](docs/releases/release-notes-v1.0.0.md)
+- [v1.0.0 中文发行说明](docs/releases/release-notes-v1.0.0.zh-CN.md)
 
 ## v0.49.0
 
