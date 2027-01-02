@@ -85,15 +85,17 @@ func connectInMemoryClient(t *testing.T, srv *Server) *mcp.ClientSession {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	serverTransport, clientTransport := mcp.NewInMemoryTransports()
-	done := make(chan error, 1)
+	done := make(chan struct{})
 	go func() {
-		done <- srv.Run(ctx, serverTransport)
+		defer close(done)
+		_ = srv.Run(ctx, serverTransport)
 	}()
 
 	client := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "1.0.0"}, nil)
 	session, err := client.Connect(ctx, clientTransport, nil)
 	if err != nil {
 		cancel()
+		<-done
 		t.Fatalf("client connect: %v", err)
 	}
 	t.Cleanup(func() {
