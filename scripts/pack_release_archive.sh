@@ -27,8 +27,11 @@ readme_zh="${repo_root}/README_ZH.md"
 license="${repo_root}/LICENSE"
 guide="${repo_root}/docs/agents/USING-BINLOGVIZ.md"
 guide_zh="${repo_root}/docs/agents/USING-BINLOGVIZ.zh-CN.md"
+skills_readme="${repo_root}/skills/README.md"
+skill_doc="${repo_root}/skills/binlogviz/SKILL.md"
+skill_exit_codes="${repo_root}/skills/binlogviz/references/exit-codes.md"
 
-for extra in "${sample}" "${discovery_sample}" "${plan}" "${readme}" "${readme_zh}" "${license}" "${guide}" "${guide_zh}"; do
+for extra in "${sample}" "${discovery_sample}" "${plan}" "${readme}" "${readme_zh}" "${license}" "${guide}" "${guide_zh}" "${skills_readme}" "${skill_doc}" "${skill_exit_codes}"; do
   if [[ ! -f "${extra}" ]]; then
     echo "missing extra file: ${extra}" >&2
     exit 1
@@ -44,7 +47,8 @@ staging="$(mktemp -d)"
 trap 'rm -rf "${staging}"' EXIT
 
 mkdir -p "${staging}/testdata/sample-binlog" "${staging}/docs/agents" "${staging}/docs/schema" \
-  "${staging}/docs/reference" "${staging}/docs/recipe" "${staging}/docs/concept"
+  "${staging}/docs/reference" "${staging}/docs/recipe" "${staging}/docs/concept" \
+  "${staging}/skills/binlogviz/references"
 cp "${binary}" "${staging}/binlogviz"
 chmod +x "${staging}/binlogviz"
 cp "${sample}" "${staging}/testdata/minimal.binlog"
@@ -77,5 +81,8 @@ cp "${repo_root}/docs/schema/workflow-clean.json" "${staging}/docs/schema/workfl
 cp "${repo_root}/docs/schema/workflow-export.json" "${staging}/docs/schema/workflow-export.json"
 cp "${repo_root}/docs/schema/version.json" "${staging}/docs/schema/version.json"
 cp "${repo_root}/docs/schema/flashback-verify.json" "${staging}/docs/schema/flashback-verify.json"
+cp "${skills_readme}" "${staging}/skills/README.md"
+cp "${skill_doc}" "${staging}/skills/binlogviz/SKILL.md"
+cp "${skill_exit_codes}" "${staging}/skills/binlogviz/references/exit-codes.md"
 
-tar -C "${staging}" -czf "${archive}" binlogviz testdata incident.yaml README.md README_ZH.md LICENSE docs
+tar -C "${staging}" -czf "${archive}" binlogviz testdata incident.yaml README.md README_ZH.md LICENSE docs skills
